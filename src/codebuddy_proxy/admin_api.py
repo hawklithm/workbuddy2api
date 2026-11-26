@@ -768,6 +768,135 @@ def create_admin_router(get_manager: Callable[[], AccountManager]) -> APIRouter:
         except Exception as exc:
             _raise_manager_error(exc)
 
+    def qoder_manager(request: Request):
+        manager = get_manager()
+        region = 'global' if request.url.path.split('/')[3] == 'qoder-global' else 'cn'
+        attribute = 'qoder_global_accounts' if region == 'global' else 'qoder_accounts'
+        with manager._lock:
+            result = getattr(manager, attribute, None)
+            if result is None:
+                from codebuddy_proxy.qoder_accounts import QoderAccounts
+                result = QoderAccounts(manager.store.root, region)
+                setattr(manager, attribute, result)
+            return result
+
+    @router.get('/admin/api/qoder/accounts')
+    @router.get('/admin/api/qoder-global/accounts')
+    async def qoder_list(request: Request):
+        try:
+            return await qoder_manager(request).snapshot()
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.post('/admin/api/qoder/logins', status_code=202)
+    @router.post('/admin/api/qoder-global/logins', status_code=202)
+    async def qoder_login(request: Request):
+        _require_write_header(request)
+        payload = await _read_json_object(request, _MAX_LOGIN_BODY)
+        if set(payload) - {'account_id'} or ('account_id' in payload and (not isinstance(payload['account_id'], str) or not payload['account_id'])):
+            raise HTTPException(status_code=400, detail='请求参数无效')
+        try:
+            return await qoder_manager(request).start_login(payload.get('account_id'))
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.post('/admin/api/qoder/logins/{job_id}/poll')
+    @router.post('/admin/api/qoder-global/logins/{job_id}/poll')
+    async def qoder_login_status(job_id: str, request: Request):
+        _require_write_header(request)
+        try:
+            return await qoder_manager(request).job(job_id)
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.delete('/admin/api/qoder/logins/{job_id}')
+    @router.delete('/admin/api/qoder-global/logins/{job_id}')
+    async def qoder_cancel_login(job_id: str, request: Request):
+        _require_write_header(request)
+        try:
+            return await qoder_manager(request).job(job_id, cancel=True)
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.delete('/admin/api/qoder/accounts/{account_id}')
+    @router.delete('/admin/api/qoder-global/accounts/{account_id}')
+    async def qoder_delete(account_id: str, request: Request):
+        _require_write_header(request)
+        try:
+            await qoder_manager(request).delete(account_id)
+            return {'ok': True}
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.get('/admin/api/qoder/accounts/{account_id}/checkin-status')
+    @router.get('/admin/api/qoder-global/accounts/{account_id}/checkin-status')
+    async def qoder_status(account_id: str, request: Request):
+        try:
+            return await qoder_manager(request).checkin(account_id)
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.post('/admin/api/qoder/accounts/{account_id}/checkin')
+    @router.post('/admin/api/qoder-global/accounts/{account_id}/checkin')
+    async def qoder_claim(account_id: str, request: Request):
+        _require_write_header(request)
+        try:
+            return await qoder_manager(request).checkin(account_id, claim=True)
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    def loomy_manager():
+        manager = get_manager()
+        with manager._lock:
+            result = getattr(manager, 'loomy_accounts', None)
+            if result is None:
+                from codebuddy_proxy.loomy_accounts import LoomyAccounts
+                result = LoomyAccounts(manager.store.root)
+                manager.loomy_accounts = result
+            return result
+
+    @router.get('/admin/api/loomy/accounts')
+    async def loomy_list():
+        return await loomy_manager().snapshot()
+
+    @router.post('/admin/api/loomy/sms')
+    async def loomy_sms(request: Request):
+        _require_write_header(request)
+        payload = await _read_json_object(request, _MAX_LOGIN_BODY)
+        if set(payload) - {'phone', 'account_id'} or not isinstance(payload.get('phone'), str) or ('account_id' in payload and (not isinstance(payload['account_id'], str) or not payload['account_id'])):
+            raise HTTPException(400, '请求参数无效')
+        try:
+            return await loomy_manager().send_sms(payload['phone'], payload.get('account_id'))
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.post('/admin/api/loomy/login')
+    async def loomy_login(request: Request):
+        _require_write_header(request)
+        payload = await _read_json_object(request, _MAX_LOGIN_BODY)
+        if set(payload) != {'job_id', 'code'} or not all(isinstance(payload[k], str) and payload[k] for k in ('job_id', 'code')):
+            raise HTTPException(400, '请求参数无效')
+        try:
+            return await loomy_manager().login(payload['job_id'], payload['code'])
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.delete('/admin/api/loomy/accounts/{account_id}')
+    async def loomy_delete(account_id: str, request: Request):
+        _require_write_header(request)
+        try:
+            await loomy_manager().delete(account_id)
+            return {'ok': True}
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.get('/admin/api/loomy/accounts/{account_id}/checkin-status')
+    async def loomy_status(account_id: str):
+        try:
+            return await loomy_manager().checkin_status(account_id)
+        except Exception as exc:
+            _raise_manager_error(exc)
+
     @router.api_route(
         "/admin/{unmatched_path:path}",
         methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],

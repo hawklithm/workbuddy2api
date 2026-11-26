@@ -84,6 +84,18 @@
     .modal-card { width: min(100%, 480px); padding: 24px; border: 1px solid var(--line); border-radius: 20px; background: var(--surface); box-shadow: var(--shadow); }
     .modal-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
     .modal-close { border: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: 26px; line-height: 1; }
+    .loomy-dialog { max-width: 440px; padding: 28px; }
+    .loomy-dialog-badge { display: inline-flex; margin-bottom: 14px; padding: 5px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 750; letter-spacing: .04em; }
+    .loomy-form { display: grid; gap: 18px; margin-top: 24px; }
+    .loomy-field { display: grid; gap: 8px; color: var(--text); font-size: 13px; font-weight: 700; }
+    .loomy-field input { width: 100%; min-width: 0; height: 46px; padding: 0 13px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft); color: var(--text); font: inherit; font-weight: 500; }
+    .loomy-field input:focus-visible { border-color: var(--accent); outline: 3px solid color-mix(in srgb, var(--accent) 30%, transparent); outline-offset: 1px; }
+    .loomy-code-row { display: flex; gap: 9px; }
+    .loomy-code-row input { flex: 1; }
+    .loomy-code-row .button { flex: 0 0 auto; }
+    .loomy-submit { width: 100%; min-height: 46px; }
+    .loomy-status { min-height: 18px; margin: -4px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+    .loomy-status.error { color: var(--danger); }
     .provider-options { display: grid; gap: 10px; margin-top: 22px; }
     .provider-option { display: grid; gap: 4px; width: 100%; padding: 15px 16px; text-align: left; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-soft); color: var(--text); cursor: pointer; font-weight: 700; }
     .provider-option:hover, .provider-option:focus-visible { border-color: var(--accent); outline-color: var(--accent); }
@@ -273,9 +285,15 @@
           <a id="trae-login-link" class="auth-link" target="_blank" rel="noopener noreferrer" hidden data-i18n="trae.openLogin">打开登录页</a>
           <button id="trae-cancel" class="button small" type="button" hidden data-i18n="trae.cancelLogin">取消登录</button>
         </div>
+        <div class="trae-login-feedback"><span id="qoder-login-status" role="status" aria-live="polite"></span>
+          <a id="qoder-login-link" class="auth-link" target="_blank" rel="noopener noreferrer" hidden data-i18n="trae.openLogin">打开登录页</a>
+          <button id="qoder-cancel" class="button small" type="button" hidden data-i18n="trae.cancelLogin">取消登录</button>
+        </div>
         <div class="unified-account-list" aria-live="polite">
           <div id="account-list" class="account-list"></div>
           <div id="trae-list" class="account-list"></div>
+          <div id="qoder-list" class="account-list"></div>
+          <div id="loomy-list" class="account-list"></div>
         </div>
         <div class="account-section">
         <div class="settings-row">
@@ -330,6 +348,24 @@
           <button id="associate-button" class="provider-option" type="button"><span>WorkBuddy 国内</span><small data-i18n="unified.cnDescription">国内版账号</small></button>
           <button id="add-workbuddy-global" class="provider-option" type="button"><span data-i18n="unified.global">WorkBuddy Global</span><small data-i18n="unified.globalDescription">国际版账号</small></button>
           <button id="trae-add" class="provider-option" type="button"><span data-i18n="unified.trae">Trae CN</span><small data-i18n="unified.traeDescription">Trae 中国版账号</small></button>
+          <button id="qoder-add" class="provider-option" type="button"><span>Qoder CN</span></button>
+          <button id="qoder-global-add" class="provider-option" type="button"><span>Qoder Global</span></button>
+          <button id="loomy-add" class="provider-option" type="button"><span>Loomy</span></button>
+        </div>
+      </div>
+    </div>
+    <div id="loomy-login" class="modal-backdrop" hidden>
+      <div class="modal-card loomy-dialog" role="dialog" aria-modal="true" aria-labelledby="loomy-dialog-title" aria-describedby="loomy-dialog-description">
+        <div class="modal-heading">
+          <div><span class="loomy-dialog-badge">LOOMY</span><h2 id="loomy-dialog-title" data-i18n="loomy.title">手机号登录</h2>
+            <p id="loomy-dialog-description" class="section-note" data-i18n="loomy.description">使用 Loomy 账号绑定的手机号接收验证码。</p></div>
+          <button id="loomy-close" class="modal-close" type="button" aria-label="关闭" data-i18n-aria-label="unified.close">×</button>
+        </div>
+        <div class="loomy-form">
+          <label class="loomy-field" for="loomy-phone"><span data-i18n="loomy.phone">手机号</span><input id="loomy-phone" type="tel" inputmode="numeric" autocomplete="tel" maxlength="11" placeholder="请输入手机号" data-i18n-placeholder="loomy.phonePlaceholder"></label>
+          <div class="loomy-field"><label for="loomy-code" data-i18n="loomy.code">短信验证码</label><div class="loomy-code-row"><input id="loomy-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="请输入验证码" data-i18n-placeholder="loomy.codePlaceholder"><button id="loomy-send" class="button" type="button" data-i18n="loomy.send">获取验证码</button></div></div>
+          <p id="loomy-status" class="loomy-status" role="status" aria-live="polite"></p>
+          <button id="loomy-submit" class="button primary loomy-submit" type="button" data-i18n="loomy.submit">登录并关联</button>
         </div>
       </div>
     </div>
@@ -372,7 +408,7 @@
           "routing.bindingCount": "{count} 个会话",
           "account.default": "默认账号",
           "unified.heading": "已关联账号",
-          "unified.description": "在一个列表中管理 WorkBuddy 和 Trae CN 账号。",
+          "unified.description": "在一个列表中管理 WorkBuddy、Trae CN 和 Qoder 账号。",
           "unified.add": "添加账号",
           "unified.dialogTitle": "选择账号类型",
           "unified.dialogDescription": "选择服务商后，将打开对应的登录窗口。",
@@ -383,6 +419,22 @@
           "unified.globalDescription": "国际版账号",
           "unified.trae": "Trae CN",
           "unified.traeDescription": "Trae 中国版账号",
+          "loomy.title": "手机号登录",
+          "loomy.description": "使用 Loomy 账号绑定的手机号接收验证码。",
+          "loomy.phone": "手机号",
+          "loomy.phonePlaceholder": "请输入手机号",
+          "loomy.code": "短信验证码",
+          "loomy.codePlaceholder": "请输入验证码",
+          "loomy.send": "获取验证码",
+          "loomy.sending": "发送中…",
+          "loomy.submit": "登录并关联",
+          "loomy.submitting": "登录中…",
+          "loomy.invalidPhone": "请输入有效的 11 位手机号。",
+          "loomy.sent": "验证码已发送，请查收短信。",
+          "loomy.getCodeFirst": "请先获取验证码。",
+          "loomy.invalidCode": "请输入短信验证码。",
+          "loomy.success": "Loomy 账号关联成功。",
+          "loomy.initUnconfirmed": "Loomy 账号已关联，积分初始化未确认。",
           "workbuddy.heading": "WorkBuddy 账号",
           "workbuddy.description": "管理用于代理请求的 WorkBuddy 账号。",
           "trae.heading": "Trae CN 账号",
@@ -423,6 +475,8 @@
           "trae.operationDone": "操作完成",
           "trae.deleteConfirm": "确定删除该 Trae CN 账号？",
           "trae.preparing": "正在准备登录…",
+          "trae.popupPreparing": "正在准备 Trae 登录，请稍候。",
+          "trae.popupFailed": "登录未完成，请返回账号管理页面查看原因并重试。",
           "trae.authorize": "请在登录页完成授权。",
           "trae.invalidUrl": "登录地址无效",
           "trae.loginSuccess": "关联成功",
@@ -434,7 +488,7 @@
           "language.select": "页面语言",
           "hero.brand": "CodeBuddy · 本机代理",
           "hero.title": "账号管理",
-          "hero.lead": "在这里管理 WorkBuddy 和 Trae CN 账号。账号凭据由本机代理保存，页面不会显示会话内容。",
+          "hero.lead": "在这里管理 WorkBuddy、Trae CN 和 Qoder 账号。账号凭据由本机代理保存，页面不会显示会话内容。",
           "login.heading": "关联账号",
           "login.description": "选择账号所属区域，登录完成后会保存到本机账号库。",
           "login.hint": "登录页面会在新窗口打开；请在该窗口完成 CodeBuddy 登录。",
@@ -669,7 +723,7 @@
           "routing.bindingCount": "{count} sessions",
           "account.default": "Default account",
           "unified.heading": "Linked accounts",
-          "unified.description": "Manage WorkBuddy and Trae CN accounts in one list.",
+          "unified.description": "Manage WorkBuddy, Trae CN and Qoder accounts in one list.",
           "unified.add": "Add account",
           "unified.dialogTitle": "Choose account type",
           "unified.dialogDescription": "Select a provider to open its sign-in window.",
@@ -680,6 +734,22 @@
           "unified.globalDescription": "International account",
           "unified.trae": "Trae CN",
           "unified.traeDescription": "Trae China account",
+          "loomy.title": "Sign in with phone",
+          "loomy.description": "Receive a verification code on the phone linked to your Loomy account.",
+          "loomy.phone": "Phone number",
+          "loomy.phonePlaceholder": "Enter your phone number",
+          "loomy.code": "Verification code",
+          "loomy.codePlaceholder": "Enter the code",
+          "loomy.send": "Send code",
+          "loomy.sending": "Sending…",
+          "loomy.submit": "Sign in and link",
+          "loomy.submitting": "Signing in…",
+          "loomy.invalidPhone": "Enter a valid 11-digit phone number.",
+          "loomy.sent": "Verification code sent. Check your messages.",
+          "loomy.getCodeFirst": "Request a verification code first.",
+          "loomy.invalidCode": "Enter your verification code.",
+          "loomy.success": "Loomy account linked.",
+          "loomy.initUnconfirmed": "Loomy account linked; points initialization was not confirmed.",
           "workbuddy.heading": "WorkBuddy accounts",
           "workbuddy.description": "Manage WorkBuddy accounts used for proxy requests.",
           "trae.heading": "Trae CN accounts",
@@ -720,6 +790,8 @@
           "trae.operationDone": "Operation completed",
           "trae.deleteConfirm": "Delete this Trae CN account?",
           "trae.preparing": "Preparing sign-in…",
+          "trae.popupPreparing": "Preparing Trae sign-in. Please wait.",
+          "trae.popupFailed": "Sign-in was not completed. Return to the account manager for details.",
           "trae.authorize": "Complete authorization on the sign-in page.",
           "trae.invalidUrl": "Invalid sign-in URL",
           "trae.loginSuccess": "Account linked",
@@ -731,7 +803,7 @@
           "language.select": "Page language",
           "hero.brand": "CodeBuddy · Local Proxy",
           "hero.title": "Account manager",
-          "hero.lead": "Manage WorkBuddy and Trae CN accounts here. Credentials are stored by the local proxy; session contents are never shown on this page.",
+          "hero.lead": "Manage WorkBuddy, Trae CN and Qoder accounts here. Credentials are stored by the local proxy; session contents are never shown on this page.",
           "login.heading": "Link an account",
           "login.description": "Choose the account region. The account will be saved locally after sign-in.",
           "login.hint": "Sign-in opens in a new window. Complete CodeBuddy sign-in there.",
@@ -1189,6 +1261,10 @@
         for (const element of document.querySelectorAll("[data-i18n-aria-label]")) {
           const key = element.dataset && element.dataset.i18nAriaLabel;
           if (key) element.setAttribute("aria-label", t(key));
+        }
+        for (const element of document.querySelectorAll("[data-i18n-placeholder]")) {
+          const key = element.dataset && element.dataset.i18nPlaceholder;
+          if (key) element.setAttribute("placeholder", t(key));
         }
         renderSettingStatus("settings");
         renderSettingStatus("checkinSettings");
@@ -2392,6 +2468,13 @@
       async function startTraeLogin(accountId = null) {
         if (traeJob) return;
         traePopup = window.open("about:blank", "trae-account-login", "popup=yes,width=560,height=760,resizable=yes,scrollbars=yes");
+        if (traePopup) {
+          try {
+            traePopup.opener = null;
+            traePopup.document.title = "Trae CN";
+            traePopup.document.body.textContent = t("trae.popupPreparing");
+          } catch (_) { /* The management page retains the status. */ }
+        }
         setTraeStatus("trae.preparing"); traeLink.hidden = true;
         try {
           const job = await request("/trae/logins", {method:"POST", write:true, body:accountId ? {account_id:accountId} : {}});
@@ -2409,7 +2492,13 @@
               }
               if (current.status === "pending") { window.setTimeout(poll, 1000); return; }
               traeJob = null; traeCancel.hidden = true; traeLink.hidden = true;
-              if (traePopup && !traePopup.closed) traePopup.close();
+              if (traePopup && !traePopup.closed) {
+                if (current.status === "succeeded" || current.status === "cancelled") traePopup.close();
+                else {
+                  try { traePopup.document.body.textContent = t("trae.popupFailed"); }
+                  catch (_) { /* The provider page may be cross-origin. */ }
+                }
+              }
               if (current.status === "succeeded") setTraeStatus("trae.loginSuccess");
               else if (current.status === "cancelled") setTraeStatus("trae.loginCancelled");
               else if (current.error) { traeStatusKey = null; traeStatus.textContent = current.error; }
@@ -2418,7 +2507,13 @@
             } catch (error) { traeStatusKey = null; traeStatus.textContent = error.message; window.setTimeout(poll, 3000); }
           }
           void poll();
-        } catch (error) { if (traePopup && !traePopup.closed) traePopup.close(); traeStatusKey = null; traeStatus.textContent = error.message; }
+        } catch (error) {
+          if (traePopup && !traePopup.closed) {
+            try { traePopup.document.body.textContent = t("trae.popupFailed"); }
+            catch (_) { /* The provider page may be cross-origin. */ }
+          }
+          traeStatusKey = null; traeStatus.textContent = error.message;
+        }
       }
       const addDialog = document.getElementById("add-account-dialog");
       const addButton = document.getElementById("add-account-button");
@@ -2431,7 +2526,7 @@
         if (event.key === "Escape") { closeAddDialog(); return; }
         if (event.key !== "Tab") return;
         const choices = [document.getElementById("add-dialog-close"), els.associate,
-          document.getElementById("add-workbuddy-global"), document.getElementById("trae-add")].filter((el) => !el.disabled);
+          document.getElementById("add-workbuddy-global"), document.getElementById("trae-add"), document.getElementById("qoder-add"), document.getElementById("qoder-global-add"), document.getElementById("loomy-add")].filter((el) => !el.disabled);
         const first = choices[0], last = choices[choices.length - 1];
         if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
         else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
@@ -2444,6 +2539,172 @@
         catch (error) { traeMessageKey = null; traeMessage.textContent = error.message; await refreshTrae(); }
       });
       void refreshTrae();
+
+      const qoderList = document.getElementById('qoder-list');
+      const qoderStatus = document.getElementById('qoder-login-status');
+      const qoderLink = document.getElementById('qoder-login-link');
+      const qoderCancel = document.getElementById('qoder-cancel');
+      let qoderJob = null;
+      let qoderJobBase = null;
+      let qoderPopup = null;
+      async function refreshQoder() {
+        try {
+          const results = await Promise.allSettled(['cn', 'global'].map(region => request(`${region === 'cn' ? '/qoder' : '/qoder-global'}/accounts`)));
+          qoderList.replaceChildren();
+          for (const [index, result] of results.entries()) {
+            if (result.status === 'rejected') { qoderStatus.textContent = result.reason.message; continue; }
+            const region = index === 0 ? 'cn' : 'global';
+            const label = region === 'cn' ? 'Qoder CN' : 'Qoder Global';
+            for (const account of result.value.accounts) {
+            const card = document.createElement('div'); card.className = 'account-card';
+            const info = document.createElement('div');
+            const name = document.createElement('div'); name.className = 'account-name-line';
+            name.append(makeText('strong', 'account-name', account.nickname || label), makeText('span', 'pill global', label));
+            info.append(name, makeText('div', 'account-meta', t('account.uid', {uid: account.uid})),
+              makeText('div', 'account-meta', account.checkin?.message || t('checkin.unknown')));
+            const actions = document.createElement('div'); actions.className = 'checkin-actions';
+            const base = `${region === 'cn' ? '/qoder' : '/qoder-global'}/accounts/${encodeURIComponent(account.id)}`;
+            const operation = async (path, options = {}) => {
+              try { const result = await request(path, options); qoderStatus.textContent = result.message || t('trae.operationDone'); await refreshQoder(); }
+              catch (error) { qoderStatus.textContent = error.message; }
+            };
+            actions.append(makeButton(t('button.checkinQuery'), 'button small', () => operation(`${base}/checkin-status`)),
+              makeButton(t('button.checkin'), 'button small primary', () => operation(`${base}/checkin`, {method:'POST', write:true})),
+              makeButton(t('button.relogin'), 'button small', () => startQoderLogin(account.id, region)),
+              makeButton(t('button.delete'), 'button small', () => { if (window.confirm(t('trae.deleteConfirm').replace('Trae CN', label))) operation(base, {method:'DELETE', write:true}); }));
+            card.append(info, actions); qoderList.append(card);
+            }
+          }
+        } catch (error) { qoderStatus.textContent = error.message; }
+      }
+      async function startQoderLogin(accountId = null, region = 'cn') {
+        if (qoderJob) return;
+        qoderPopup = window.open('about:blank', 'qoder-account-login', 'popup=yes,width=560,height=760,resizable=yes,scrollbars=yes');
+        if (qoderPopup) { try { qoderPopup.opener = null; qoderPopup.document.body.textContent = t('trae.popupPreparing'); } catch (_) {} }
+        try {
+          const base = region === 'cn' ? '/qoder' : '/qoder-global';
+          const job = await request(`${base}/logins`, {method:'POST', write:true, body:accountId ? {account_id:accountId} : {}});
+          const url = new URL(job.auth_url);
+          if (url.protocol !== 'https:' || url.hostname !== (region === 'cn' ? 'qoder.com.cn' : 'qoder.com') || url.username || url.password) throw new Error(t('trae.invalidUrl'));
+          qoderJob = job.id; qoderJobBase = base; qoderLink.href = url.href; qoderLink.hidden = false; qoderCancel.hidden = false;
+          if (qoderPopup && !qoderPopup.closed) qoderPopup.location.href = url.href;
+          qoderStatus.textContent = t('trae.authorize');
+          async function poll() {
+            if (qoderJob !== job.id) return;
+            try {
+              const current = await request(`${base}/logins/${encodeURIComponent(job.id)}/poll`, {method:'POST', write:true});
+              if (current.status === 'pending') { window.setTimeout(poll, 2000); return; }
+              qoderJob = null; qoderLink.hidden = true; qoderCancel.hidden = true;
+              if (qoderPopup && !qoderPopup.closed && ['succeeded', 'cancelled'].includes(current.status)) qoderPopup.close();
+              qoderStatus.textContent = current.error || t(current.status === 'succeeded' ? 'trae.loginSuccess' : current.status === 'cancelled' ? 'trae.loginCancelled' : 'trae.loginFailed');
+              await refreshQoder();
+            } catch (error) { qoderStatus.textContent = error.message; window.setTimeout(poll, 3000); }
+          }
+          void poll();
+        } catch (error) { if (qoderPopup && !qoderPopup.closed) qoderPopup.close(); qoderStatus.textContent = error.message; }
+      }
+      document.getElementById('qoder-add').addEventListener('click', () => { closeAddDialog(); void startQoderLogin(); });
+      document.getElementById('qoder-global-add').addEventListener('click', () => { closeAddDialog(); void startQoderLogin(null, 'global'); });
+      qoderCancel.addEventListener('click', async () => { if (qoderJob) { try { await request(`${qoderJobBase}/logins/${encodeURIComponent(qoderJob)}`, {method:'DELETE', write:true}); } catch (error) { qoderStatus.textContent = error.message; } } });
+      void refreshQoder();
+
+      const loomyList = document.getElementById('loomy-list');
+      const loomyLogin = document.getElementById('loomy-login');
+      const loomyStatus = document.getElementById('loomy-status');
+      const loomyPhone = document.getElementById('loomy-phone');
+      const loomyCode = document.getElementById('loomy-code');
+      const loomySend = document.getElementById('loomy-send');
+      const loomySubmit = document.getElementById('loomy-submit');
+      const loomyClose = document.getElementById('loomy-close');
+      let loomyJob = null, loomyTarget = null, loomyGeneration = 0, loomyReturnFocus = null;
+      function loomyMessage(message, error = false) {
+        loomyStatus.textContent = message;
+        loomyStatus.className = error ? 'loomy-status error' : 'loomy-status';
+      }
+      function loomyBusy(busy, action = '') {
+        loomyPhone.disabled = busy; loomyCode.disabled = busy;
+        loomySend.disabled = busy; loomySubmit.disabled = busy;
+        loomySend.textContent = t(busy && action === 'send' ? 'loomy.sending' : 'loomy.send');
+        loomySubmit.textContent = t(busy && action === 'login' ? 'loomy.submitting' : 'loomy.submit');
+      }
+      function openLoomyLogin(target = null, returnFocus = addButton) {
+        loomyGeneration += 1; loomyTarget = target; loomyJob = null; loomyReturnFocus = returnFocus;
+        loomyPhone.value = ''; loomyCode.value = ''; loomyMessage(''); loomyBusy(false);
+        loomyLogin.hidden = false;
+        if (loomyPhone.focus) loomyPhone.focus();
+      }
+      function closeLoomyLogin() {
+        loomyGeneration += 1; loomyLogin.hidden = true; loomyJob = null; loomyTarget = null;
+        loomyPhone.value = ''; loomyCode.value = ''; loomyMessage(''); loomyBusy(false);
+        if (loomyReturnFocus && loomyReturnFocus.focus) loomyReturnFocus.focus();
+      }
+      async function refreshLoomy() {
+        try {
+          const result = await request('/loomy/accounts');
+          loomyList.replaceChildren();
+          for (const account of result.accounts) {
+            const card = document.createElement('div'); card.className = 'account-card';
+            const info = document.createElement('div');
+            info.append(makeText('strong', 'account-name', 'Loomy · ' + account.phone), makeText('div', 'account-meta', account.uid));
+            const statusLine = makeText('div', 'account-meta', '每日积分状态尚未查询');
+            statusLine.setAttribute('role', 'status');
+            statusLine.setAttribute('aria-live', 'polite');
+            info.append(statusLine);
+            const actions = document.createElement('div'); actions.className = 'checkin-actions';
+            const base = '/loomy/accounts/' + encodeURIComponent(account.id);
+            const queryButton = makeButton('查询每日积分状态', 'button small', async () => {
+              queryButton.disabled = true;
+              statusLine.textContent = '正在查询积分记录…';
+              try { const status = await request(base + '/checkin-status'); statusLine.textContent = status?.message || '查询完成，状态未知'; }
+              catch (error) { statusLine.textContent = error.message || '积分查询失败，请稍后重试'; }
+              finally { queryButton.disabled = false; }
+            });
+            const reloginButton = makeButton('重新登录', 'button small', () => openLoomyLogin(account.id, reloginButton));
+            actions.append(queryButton, reloginButton,
+            makeButton('删除', 'button small', async () => { if (!window.confirm('确定删除该 Loomy 账号？')) return; try { await request(base, {method:'DELETE', write:true}); await refreshLoomy(); } catch (error) { showErrorNotice(error); } }));
+            card.append(info, actions); loomyList.append(card);
+          }
+        } catch (error) { showErrorNotice(error); }
+      }
+      document.getElementById('loomy-add').addEventListener('click', () => { closeAddDialog(); openLoomyLogin(); });
+      loomyClose.addEventListener('click', closeLoomyLogin);
+      loomyLogin.addEventListener('click', event => { if (event.target === loomyLogin) closeLoomyLogin(); });
+      document.addEventListener('keydown', event => {
+        if (loomyLogin.hidden) return;
+        if (event.key === 'Escape') { closeLoomyLogin(); return; }
+        if (event.key !== 'Tab') return;
+        const choices = [loomyClose, loomyPhone, loomyCode, loomySend, loomySubmit].filter(el => !el.disabled);
+        const first = choices[0], last = choices[choices.length - 1];
+        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+      });
+      loomyPhone.addEventListener('input', () => { loomyJob = null; loomyCode.value = ''; loomyMessage(''); });
+      loomySend.addEventListener('click', async () => {
+        const phone = loomyPhone.value.trim();
+        if (!/^1[3-9]\d{9}$/.test(phone)) { loomyMessage(t('loomy.invalidPhone'), true); return; }
+        const generation = loomyGeneration;
+        loomyJob = null; loomyMessage(''); loomyBusy(true, 'send');
+        try {
+          const result = await request('/loomy/sms', {method:'POST', write:true, body:{phone, ...(loomyTarget ? {account_id:loomyTarget} : {})}});
+          if (generation !== loomyGeneration) return;
+          loomyJob = result.job_id; loomyMessage(t('loomy.sent'));
+        } catch (error) { if (generation === loomyGeneration) loomyMessage(error.message, true); }
+        finally { if (generation === loomyGeneration) { loomyBusy(false); if (loomyJob && loomyCode.focus) loomyCode.focus(); } }
+      });
+      loomySubmit.addEventListener('click', async () => {
+        if (!loomyJob) { loomyMessage(t('loomy.getCodeFirst'), true); return; }
+        const code = loomyCode.value.trim();
+        if (!/^\d{4,10}$/.test(code)) { loomyMessage(t('loomy.invalidCode'), true); return; }
+        const generation = loomyGeneration;
+        loomyMessage(''); loomyBusy(true, 'login');
+        try {
+          const result = await request('/loomy/login', {method:'POST', write:true, body:{job_id:loomyJob, code}});
+          if (generation === loomyGeneration) { closeLoomyLogin(); showNotice(result.initialized ? 'loomy.success' : 'loomy.initUnconfirmed', result.initialized ? 'success' : 'info'); }
+          await refreshLoomy();
+        } catch (error) { if (generation === loomyGeneration) loomyMessage(error.message, true); }
+        finally { if (generation === loomyGeneration) loomyBusy(false); }
+      });
+      void refreshLoomy();
 
       const routingView = {loaded: false, models: {}, routes: {}, autoSwitch: {}, autoAssign: {}, exclusions: {}, bindingCounts: {}, expanded: null, failed: 0};
       let routingSaveChain = Promise.resolve();
@@ -2629,7 +2890,7 @@
         button.addEventListener("click", () => setSelectedBackend(button.dataset.backend));
       }
       if (els.language) els.language.addEventListener("change", () => setLanguage(els.language.value));
-      els.refresh.addEventListener("click", () => Promise.all([refreshAccounts(), refreshTrae(), refreshTravelSetting()]));
+      els.refresh.addEventListener("click", () => Promise.all([refreshAccounts(), refreshTrae(), refreshQoder(), refreshTravelSetting()]));
       els.associate.addEventListener("click", () => { closeAddDialog(); setSelectedBackend("domestic"); return startLogin(); });
       els.cancel.addEventListener("click", cancelLogin);
       els.retry.addEventListener("click", () => {

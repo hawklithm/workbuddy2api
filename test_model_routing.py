@@ -52,6 +52,46 @@ def test_session_bindings_survive_restart_and_quota_switch(tmp_path):
         store.resolve('s1', 'm', [first, second])
 
 
+def test_session_routing_logs_quota_and_rebinding_after_commit(tmp_path, monkeypatch):
+    from codebuddy_proxy.session_routing import SessionRouting, SessionRoutingError, session_key
+    import codebuddy_proxy.session_routing as session_routing
+    monkeypatch.setattr(session_routing.time, 'time', lambda: 10000.0)
+    events = []
+    store = SessionRouting(tmp_path, lambda event, **fields: events.append((event, fields)))
+    a = {'provider': 'workbuddy', 'account_id': 'a'}
+    b = {'provider': 'trae', 'account_id': 'b'}
+    session = session_key({'session_id': 'private-session'}, {})
+    assert store.resolve(session, 'm', [a, b]) == a
+    assert store.resolve(session, 'm', [a, b]) == a
+    store.record('m', a, 'quota', False, session=session)
+    assert store.resolve(session, 'm', [a, b]) == b
+    assert [event for event, _ in events] == ['session_binding_changed', 'session_account_outcome', 'session_binding_changed']
+    assert events[1][1]['session_hash'] == session
+    assert events[1][1]['blocked_until'] == 13600
+    assert events[2][1]['reason'] == 'blocked'
+    assert events[2][1]['previous_block_reason'] == 'quota'
+    assert events[2][1]['previous_account_id'] == 'a'
+    assert events[2][1]['account_id'] == 'b'
+    assert 'private-session' not in repr(events)
+    store.record('m', b, 'quota', False, session=session)
+    with pytest.raises(SessionRoutingError):
+        store.resolve(session, 'm', [a, b])
+    assert events[-1][0] == 'session_assignment_failed'
+    assert events[-1][1]['blocked_count'] == 2
+
+
+def test_session_routing_logging_failure_does_not_change_routing(tmp_path):
+    from codebuddy_proxy.session_routing import SessionRouting
+    def fail(*args, **kwargs):
+        raise RuntimeError('logger unavailable')
+    store = SessionRouting(tmp_path, fail)
+    a = {'provider': 'workbuddy', 'account_id': 'a'}
+    b = {'provider': 'trae', 'account_id': 'b'}
+    assert store.resolve('hash', 'm', [a, b]) == a
+    store.record('m', a, 'quota', False, session='hash')
+    assert store.resolve('hash', 'm', [a, b]) == b
+
+
 def test_session_allocation_concurrent_requests_are_sticky(tmp_path):
     from concurrent.futures import ThreadPoolExecutor
     from codebuddy_proxy.session_routing import SessionRouting
@@ -200,11 +240,13 @@ def test_session_auto_assign_routes_independent_sessions_and_switches(tmp_path, 
         if limit[0]: return JSONResponse({'error':{'type':'insufficient_quota'}}, status_code=429)
         return JSONResponse({'selected':'workbuddy'})
     async def trae(*args): return JSONResponse({'selected':'trae'})
+    events = []
     monkeypatch.setattr(routing, 'list_candidates', candidates)
     monkeypatch.setattr(proxy, 'forward_chat', wb)
     monkeypatch.setattr(gateway, 'forward_trae', trae)
     async def run():
-        token = proxy._request_state.set(SimpleNamespace(account_runtime=manager, inbound_headers={}))
+        token = proxy._request_state.set(SimpleNamespace(account_runtime=manager, inbound_headers={},
+            write_log=lambda event, **fields: events.append((event, fields))))
         try:
             async def request(session): return await proxy.route_model_chat({'model':'m','session_id':session}, 'openai')
             assert json.loads((await request('a')).body)['selected'] == 'workbuddy'
@@ -217,6 +259,14 @@ def test_session_auto_assign_routes_independent_sessions_and_switches(tmp_path, 
         finally:
             proxy._request_state.reset(token)
     asyncio.run(run())
+    from codebuddy_proxy.session_routing import session_key
+    session = session_key({'session_id': 'a'}, {})
+    account_events = [fields for event, fields in events if event == 'session_account_outcome']
+    changes = [fields for event, fields in events if event == 'session_binding_changed' and fields['session_hash'] == session]
+    assert account_events[0]['outcome'] == 'quota'
+    assert account_events[0]['session_hash'] == session
+    assert [change['reason'] for change in changes] == ['initial', 'blocked']
+    assert changes[-1]['previous_block_reason'] == 'quota'
 
 
 def test_session_auto_assign_observes_stream_errors(tmp_path):

@@ -52,6 +52,7 @@ build/
 !ACCOUNT_MANAGER_PLAN.md
 !ACCOUNT_MANAGER_ACCEPTANCE.md
 !docs/session-account-routing.md
+!docs/loomy-integration.md
 
 # VS Code 扩展文件
 *.vsix

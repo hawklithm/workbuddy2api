@@ -8,9 +8,13 @@
 
 Windows 代理无异常记录却自动退出时，使用[独立进程监控](docs/external-process-monitor.md)，在不重启代理的情况下采集 uv/Python 生命周期、退出码、内存、探活和可读取的系统事件。
 
+Loomy 实验性短信登录与独立模型接口见 [Loomy 接入说明](docs/loomy-integration.md)；每日积分刷新机制尚待真实账号验证。
+
 Trae CN 的实验性 OpenAI 入口包括 `GET /trae/v1/models` 和 `POST /trae/v1/chat/completions`，使用账号管理页已关联的 Trae 账号。只有一个账号时自动选中；有多个时，独立 Trae 接口可通过 `X-Trae-Account-Id` 请求头指定账号 ID；统一入口可在管理页按模型配置路由，账号 ID 可从本机 `GET /admin/api/trae/accounts` 的 `accounts[].id` 获取。模型列表按账号缓存 6 小时，可用 `GET /trae/v1/models?refresh=true` 强制刷新；响应中的 `source` 与 `stale` 标明来源和是否回退到客户端缓存、过期缓存或内置清单。内置清单可能过时，不保证该账号可用。聊天请求需提供模型名和 `messages`，支持流式与非流式响应；暂不支持 Trae 的 Responses 或 Anthropic 接口。基本文本调用已用真实账号验证，工具调用仅经离线验证。此入口使用 Trae 服务额度，并且与 WorkBuddy 账号切换独立。
 
 账号管理页可按账号手动查询 WorkBuddy 和 Trae CN 剩余积分及积分包；查询失败或上游未提供可解析额度时显示未知，不当作零积分。
+
+账号管理页也支持通过设备授权关联 Qoder CN 和 Qoder Global 账号，并手动查询及领取每日活动，两区账号独立保存。国际版签到会尝试读取本机官方客户端的机器身份；组件不可用时，活动可能被上游过滤。活动未开放或上游未确认领取时会显示未知；目前不提供 Qoder 自动签到或模型代理。该接入尚未经过真实账号端到端验证。
 
 账号管理页的“模型路由”标签按账号实际获取的模型列表配置供应商和账号。未配置模型从提供该模型的供应商默认账号中选择，双方都提供时优先 WorkBuddy；没有可用模型清单或路由账号失效时返回错误。按模型自动切换默认关闭。
 

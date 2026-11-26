@@ -8,9 +8,10 @@ dependencies = [
     "fastapi>=0.104.0",
     "uvicorn>=0.24.0",
     "httpx[socks]>=0.25.0",
+    "cryptography>=41.0",
     "requests>=2.31.0",
-    "buddy-agent-auth>=0.1.1,<0.2",
-    "buddy-agent-checkin[workbuddy]>=0.1.2,<0.2",
+    "buddy-agent-auth>=0.1.2,<0.2",
+    "buddy-agent-checkin[workbuddy]>=0.1.3,<0.2",
 ]
 
 [project.optional-dependencies]
@@ -37,5 +38,5 @@ dev = [
 ]
 
 [tool.uv.sources]
-buddy-agent-auth = { path = "../trae2api/dist/buddy_agent_auth-0.1.1-py3-none-any.whl" }
-buddy-agent-checkin = { path = "../trae2api/dist/buddy_agent_checkin-0.1.2-py3-none-any.whl" }
+buddy-agent-auth = { path = "packages/buddy-agent-auth" }
+buddy-agent-checkin = { path = "../dailycheckin-publish" }

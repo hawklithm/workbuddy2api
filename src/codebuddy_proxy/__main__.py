@@ -1150,6 +1150,8 @@ import codebuddy_proxy.trae_models  # registers the Trae model route on the same
 app.state.trae_parse_request_body = parse_request_body
 app.state.trae_get_account_manager = get_account_manager
 app.include_router(trae_gateway_router)
+from codebuddy_proxy.loomy_gateway import router as loomy_gateway_router
+app.include_router(loomy_gateway_router)
 
 
 async def route_model_chat(body, protocol, original=None):
@@ -1179,7 +1181,7 @@ async def route_model_chat(body, protocol, original=None):
             trae_accounts = getattr(manager, 'trae_accounts', None)
             if failed and trae_accounts is not None:
                 known.update(('trae', item['id']) for item in trae_accounts.snapshot()['accounts'])
-            session_routes = SessionRouting(root)
+            session_routes = SessionRouting(root, event_logger=getattr(state, 'write_log', None))
             target = await asyncio.to_thread(session_routes.resolve, session, name, options, bool(failed), known)
         except SessionRoutingError as exc:
             raise HTTPException(409, str(exc)) from None
@@ -1217,7 +1219,7 @@ async def route_model_chat(body, protocol, original=None):
     def record_outcome(outcome):
         try:
             if auto_assign:
-                session_routes.record(name, target, outcome, auto_switch)
+                session_routes.record(name, target, outcome, auto_switch, session=session)
             elif auto_switch:
                 failover_state.record(root, name, initial, target, options, outcome)
         except Exception:

@@ -143,7 +143,7 @@ function makePageElements() {
     'retry-button', 'manual-auth-link', 'auto-switch-toggle', 'settings-status',
     'auto-checkin-toggle', 'checkin-settings-status', 'travel-auto', 'travel-message', 'sync-status', 'language-select',
     'trae-list', 'trae-message', 'trae-login-status', 'trae-login-link', 'trae-cancel',
-    'trae-auto', 'trae-add', 'add-account-button', 'add-account-dialog', 'add-dialog-close', 'add-workbuddy-global',
+    'trae-auto', 'trae-add', 'qoder-add', 'qoder-global-add', 'qoder-list', 'qoder-login-status', 'qoder-login-link', 'qoder-cancel', 'loomy-list', 'loomy-login', 'loomy-close', 'loomy-status', 'loomy-phone', 'loomy-code', 'loomy-add', 'loomy-send', 'loomy-submit', 'add-account-button', 'add-account-dialog', 'add-dialog-close', 'add-workbuddy-global',
     'accounts-tab', 'routing-tab', 'accounts-panel', 'routing-panel', 'routing-refresh', 'routing-status', 'routing-list', 'routing-default-account', 'routing-default-trae'
   ];
   const elements = Object.fromEntries(ids.map((id) => [id, new Element(
@@ -153,6 +153,7 @@ function makePageElements() {
   label.textContent = '关联所选区域';
   elements['associate-button'].append(label);
   elements['add-account-dialog'].hidden = true;
+  elements['loomy-login'].hidden = true;
   return elements;
 }
 
@@ -206,7 +207,7 @@ function makeDocument(elements, staticNodes = []) {
     querySelectorAll: (selector) => allElements().filter((node) => matchesSelector(node, selector)),
     createElement: (tag) => new Element(tag),
     addEventListener(name, fn) { (listeners[name] ||= []).push(fn); },
-    async dispatch(name) { for (const fn of listeners[name] || []) await fn(); },
+    async dispatch(name, event = {}) { for (const fn of listeners[name] || []) await fn(event); },
   };
 }
 
@@ -281,6 +282,9 @@ function startPage(document, window, fetch, clock = Date) {
   const DateType = typeof clock === 'function' ? clock : class TestDate extends Date { static now() { return clock.now(); } };
   const adaptedFetch = (url, options) => url.includes('/travel')
     ? (fetch.travel ? fetch.travel(url, options || {}) : Promise.resolve(jsonResponse({enabled: false})))
+    : url.includes('/loomy/') ? (fetch.loomy ? fetch.loomy(url, options || {}) : Promise.resolve(jsonResponse({accounts: []})))
+    : (url.includes('/qoder/') || url.includes('/qoder-global/'))
+    ? (fetch.qoder ? fetch.qoder(url, options || {}) : Promise.resolve(jsonResponse({accounts: []})))
     : url.includes('/trae/')
     ? (fetch.trae ? fetch.trae(url, options || {}) : Promise.resolve(jsonResponse({accounts: [], auto_checkin_enabled: false})))
     : fetch(url, options);
@@ -411,6 +415,28 @@ async function verifyUnifiedAddDialog() {
     assert.equal(opened.length, 1);
     assert.equal(expected === 'trae' ? writes[0].provider : writes[0].backend, expected);
   }
+}
+
+async function verifyTraeLoginFailureKeepsPopupVisible() {
+  const elements = makePageElements(), document = makeDocument(elements);
+  const { window, popup } = makeWindow(makeTimers());
+  async function fetch(url) {
+    if (url.endsWith('/accounts')) return jsonResponse(snapshotFixture([]));
+    if (url.endsWith('/settings')) return jsonResponse(settingsFixture());
+    return jsonResponse({});
+  }
+  fetch.trae = async (url, options = {}) => {
+    if (url.endsWith('/logins') && options.method === 'POST') return jsonResponse({id:'trae-job', status:'pending'});
+    if (url.endsWith('/logins/trae-job')) return jsonResponse({id:'trae-job', status:'failed', error:'Trae 设备激活未确认'});
+    return jsonResponse({accounts:[], auto_checkin_enabled:false});
+  };
+  startPage(document, window, fetch);
+  await flush(); await flush();
+  await elements['trae-add'].dispatch('click');
+  await flush(); await flush();
+  assert.equal(popup.closed, false);
+  assert.match(popup.document.body.textContent, /登录未完成/);
+  assert.match(elements['trae-login-status'].textContent, /设备激活未确认/);
 }
 
 async function verifyProviderModelLists() {
@@ -996,13 +1022,14 @@ async function verifyHttpErrorNoticeRelocalizes() {
   startPage(document, window, fetch);
   await flush();
   assert.match(elements.notice.textContent, /Request failed.*503/);
+  const requestCount = requests.length;
   elements['language-select'].value = 'zh-CN';
   await elements['language-select'].dispatch('change');
   assert.match(elements.notice.textContent, /请求失败.*503/);
   elements['language-select'].value = 'en';
   await elements['language-select'].dispatch('change');
   assert.match(elements.notice.textContent, /Request failed.*503/);
-  assert.equal(requests.length, 2, 'language changes must not retry failed requests');
+  assert.equal(requests.length, requestCount, 'language changes must not retry failed requests');
 }
 
 async function verifyLanguageFallbackAndUnavailableStorage() {
@@ -1407,6 +1434,126 @@ async function verifyAutoCheckinIsBackendOwned() {
   assert.deepEqual(signWrites, ['existing']);
 }
 
+async function verifyLoomyLoginDialog() {
+  const elements = makePageElements(), document = makeDocument(elements), {window} = makeWindow(makeTimers());
+  const requests = [];
+  let resolveSms;
+  async function fetch(url) {
+    if (url.endsWith('/accounts')) return jsonResponse(snapshotFixture([]));
+    if (url.endsWith('/settings')) return jsonResponse(settingsFixture());
+    return jsonResponse({});
+  }
+  fetch.loomy = async (url, options = {}) => {
+    if (url.endsWith('/loomy/accounts')) return jsonResponse({accounts:[{id:'linked',uid:'u1',phone:'138****0000'}]});
+    requests.push({url, body: JSON.parse(options.body)});
+    if (url.endsWith('/sms')) return await new Promise(resolve => { resolveSms = resolve; });
+    if (url.endsWith('/login')) return jsonResponse({initialized:true});
+    throw new Error('unexpected request');
+  };
+  startPage(document, window, fetch); await flushMany();
+  await elements['add-account-button'].dispatch('click');
+  await elements['loomy-add'].dispatch('click');
+  assert.equal(elements['add-account-dialog'].hidden, true);
+  assert.equal(elements['loomy-login'].hidden, false);
+  elements['loomy-phone'].value = '13800138000';
+  const sending = elements['loomy-send'].dispatch('click');
+  await flush();
+  assert.equal(elements['loomy-send'].disabled, true);
+  assert.equal(elements['loomy-send'].textContent, '发送中…');
+  resolveSms(jsonResponse({job_id:'job-1'})); await sending;
+  assert.equal(elements['loomy-status'].textContent, '验证码已发送，请查收短信。');
+  elements['loomy-code'].value = '123456';
+  await elements['loomy-submit'].dispatch('click');
+  assert.equal(elements['loomy-login'].hidden, true);
+  assert.equal(elements['loomy-code'].value, '');
+  assert.equal(elements.notice.textContent, 'Loomy 账号关联成功。');
+  assert.equal(requests[1].body.job_id, 'job-1');
+  const relogin = walk(elements['loomy-list']).find(node => node.textContent === '重新登录');
+  await relogin.dispatch('click');
+  assert.equal(elements['loomy-login'].hidden, false);
+  elements['loomy-phone'].value = '13800138000';
+  const stale = elements['loomy-send'].dispatch('click'); await flush();
+  assert.equal(requests[2].body.account_id, 'linked');
+  await elements['loomy-close'].dispatch('click');
+  assert.equal(elements['loomy-login'].hidden, true);
+  await elements['loomy-add'].dispatch('click');
+  resolveSms(jsonResponse({job_id:'stale'})); await stale;
+  await elements['loomy-submit'].dispatch('click');
+  assert.equal(elements['loomy-status'].textContent, '请先获取验证码。');
+  await document.dispatch('keydown', {key:'Escape'});
+  assert.equal(elements['loomy-login'].hidden, true);
+}
+
+async function verifyLoomyStatusFeedback() {
+  const elements = makePageElements(), document = makeDocument(elements), {window} = makeWindow(makeTimers());
+  elements['loomy-login'].hidden = true;
+  async function fetch(url) {
+    if (url.endsWith('/accounts')) return jsonResponse(snapshotFixture([]));
+    if (url.endsWith('/settings')) return jsonResponse(settingsFixture());
+    return jsonResponse({});
+  }
+  let resolveQuery;
+  let fail = false;
+  fetch.loomy = async (url) => {
+    if (url.endsWith('/loomy/accounts')) return jsonResponse({accounts:[{id:'one',uid:'u1',phone:'138****0000'}, {id:'two',uid:'u2',phone:'139****0000'}]});
+    if (fail) return jsonResponse({detail:'积分查询失败'}, false, 502);
+    return await new Promise(resolve => { resolveQuery = resolve; });
+  };
+  startPage(document, window, fetch);
+  await flushMany();
+  const cards = elements['loomy-list'].children;
+  const first = walk(cards[0]), second = walk(cards[1]);
+  const button = first.find(node => node.textContent === '查询每日积分状态');
+  const status = first.find(node => node.textContent === '每日积分状态尚未查询');
+  assert.ok(button && status);
+  const pending = button.dispatch('click');
+  await flush();
+  assert.equal(status.textContent, '正在查询积分记录…');
+  assert.equal(button.disabled, true);
+  assert.equal(elements['loomy-login'].hidden, true);
+  resolveQuery(jsonResponse({status:'unknown',message:'积分查询成功；每日刷新状态尚无法确认'}));
+  await pending;
+  assert.equal(button.disabled, false);
+  assert.equal(status.textContent, '积分查询成功；每日刷新状态尚无法确认');
+  assert.ok(second.some(node => node.textContent === '每日积分状态尚未查询'));
+  fail = true;
+  await button.dispatch('click');
+  assert.equal(status.textContent, '积分查询失败');
+  assert.equal(button.disabled, false);
+}
+
+async function verifyQoderGlobalControls() {
+  const elements = makePageElements(), document = makeDocument(elements), {window, popup} = makeWindow(makeTimers());
+  const calls = [];
+  async function fetch(url) {
+    if (url.endsWith('/accounts')) return jsonResponse(snapshotFixture([]));
+    if (url.endsWith('/settings')) return jsonResponse(settingsFixture());
+    return jsonResponse({});
+  }
+  fetch.qoder = async (url, options = {}) => {
+    calls.push({url, method: options.method || 'GET'});
+    if (url.endsWith('/qoder-global/accounts')) return jsonResponse({accounts:[{id:'global-id', uid:'123', nickname:'Global user'}]});
+    if (url.endsWith('/qoder/accounts')) return jsonResponse({accounts:[]});
+    assert.equal(options.headers.get('X-Account-Manager'), '1');
+    if (url.endsWith('/logins')) return jsonResponse({id:'global-job', auth_url:'https://qoder.com/device/selectAccounts'});
+    if (url.endsWith('/poll')) return jsonResponse({status:'pending'});
+    if (url.endsWith('/checkin')) return jsonResponse({status:'checked', message:'ok'});
+    return jsonResponse({status:'cancelled'});
+  };
+  startPage(document, window, fetch);
+  await flushMany();
+  assert.ok(walk(elements['qoder-list']).some(node => node.textContent === 'Global user'));
+  const checkin = walk(elements['qoder-list']).find(node => node.textContent === '签到');
+  assert.ok(checkin); await checkin.dispatch('click');
+  assert.ok(calls.some(call => call.url.endsWith('/qoder-global/accounts/global-id/checkin') && call.method === 'POST'));
+  await elements['qoder-global-add'].dispatch('click');
+  await flushMany();
+  assert.equal(popup.location.href, 'https://qoder.com/device/selectAccounts');
+  assert.ok(calls.some(call => call.url.endsWith('/qoder-global/logins/global-job/poll')));
+  await elements['qoder-cancel'].dispatch('click');
+  assert.ok(calls.some(call => call.url.endsWith('/qoder-global/logins/global-job') && call.method === 'DELETE'));
+}
+
 async function verifyCatTravelControls() {
   const elements = makePageElements(), document = makeDocument(elements), {window} = makeWindow(makeTimers());
   let enabled = false;
@@ -1448,9 +1595,13 @@ async function verifyCatTravelControls() {
 }
 
 (async () => {
+  await verifyLoomyLoginDialog();
+  await verifyLoomyStatusFeedback();
+  await verifyQoderGlobalControls();
   await verifyCatTravelControls();
   await verifyModelRoutingTab();
   await verifyUnifiedAddDialog();
+  await verifyTraeLoginFailureKeepsPopupVisible();
   await verifyProviderModelLists();
   await verifyTraeControlsInitialize();
   await verifyReloginButtons();
