@@ -154,3 +154,71 @@ def test_relogin_does_not_replace_a_different_account(tmp_path, monkeypatch):
             await accounts.login(job['job_id'], '123456')
         assert accounts._load()[0]['session'] == 'original-secret'
     asyncio.run(run())
+
+
+def test_loomy_credits_and_checkin_receipt(tmp_path, monkeypatch):
+    import pytest
+    from buddy_agent_auth.providers.codebuddy.account_store import _atomic_json
+    from buddy_agent_auth.providers.codebuddy.login_jobs import AccountManagerError
+    from codebuddy_proxy.loomy_accounts import LoomyAccounts
+    store = LoomyAccounts(tmp_path)
+    _atomic_json(store.path, [{'id':'a','uid':'u','phone':'13800138000','session':'private'}])
+    calls = []
+    async def records(client, token):
+        assert token == 'private'
+        return {'code':'000000', 'data':{'balance':14000, 'dailyBalance':4804, 'availableBalance':18804, 'list':[{'secret':'do not expose'}]}}
+    async def login_init(client, token):
+        calls.append(token)
+        return {'code':'000000','data':{'alreadyProcessed':True, 'dailyCycleDate':'2026-11-26', 'dailyQuota':5000}}
+    monkeypatch.setattr(p, 'records', records); monkeypatch.setattr(p, 'first_login', login_init)
+    async def run():
+        credits = await store.credits('a')
+        assert credits['remaining'] == 18804
+        assert [entry['remaining'] for entry in credits['packages']] == [14000,4804]
+        assert 'private' not in str(credits) and 'do not expose' not in str(credits)
+        receipt = await store.checkin('a')
+        assert calls == ['private'] and receipt['status'] == 'unknown' and receipt['cycle_date'] == '2026-11-26'
+        assert (await store.checkin_status('a')) == receipt
+        async def bad_init(client, token): return {'code':'000000','data':{'alreadyProcessed':True}}
+        monkeypatch.setattr(p, 'first_login', bad_init)
+        assert (await store.checkin('a'))['status'] == 'unknown'
+        async def bad_records(client, token): return {'code':'000000','data':{'balance':False,'dailyBalance':0}}
+        monkeypatch.setattr(p, 'records', bad_records)
+        with pytest.raises(AccountManagerError): await store.credits('a')
+    asyncio.run(run())
+
+
+def test_loomy_checkin_post_requires_write_header(tmp_path):
+    from buddy_agent_auth.providers.codebuddy.account_store import _atomic_json
+    store = LoomyAccounts(tmp_path)
+    _atomic_json(store.path, [{'id':'a','uid':'u','phone':'13800138000','session':'private'}])
+    manager = SimpleNamespace(store=SimpleNamespace(root=tmp_path), _lock=RLock(), loomy_accounts=store)
+    app = FastAPI(); app.include_router(create_admin_router(lambda: manager))
+    with TestClient(app, client=('127.0.0.1',12345), base_url='http://localhost') as client:
+        assert client.post('/admin/api/loomy/accounts/a/checkin').status_code == 403
+
+
+def test_loomy_models_account_selection_and_invalid_payload(tmp_path, monkeypatch):
+    from codebuddy_proxy import loomy_gateway as gateway
+    from buddy_agent_auth.providers.codebuddy.account_store import _atomic_json
+    store = LoomyAccounts(tmp_path)
+    _atomic_json(store.path, [
+        {'id':'a','uid':'u1','phone':'13800138000','session':'token-a'},
+        {'id':'b','uid':'u2','phone':'13900139000','session':'token-b'},
+    ])
+    manager = SimpleNamespace(store=SimpleNamespace(root=tmp_path), _lock=RLock(), loomy_accounts=store)
+    seen = []
+    def handle(req):
+        seen.append(req.headers['token'])
+        if req.headers['token'] == 'token-b': return httpx.Response(200, json={'code':'100002','desc':'expired'})
+        return httpx.Response(200, json={'object':'list','data':[{'id':'model-a','name':'Model A'}]})
+    original = httpx.AsyncClient
+    monkeypatch.setattr(gateway.httpx, 'AsyncClient', lambda **kwargs: original(transport=httpx.MockTransport(handle), **kwargs))
+    app=FastAPI(); app.state.trae_get_account_manager=lambda: manager; app.include_router(gateway.router)
+    with TestClient(app) as client:
+        assert client.get('/loomy/v1/models').status_code == 409
+        response = client.get('/loomy/v1/models', headers={'X-Loomy-Account-Id':'a'})
+        assert response.json()['data'][0]['id'] == 'model-a'
+        response = client.get('/loomy/v1/models', headers={'X-Loomy-Account-Id':'b'})
+        assert response.status_code == 502 and 'token-b' not in response.text
+    assert seen == ['token-a', 'token-b']

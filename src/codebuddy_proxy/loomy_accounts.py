@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import math
 import time
 import uuid
 from pathlib import Path
@@ -18,7 +19,10 @@ class LoomyAccounts:
     def __init__(self, root):
         self.path = Path(root) / 'loomy' / 'accounts.json'
         self.lock = asyncio.Lock()
+        self.checkin_lock = asyncio.Lock()
         self.jobs = {}
+        self.checkins = {}
+        self.model_cache = {}
 
     def _load(self):
         if not self.path.exists():
@@ -70,6 +74,7 @@ class LoomyAccounts:
                         raise AccountManagerError('账号已关联，请使用重新登录', status_code=409)
                     account['id'] = existing['id'] if existing else hashlib.sha256(account['uid'].encode()).hexdigest()
                     _atomic_json(self.path, [a for a in data if a['id'] != account['id']] + [account])
+                    self.model_cache.pop(account['id'], None)
                     self.jobs.pop(job_id, None)
                     try:
                         await protocol.first_login(client, account['session'])
@@ -99,6 +104,35 @@ class LoomyAccounts:
             if len(remaining) == len(accounts):
                 raise AccountManagerError('未找到该账号', status_code=404)
             _atomic_json(self.path, remaining)
+            self.checkins.pop(account_id, None)
+            self.model_cache.pop(account_id, None)
+
+    async def credits(self, account_id):
+        account = await self.get(account_id)
+        try:
+            async with httpx.AsyncClient(timeout=30, follow_redirects=False) as client:
+                payload = await protocol.records(client, account['session'])
+            if payload.get('code') != '000000':
+                raise ValueError('missing success code')
+            data = payload.get('data')
+            if not isinstance(data, dict):
+                raise ValueError('missing data')
+            def number(value):
+                if isinstance(value, bool):
+                    raise ValueError('invalid balance')
+                value = float(value)
+                if not math.isfinite(value) or value < 0:
+                    raise ValueError('invalid balance')
+                return value
+            permanent = number(data['balance'])
+            daily = number(data['dailyBalance'])
+            available = number(data['availableBalance']) if data.get('availableBalance') is not None else permanent + daily
+            return {'remaining': available, 'packages': [
+                {'name': '长期积分', 'remaining': permanent},
+                {'name': '每日赠送积分', 'remaining': daily},
+            ]}
+        except (httpx.HTTPError, ValueError, TypeError, KeyError, protocol.LoomyError):
+            raise AccountManagerError('积分查询失败，请检查账号登录状态或稍后重试', status_code=502) from None
 
     async def checkin_status(self, account_id):
         account = await self.get(account_id)
@@ -107,5 +141,24 @@ class LoomyAccounts:
                 await protocol.records(client, account['session'])
         except (httpx.HTTPError, ValueError, protocol.LoomyError):
             raise AccountManagerError('积分查询失败，请检查账号登录状态', status_code=502) from None
-        # shortcut: daily refresh has no confirmed client-side receipt, upgrade after real-account evidence.
-        return {'status': 'unknown', 'message': '积分查询成功；每日刷新状态尚无法确认'}
+        return self.checkins.get(account_id, {'status': 'unknown', 'message': '积分查询成功；每日刷新状态尚无法确认'})
+
+    async def checkin(self, account_id):
+        async with self.checkin_lock:
+            account = await self.get(account_id)
+            try:
+                async with httpx.AsyncClient(timeout=30, follow_redirects=False) as client:
+                    result = await protocol.first_login(client, account['session'])
+                data = result.get('data')
+                if result.get('code') != '000000' or not isinstance(data, dict):
+                    raise ValueError('missing receipt')
+                from datetime import date
+                cycle = data.get('dailyCycleDate')
+                if not isinstance(cycle, str) or date.fromisoformat(cycle).isoformat() != cycle:
+                    raise ValueError('invalid cycle')
+                state = {'status': 'unknown', 'cycle_date': cycle,
+                         'message': f'已调用登录初始化；服务端每日积分周期为 {cycle}，签到结果尚未确认'}
+            except (httpx.HTTPError, ValueError, TypeError, protocol.LoomyError):
+                state = {'status': 'unknown', 'message': '积分初始化结果未确认，请先查询积分后再决定是否重试'}
+            self.checkins[account_id] = state
+            return state

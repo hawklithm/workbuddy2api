@@ -1,7 +1,12 @@
 """Observe routed responses without replaying an in-flight request."""
 import json
+import codecs
+import re
+import time
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from codebuddy_proxy.model_routing import failover_state
 
@@ -11,9 +16,150 @@ def error_outcome(error, provider=None):
         return 'error'
     code = error.get('code')
     text = ' '.join(str(error.get(key, '')) for key in ('type', 'message')).lower()
-    if (provider == 'trae' and code in (4008, 1005)) or any(word in text for word in ('insufficient_quota', 'quota exceeded', 'credits exhausted', '余额不足', '额度耗尽', '积分不足')):
+    if ((provider == 'trae' and str(code) in ('4008', '1005'))
+            or (provider == 'workbuddy' and str(code) == '6004')
+            or any(word in text for word in ('insufficient_quota', 'quota exceeded', 'credits exhausted', '余额不足', '额度耗尽', '积分不足', '超出频率限制'))):
         return 'quota'
+    if provider == 'workbuddy' and str(code) == '11140':
+        return 'auth'
     return 'error'
+
+
+def cooldown_seconds(response, error, outcome):
+    if outcome != 'quota':
+        return 300 if outcome == 'auth' else 60
+    retry_after = response.headers.get('retry-after', '')
+    delay = None
+    if retry_after:
+        try:
+            delay = float(retry_after)
+        except ValueError:
+            try:
+                delay = parsedate_to_datetime(retry_after).timestamp() - time.time()
+            except (ValueError, TypeError, OverflowError):
+                pass
+    if delay is None and isinstance(error, dict):
+        message = str(error.get('message', ''))
+        match = re.search(r'(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\s*UTC([+-]\d{1,2})', message)
+        if match:
+            try:
+                zone = timezone(timedelta(hours=int(match.group(2))))
+                delay = datetime.strptime(match.group(1), '%Y-%m-%d %H:%M:%S').replace(tzinfo=zone).timestamp() - time.time()
+            except ValueError:
+                pass
+    if delay is None or not 0 < delay <= 7 * 86400:
+        return 3600
+    return max(1, int(delay))
+
+
+def expose_model(response, upstream, public):
+    if upstream == public:
+        return response
+    def project(data):
+        if not isinstance(data, dict): return data
+        for obj in (data, data.get('response'), data.get('message')):
+            if isinstance(obj, dict) and obj.get('model') == upstream:
+                obj['model'] = public
+        return data
+    if isinstance(response, JSONResponse):
+        try:
+            data = project(json.loads(response.body))
+            headers = {k: v for k, v in response.headers.items() if k.lower() != 'content-length'}
+            return JSONResponse(data, status_code=response.status_code, headers=headers, background=response.background)
+        except (ValueError, TypeError):
+            return response
+    if not isinstance(response, StreamingResponse): return response
+    original = response.body_iterator
+    async def rewrite():
+        pending = ''
+        decoder = codecs.getincrementaldecoder('utf-8')('replace')
+        try:
+            async for raw in original:
+                pending += decoder.decode(raw) if isinstance(raw, bytes) else raw
+                lines = pending.split('\n'); pending = lines.pop()
+                for line in lines:
+                    if line.startswith('data:') and line[5:].strip() != '[DONE]':
+                        try: line = 'data: ' + json.dumps(project(json.loads(line[5:].strip())), ensure_ascii=False)
+                        except (ValueError, TypeError): pass
+                    yield line + '\n'
+                if len(pending) > 1024 * 1024:
+                    yield pending; pending = ''
+            pending += decoder.decode(b'', final=True)
+            if pending: yield pending
+        finally:
+            await original.aclose()
+    response.body_iterator = rewrite()
+    return response
+
+
+async def preflight_stream(response, provider):
+    """Hold only pre-content SSE; explicit quota/auth rejection is safe to retry."""
+    if not isinstance(response, StreamingResponse):
+        return response
+    iterator = response.body_iterator
+    buffered, pending = [], ''
+    size = 0
+    try:
+        async for raw in iterator:
+            buffered.append(raw)
+            text = raw.decode('utf-8', errors='replace') if isinstance(raw, bytes) else raw
+            size += len(text)
+            pending += text
+            lines = pending.split('\n')
+            pending = lines.pop()
+            commit = size > 65536
+            for line in lines:
+                if not line.startswith('data:'):
+                    continue
+                value = line[5:].strip()
+                if not value:
+                    continue
+                if value == '[DONE]':
+                    commit = True
+                    break
+                try:
+                    data = json.loads(value)
+                except ValueError:
+                    commit = True
+                    break
+                error = data.get('error') if isinstance(data, dict) else None
+                if not error and isinstance(data, dict) and data.get('type') == 'response.failed':
+                    error = (data.get('response') or {}).get('error')
+                outcome = error_outcome(error, provider) if error else None
+                if outcome in ('quota', 'auth'):
+                    await iterator.aclose()
+                    retry_after = response.headers.get('retry-after')
+                    headers = {'Retry-After': retry_after} if retry_after else None
+                    return JSONResponse({'error': error}, status_code=429 if outcome == 'quota' else 403, headers=headers)
+                if error:
+                    commit = True
+                    break
+                choices = data.get('choices') if isinstance(data, dict) else None
+                if not isinstance(choices, list) or any(
+                    not isinstance(choice, dict)
+                    or choice.get('finish_reason') is not None
+                    or not isinstance(choice.get('delta'), dict)
+                    or any(key != 'role' for key in choice['delta'])
+                    for choice in choices
+                ):
+                    commit = True
+                    break
+            if commit:
+                break
+    except BaseException:
+        await iterator.aclose()
+        raise
+
+    async def replay():
+        try:
+            for chunk in buffered:
+                yield chunk
+            async for chunk in iterator:
+                yield chunk
+        finally:
+            await iterator.aclose()
+    response.body_iterator = replay()
+    return response
 
 
 def observe_response(response, root, model, initial, target, options, recorder=None):

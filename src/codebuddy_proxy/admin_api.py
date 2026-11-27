@@ -386,18 +386,65 @@ def create_admin_router(get_manager: Callable[[], AccountManager]) -> APIRouter:
     @router.get("/admin/api/model-routing")
     async def get_model_routing(request: Request, refresh: bool = False):
         from codebuddy_proxy.model_routing import ModelRouting, RoutingError, list_candidates
+        from codebuddy_proxy.model_mappings import ModelMappings, MappingError
         from codebuddy_proxy.session_routing import SessionRouting
         manager = get_manager()
         try:
             routing = ModelRouting(manager.store.root)
             routes = routing.read()
-            candidates, failed = await list_candidates(request.app, manager, refresh)
+            try:
+                candidates, failed = await list_candidates(request.app, manager, refresh)
+                catalog_error = None
+            except MappingError as exc:
+                candidates, failed, catalog_error = {}, 0, str(exc)
             session_store = SessionRouting(manager.store.root)
             counts = session_store.binding_counts() if session_store.path.exists() else {}
             exclusions = session_store.assignment_exclusions() if session_store.path.exists() else {}
-            return {'routes': routes, 'auto_switch': routing.read_auto_switch(), 'auto_assign': routing.read_auto_assign(), 'assignment_exclusions': exclusions, 'binding_counts': counts, 'models': candidates, 'unavailable_sources': failed}
+            return {'routes': routes, 'auto_switch': routing.read_auto_switch(), 'auto_assign': routing.read_auto_assign(), 'assignment_exclusions': exclusions, 'binding_counts': counts, 'models': candidates, 'unavailable_sources': failed, 'catalog_error': catalog_error, 'mappings': ModelMappings(manager.store.root).read()}
+        except MappingError as exc:
+            raise HTTPException(503, str(exc)) from None
         except RoutingError:
             raise HTTPException(503, '模型路由配置损坏') from None
+
+    @router.put('/admin/api/model-mappings')
+    async def set_model_mapping(request: Request):
+        from codebuddy_proxy.model_mappings import ModelMappings, MappingError, validate_mapping
+        from codebuddy_proxy.model_routing import list_candidates, failover_state, get_loomy_accounts
+        from codebuddy_proxy.session_routing import SessionRouting
+        _require_write_header(request)
+        payload = await _read_json_object(request, _MAX_SETTINGS_BODY)
+        if set(payload) != {'scope', 'upstream', 'name'}:
+            raise HTTPException(400, '请求参数无效')
+        manager = get_manager()
+        store = ModelMappings(manager.store.root)
+        try:
+            mappings = store.read()
+            scope, upstream, name = payload['scope'], payload['upstream'], payload['name']
+            validate_mapping(scope, upstream, name)
+            candidate = {key: dict(value) for key, value in mappings.items()}
+            entries = candidate.setdefault(scope, {})
+            if name is None or name == upstream: entries.pop(upstream, None)
+            else: entries[upstream] = name
+            await list_candidates(request.app, manager, mappings=candidate)
+            mappings, old, new = store.set(scope, upstream, name)
+            if old != new:
+                provider = 'workbuddy' if scope.startswith('workbuddy-') else scope
+                if provider == 'workbuddy':
+                    backend = 'global' if scope.endswith('global') else 'domestic'
+                    accounts = [a['id'] for a in manager.store.list_accounts() if a.get('backend') == backend]
+                elif provider == 'trae':
+                    trae = getattr(manager, 'trae_accounts', None)
+                    accounts = [a['id'] for a in trae.snapshot()['accounts']] if trae else []
+                else:
+                    loomy = get_loomy_accounts(manager)
+                    accounts = [a['id'] for a in (await loomy.snapshot())['accounts']] if loomy else []
+                failover_state.invalidate_accounts(manager.store.root, {old, new}, {(provider, account) for account in accounts})
+                session_store = SessionRouting(manager.store.root)
+                if session_store.path.exists():
+                    session_store.clear_mapping_state({old, new}, provider, accounts)
+            return {'mappings': mappings}
+        except MappingError as exc:
+            raise HTTPException(400, str(exc)) from None
 
     @router.put("/admin/api/model-routing")
     async def set_model_routing(request: Request):
@@ -410,7 +457,7 @@ def create_admin_router(get_manager: Callable[[], AccountManager]) -> APIRouter:
         manager = get_manager()
         if target is not None:
             if (not isinstance(target, dict) or set(target) != {'provider', 'account_id'}
-                    or target.get('provider') not in ('workbuddy', 'trae') or not isinstance(target.get('account_id'), str)):
+                    or target.get('provider') not in ('workbuddy', 'trae', 'loomy') or not isinstance(target.get('account_id'), str)):
                 raise HTTPException(400, '请求参数无效')
             candidates, _ = await list_candidates(request.app, manager)
             if not any(item['provider'] == target['provider'] and item['account_id'] == target['account_id'] for item in candidates.get(model, [])):
@@ -464,7 +511,7 @@ def create_admin_router(get_manager: Callable[[], AccountManager]) -> APIRouter:
         payload = await _read_json_object(request, _MAX_SETTINGS_BODY)
         if (set(payload) != {'model', 'provider', 'account_id', 'enabled'}
                 or not isinstance(payload['model'], str) or not payload['model'].strip() or len(payload['model']) > 256
-                or payload['provider'] not in ('workbuddy', 'trae')
+                or payload['provider'] not in ('workbuddy', 'trae', 'loomy')
                 or not isinstance(payload['account_id'], str) or not payload['account_id']
                 or type(payload['enabled']) is not bool):
             raise HTTPException(400, '请求参数无效')
@@ -894,6 +941,21 @@ def create_admin_router(get_manager: Callable[[], AccountManager]) -> APIRouter:
     async def loomy_status(account_id: str):
         try:
             return await loomy_manager().checkin_status(account_id)
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.get('/admin/api/loomy/accounts/{account_id}/credits')
+    async def loomy_credits(account_id: str):
+        try:
+            return await loomy_manager().credits(account_id)
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.post('/admin/api/loomy/accounts/{account_id}/checkin')
+    async def loomy_checkin(account_id: str, request: Request):
+        _require_write_header(request)
+        try:
+            return await loomy_manager().checkin(account_id)
         except Exception as exc:
             _raise_manager_error(exc)
 

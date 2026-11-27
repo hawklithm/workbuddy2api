@@ -145,21 +145,21 @@ def test_transport_failure_is_classified_without_leaking_details(monkeypatch, ca
 
 def test_upstream_error_is_not_treated_as_completion():
     converter = gateway.Converter("glm")
-    frames = converter.event("error", {"code": 4001, "message": "private upstream detail"})
-    assert frames == [{"error": {"message": "Trae upstream returned an error", "type": "upstream_error", "code": 4001}}]
+    frames = converter.event("error", {"code": 4029, "message": "账号迁移中，AI 服务暂时不可用，请稍后重试"})
+    assert frames == [{"error": {"message": "Trae upstream error (4029): 账号迁移中，AI 服务暂时不可用，请稍后重试", "type": "upstream_error", "code": 4029}}]
     assert converter.finished
     assert converter.event("done", {}) == []
 
 
-def test_rate_limit_event_reports_safe_code(caplog):
+def test_rate_limit_event_preserves_reason_and_code(caplog):
     converter = gateway.Converter('m')
-    frames = converter.event('error', {'code': 4008, 'message': 'private detail'})
+    frames = converter.event('error', {'code': 4008, 'message': 'Premium usage limit resets at 09:00', 'token': 'private-token'})
     assert frames[0]['error']['type'] == 'rate_limit_error'
     assert frames[0]['error']['code'] == 4008
-    assert 'premium usage limit' in frames[0]['error']['message']
-    assert 'private detail' not in str(frames)
+    assert 'Premium usage limit resets at 09:00' in frames[0]['error']['message']
+    assert 'private-token' not in str(frames)
     assert 'code=4008' in caplog.text
-    assert 'private detail' not in caplog.text
+    assert 'private-token' not in caplog.text
 
 
 def test_rate_limit_propagates_through_stream_and_non_stream(monkeypatch):
@@ -171,7 +171,7 @@ def test_rate_limit_propagates_through_stream_and_non_stream(monkeypatch):
     monkeypatch.setattr(gateway, 'load_account', lambda *args: ('user', 'jwt', 'device', 'machine'))
     real_client = httpx.AsyncClient
     monkeypatch.setattr(gateway.httpx, 'AsyncClient', lambda **kwargs: real_client(
-        transport=httpx.MockTransport(lambda request: httpx.Response(200, content=b'event: error\ndata: {"code":4008,"message":"private"}\n\n')), **kwargs))
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, content=b'event: error\ndata: {"code":4008,"message":"Usage limit reached","token":"private"}\n\n')), **kwargs))
     async def run():
         async with real_client(transport=httpx.ASGITransport(app=app), base_url='http://local') as client:
             for stream in (False, True):
@@ -179,6 +179,7 @@ def test_rate_limit_propagates_through_stream_and_non_stream(monkeypatch):
                 assert response.status_code == (200 if stream else 429)
                 assert 'rate_limit_error' in response.text
                 assert '4008' in response.text
+                assert 'Usage limit reached' in response.text
                 assert 'private' not in response.text
     asyncio.run(run())
 

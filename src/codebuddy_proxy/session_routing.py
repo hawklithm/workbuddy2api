@@ -47,7 +47,7 @@ class SessionRouting:
         db.execute('CREATE TABLE IF NOT EXISTS assignment_exclusions (model TEXT NOT NULL, provider TEXT NOT NULL, account TEXT NOT NULL, PRIMARY KEY(model,provider,account))')
         return db
 
-    def resolve(self, session, model, options, catalog_incomplete=False, known_accounts=None):
+    def resolve(self, session, model, options, catalog_incomplete=False, known_accounts=None, attempted=None):
         now = time.time()
         eligible = {(o['provider'], o['account_id']) for o in options}
         db = self.connect()
@@ -59,6 +59,7 @@ class SessionRouting:
                 'SELECT provider,account,blocked_until,reason FROM availability WHERE model=? AND blocked_until>?', (model, now))}
             blocked = set(blocked_details)
             excluded = {tuple(r) for r in db.execute('SELECT provider,account FROM assignment_exclusions WHERE model=?', (model,))}
+            excluded.update(attempted or ())
             if row and row not in blocked and row not in excluded and row in eligible:
                 db.execute('UPDATE bindings SET updated=? WHERE session=? AND model=?', (now, session, model))
                 db.commit()
@@ -77,6 +78,9 @@ class SessionRouting:
                                blocked_count=len(eligible & blocked), excluded_count=len(eligible & excluded),
                                catalog_incomplete=bool(catalog_incomplete),
                                previous_provider=row[0] if row else None, previous_account_id=row[1] if row else None)
+                if eligible and not (eligible - blocked - excluded):
+                    if eligible - excluded and not (eligible - excluded - blocked):
+                        raise SessionRoutingError('该模型没有可用的候选账号：允许使用的账号均在冷却中，请稍后重试')
                 raise SessionRoutingError('该模型没有可用的候选账号')
             loads = {(p, a): count for p, a, count in db.execute('SELECT provider,account,COUNT(*) FROM bindings WHERE model=? GROUP BY provider,account', (model,))}
             provider, account = min(candidates, key=lambda pair: (loads.get(pair, 0), pair[0] != 'workbuddy', pair))
@@ -93,7 +97,7 @@ class SessionRouting:
         finally:
             db.close()
 
-    def record(self, model, target, outcome, switch_errors, session=None):
+    def record(self, model, target, outcome, switch_errors, session=None, cooldown=None):
         provider, account, now = target['provider'], target['account_id'], time.time()
         db = self.connect()
         try:
@@ -108,7 +112,9 @@ class SessionRouting:
             if outcome == 'success':
                 failures, until, reason = 0, 0, None
             elif outcome == 'quota':
-                failures, until, reason = 0, now + 3600, 'quota'
+                failures, until, reason = 0, now + (cooldown if cooldown is not None else 3600), 'quota'
+            elif outcome == 'auth' and switch_errors:
+                failures, until, reason = 0, now + (cooldown if cooldown is not None else 300), 'auth'
             elif outcome == 'error' and switch_errors:
                 failures += 1
                 until, reason = (now + 60, 'errors') if failures >= 5 else (0, None)
@@ -128,6 +134,20 @@ class SessionRouting:
         db = self.connect()
         try:
             db.execute('DELETE FROM bindings WHERE model=?', (model,))
+        finally:
+            db.close()
+
+    def clear_mapping_state(self, models, provider, accounts):
+        if not accounts:
+            return
+        db = self.connect()
+        try:
+            db.execute('BEGIN IMMEDIATE')
+            for model in models:
+                for account in accounts:
+                    db.execute('DELETE FROM bindings WHERE model=? AND provider=? AND account=?', (model, provider, account))
+                    db.execute('DELETE FROM availability WHERE model=? AND provider=? AND account=?', (model, provider, account))
+            db.commit()
         finally:
             db.close()
 

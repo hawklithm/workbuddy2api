@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+import time
 from pathlib import Path
 from buddy_agent_auth.providers.codebuddy.account_store import _atomic_json, _root_lock
 
@@ -29,7 +30,7 @@ class ModelRouting:
                 routes = value['routes']
                 for model, target in routes.items():
                     if (not isinstance(model, str) or not model.strip() or not isinstance(target, dict)
-                            or target.get('provider') not in ('workbuddy', 'trae')
+                            or target.get('provider') not in ('workbuddy', 'trae', 'loomy')
                             or not isinstance(target.get('account_id'), str) or not target['account_id']):
                         raise ValueError()
                 return routes
@@ -115,14 +116,21 @@ class FailoverState:
         with self.lock:
             state = self.models.get(key)
             if state is None or state['initial'] != initial_pair:
-                state = {'initial': initial_pair, 'current': initial_pair, 'failed': set(), 'counts': {}}
+                state = {'initial': initial_pair, 'current': initial_pair, 'failed': {}, 'counts': {}}
                 self.models[key] = state
+            now = time.time()
+            for pair, until in state['failed'].items():
+                if until <= now:
+                    state['counts'].pop(pair, None)
+            state['failed'] = {pair: until for pair, until in state['failed'].items() if until > now}
             if state['current'] not in eligible and state['current'] != initial_pair:
                 state['current'] = initial_pair
+            if state['current'] in state['failed']:
+                state['current'] = next((self.pair(o) for o in options if self.pair(o) not in state['failed']), state['current'])
             provider, account_id = state['current']
             return {'provider': provider, 'account_id': account_id}
 
-    def record(self, root, model, initial, target, options, outcome):
+    def record(self, root, model, initial, target, options, outcome, cooldown=None):
         key, pair = (str(root), model), self.pair(target)
         with self.lock:
             state = self.models.get(key)
@@ -131,12 +139,12 @@ class FailoverState:
             if outcome == 'success':
                 state['counts'][pair] = 0
                 return
-            if outcome not in ('quota', 'error'):
+            if outcome not in ('quota', 'auth', 'error'):
                 return
             state['counts'][pair] = state['counts'].get(pair, 0) + 1
-            if outcome != 'quota' and state['counts'][pair] < 5:
+            if outcome == 'error' and state['counts'][pair] < 5:
                 return
-            state['failed'].add(pair)
+            state['failed'][pair] = time.time() + (cooldown if cooldown is not None else 3600 if outcome == 'quota' else 300 if outcome == 'auth' else 60)
             for option in options:
                 candidate = self.pair(option)
                 if candidate not in state['failed']:
@@ -147,8 +155,45 @@ class FailoverState:
         with self.lock:
             self.models.pop((str(root), model), None)
 
+    def invalidate_accounts(self, root, models, pairs):
+        with self.lock:
+            for model in models:
+                state = self.models.get((str(root), model))
+                if not state:
+                    continue
+                for pair in pairs:
+                    state['failed'].pop(pair, None)
+                    state['counts'].pop(pair, None)
+
+    def available(self, root, model, initial, options, attempted=()):
+        self.choose(root, model, initial, options)
+        with self.lock:
+            state = self.models[(str(root), model)]
+            return [option for option in options
+                    if self.pair(option) not in state['failed'] and self.pair(option) not in attempted]
+
 
 failover_state = FailoverState()
+
+
+def get_loomy_accounts(manager):
+    loomy = getattr(manager, 'loomy_accounts', None)
+    if loomy is None and (Path(manager.store.root) / 'loomy' / 'accounts.json').is_file():
+        from codebuddy_proxy.loomy_accounts import LoomyAccounts
+        with manager._lock:
+            loomy = getattr(manager, 'loomy_accounts', None)
+            if loomy is None:
+                loomy = LoomyAccounts(manager.store.root)
+                manager.loomy_accounts = loomy
+    return loomy
+
+
+async def add_loomy_default(manager, defaults):
+    loomy = get_loomy_accounts(manager)
+    accounts = (await loomy.snapshot())['accounts'] if loomy is not None else []
+    if len(accounts) == 1:
+        defaults['loomy'] = accounts[0]['id']
+    return defaults
 
 
 def provider_defaults(manager, pinned_client=None):
@@ -165,15 +210,21 @@ def provider_defaults(manager, pinned_client=None):
     return {'workbuddy': work_id, 'trae': trae_id}
 
 
-async def list_candidates(app, manager, refresh=False, defaults=None, include_metadata=False):
+async def list_candidates(app, manager, refresh=False, defaults=None, include_metadata=False, mappings=None):
     """List only account/model pairs from non-static provider catalogs."""
     from codebuddy_proxy.trae_models import models_for_account
+    from codebuddy_proxy.model_mappings import ModelMappings, MappingError, provider_scope
+    if mappings is None:
+        mappings = ModelMappings(manager.store.root).read()
     work = manager.store.list_accounts()
     trae = getattr(manager, 'trae_accounts', None)
     trae_records = trae.snapshot()['accounts'] if trae is not None else []
+    loomy = get_loomy_accounts(manager)
+    loomy_records = (await loomy.snapshot())['accounts'] if loomy is not None else []
     if defaults is not None:
         work = [record for record in work if record['id'] == defaults.get('workbuddy')]
         trae_records = [record for record in trae_records if record['id'] == defaults.get('trae')]
+        loomy_records = [record for record in loomy_records if record['id'] == defaults.get('loomy')]
     async def wb(record):
         client = manager.store.get_client(record['id'])
         result = await app.state.admin_workbuddy_models(client, refresh)
@@ -185,7 +236,11 @@ async def list_candidates(app, manager, refresh=False, defaults=None, include_me
         if result.get('source') == 'static_fallback':
             return None
         return record, 'trae', result.get('data', []), result.get('source')
-    results = await asyncio.gather(*(wb(r) for r in work), *(tr(r) for r in trae_records), return_exceptions=True)
+    async def lm(record):
+        from codebuddy_proxy.loomy_gateway import routing_models_for_account
+        result = await routing_models_for_account(loomy, record['id'], refresh)
+        return record, 'loomy', result.get('data', []), 'live'
+    results = await asyncio.gather(*(wb(r) for r in work), *(tr(r) for r in trae_records), *(lm(r) for r in loomy_records), return_exceptions=True)
     models, failed = {}, 0
     for result in results:
         if isinstance(result, BaseException) or result is None:
@@ -196,25 +251,31 @@ async def list_candidates(app, manager, refresh=False, defaults=None, include_me
             failed += 1
             continue
         for entry in entries:
-            model = entry.get('id') if isinstance(entry, dict) else None
-            if not isinstance(model, str) or not model.strip():
+            upstream = entry.get('id') if isinstance(entry, dict) else None
+            if not isinstance(upstream, str) or not upstream.strip():
                 continue
+            scope = provider_scope(provider, record.get('backend'))
+            model = mappings.get(scope, {}).get(upstream, upstream)
             options = models.setdefault(model, [])
             target = {'provider': provider, 'account_id': record['id'],
                       'label': record.get('nickname') or record.get('uid') or provider,
-                      'backend': record.get('backend') if provider == 'workbuddy' else 'trae-cn',
+                      'backend': record.get('backend') if provider == 'workbuddy' else 'trae-cn' if provider == 'trae' else 'loomy',
                       'source': source}
+            if model != upstream:
+                target['upstream_model'] = upstream
             if include_metadata:
                 target['metadata'] = entry
-            if not any(o['provider'] == provider and o['account_id'] == record['id'] for o in options):
-                options.append(target)
+            existing = next((o for o in options if o['provider'] == provider and o['account_id'] == record['id']), None)
+            if existing is not None and existing.get('upstream_model', model) != upstream:
+                raise MappingError('同一账号的多个模型映射到同一名称，请调整映射')
+            if existing is None: options.append(target)
     return models, failed
 
 
 def automatic_target(model, candidates):
     """Prefer WorkBuddy only when its default account actually offers the model."""
     options = candidates.get(model, [])
-    for provider in ('workbuddy', 'trae'):
+    for provider in ('workbuddy', 'trae', 'loomy'):
         option = next((item for item in options if item['provider'] == provider), None)
         if option is not None:
             return {'provider': provider, 'account_id': option['account_id']}

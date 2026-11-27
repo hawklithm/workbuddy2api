@@ -84,6 +84,15 @@
     .modal-card { width: min(100%, 480px); padding: 24px; border: 1px solid var(--line); border-radius: 20px; background: var(--surface); box-shadow: var(--shadow); }
     .modal-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
     .modal-close { border: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: 26px; line-height: 1; }
+    .mapping-dialog { width: min(720px, calc(100% - 32px)); max-height: calc(100dvh - 32px); padding: 0; border: 0; border-radius: 20px; color: var(--text); background: var(--surface); }
+    .mapping-dialog::backdrop { background: rgb(10 16 32 / 55%); }
+    .mapping-dialog .modal-card { width: 100%; max-height: calc(100dvh - 32px); overflow-y: auto; }
+    .mapping-form { display: grid; gap: 10px; margin-top: 20px; }
+    .mapping-dialog .routing-row { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+    .mapping-dialog .routing-row input { width: 100%; min-width: 0; min-height: 38px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); background: var(--surface); font: inherit; }
+    .mapping-dialog .routing-row span { overflow-wrap: anywhere; }
+    #mapping-list .routing-row { grid-template-columns: minmax(0, 1fr) auto; }
+    .routing-toolbar { flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end; }
     .loomy-dialog { max-width: 440px; padding: 28px; }
     .loomy-dialog-badge { display: inline-flex; margin-bottom: 14px; padding: 5px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 750; letter-spacing: .04em; }
     .loomy-form { display: grid; gap: 18px; margin-top: 24px; }
@@ -230,6 +239,7 @@
       .account-actions { justify-items: start; }
       .progress-top { align-items: flex-start; }
       .settings-row { align-items: flex-start; }
+      .mapping-dialog .routing-row { grid-template-columns: minmax(0, 1fr); }
     }
   </style>
 </head>
@@ -332,13 +342,29 @@
       <section id="routing-panel" class="panel" aria-labelledby="routing-heading" hidden>
         <div class="panel-heading"><div><h2 id="routing-heading" data-i18n="routing.heading">模型路由</h2>
           <p class="section-note" data-i18n="routing.description">为模型指定账号；未设置时根据模型清单选择供应商的默认账号。</p></div>
-          <button id="routing-refresh" class="button small" type="button" data-i18n="routing.refresh">刷新模型</button></div>
+          <div class="toolbar routing-toolbar"><button id="mapping-open" class="button small" type="button" aria-haspopup="dialog" aria-controls="mapping-dialog" data-i18n="mapping.title">厂商模型名称映射</button>
+            <button id="routing-refresh" class="button small" type="button" data-i18n="routing.refresh">刷新模型</button></div></div>
         <div class="routing-row"><label for="routing-default-account" data-i18n="routing.defaultAccount">WorkBuddy 默认账号</label><select id="routing-default-account"></select></div>
         <div class="routing-row"><label for="routing-default-trae" data-i18n="routing.defaultTrae">Trae CN 默认账号</label><select id="routing-default-trae"></select></div>
         <p id="routing-status" class="settings-status" role="status" aria-live="polite"></p>
         <div id="routing-list" class="routing-list"></div>
       </section>
     </div>
+    <dialog id="mapping-dialog" class="mapping-dialog" aria-labelledby="mapping-title" aria-describedby="mapping-description">
+      <div class="modal-card">
+        <div class="modal-heading"><div><h2 id="mapping-title" data-i18n="mapping.title">厂商模型名称映射</h2>
+          <p id="mapping-description" class="section-note" data-i18n="mapping.description">按厂商将原始模型 ID 映射为统一名称；未配置时使用原始 ID。</p></div>
+          <button id="mapping-close" class="modal-close" type="button" aria-label="关闭" data-i18n-aria-label="unified.close">×</button></div>
+        <div class="mapping-form">
+          <div class="routing-row"><label for="mapping-scope" data-i18n="mapping.provider">厂商</label><select id="mapping-scope" autofocus><option value="workbuddy-domestic" data-i18n="unified.cn">WorkBuddy 国内</option><option value="workbuddy-global">WorkBuddy Global</option><option value="trae">Trae CN</option><option value="loomy">Loomy</option></select></div>
+          <div class="routing-row"><label for="mapping-upstream" data-i18n="mapping.upstream">原始模型 ID</label><input id="mapping-upstream" maxlength="256" autocomplete="off"></div>
+          <div class="routing-row"><label for="mapping-name" data-i18n="mapping.name">映射名称</label><input id="mapping-name" maxlength="256" autocomplete="off"></div>
+          <button id="mapping-save" class="button small primary" type="button" data-i18n="mapping.save">保存映射</button>
+        </div>
+        <p id="mapping-status" class="settings-status" role="status" aria-live="polite"></p>
+        <div id="mapping-list" class="routing-list"></div>
+      </div>
+    </dialog>
     <div id="add-account-dialog" class="modal-backdrop" hidden>
       <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="add-dialog-title" aria-describedby="add-dialog-description">
         <div class="modal-heading"><div><h2 id="add-dialog-title" data-i18n="unified.dialogTitle">选择账号类型</h2>
@@ -406,6 +432,14 @@
           "routing.assignmentEmpty": "暂无已确认支持该模型的账号，请刷新模型列表。",
           "routing.assignmentHelp": "仅确认提供此模型的勾选账号会参与分配；取消后，已绑定会话在下次请求时重新分配。",
           "routing.bindingCount": "{count} 个会话",
+          "mapping.title": "厂商模型名称映射",
+          "mapping.description": "按厂商将原始模型 ID 映射为统一名称；未配置时使用原始 ID。",
+          "mapping.provider": "厂商",
+          "mapping.upstream": "原始模型 ID",
+          "mapping.name": "映射名称",
+          "mapping.save": "保存映射",
+          "mapping.delete": "删除映射",
+          "mapping.empty": "暂无模型名称映射。",
           "account.default": "默认账号",
           "unified.heading": "已关联账号",
           "unified.description": "在一个列表中管理 WorkBuddy、Trae CN 和 Qoder 账号。",
@@ -721,6 +755,14 @@
           "routing.assignmentEmpty": "No accounts are confirmed to offer this model. Refresh the model list.",
           "routing.assignmentHelp": "Only checked accounts confirmed to offer this model are eligible. Existing sessions are reassigned on their next request after exclusion.",
           "routing.bindingCount": "{count} sessions",
+          "mapping.title": "Provider model name mappings",
+          "mapping.description": "Map each provider's original model IDs to shared names. Unmapped models use their original IDs.",
+          "mapping.provider": "Provider",
+          "mapping.upstream": "Original model ID",
+          "mapping.name": "Mapped name",
+          "mapping.save": "Save mapping",
+          "mapping.delete": "Delete mapping",
+          "mapping.empty": "No model name mappings yet.",
           "account.default": "Default account",
           "unified.heading": "Linked accounts",
           "unified.description": "Manage WorkBuddy, Trae CN and Qoder accounts in one list.",
@@ -1274,6 +1316,7 @@
         renderAssociateButton();
         renderAccounts();
         renderTrae();
+        renderLoomy();
         if (routingView.loaded) renderRouting();
         if (traeStatusKey) traeStatus.textContent = t(traeStatusKey);
         if (traeMessageKey) traeMessage.textContent = t(traeMessageKey);
@@ -1699,9 +1742,9 @@
         panel.className = "model-panel";
         const button = makeButton(t(view.data ? "credits.refresh" : "credits.query"), "button small", async () => {
           view.loading = true; view.error = null;
-          if (provider === "workbuddy") renderAccounts(); else renderTrae();
+          if (provider === "workbuddy") renderAccounts(); else if (provider === "trae") renderTrae(); else renderLoomy();
           try {
-            const prefix = provider === "workbuddy" ? "/accounts" : "/trae/accounts";
+            const prefix = provider === "workbuddy" ? "/accounts" : provider === "trae" ? "/trae/accounts" : "/loomy/accounts";
             const data = await request(`${prefix}/${encodeURIComponent(account.id)}/credits`);
             if (!data || typeof data.remaining !== "number" || !Array.isArray(data.packages)) throw new Error("invalid balance");
             view.data = data;
@@ -1710,7 +1753,7 @@
             view.error = error && error.code === "unknown_balance" ? "credits.unknown" : error && error.code === "upstream_rejected" ? "credits.rejected" : "credits.error";
           } finally {
             view.loading = false;
-            if (provider === "workbuddy") renderAccounts(); else renderTrae();
+            if (provider === "workbuddy") renderAccounts(); else if (provider === "trae") renderTrae(); else renderLoomy();
           }
         });
         button.disabled = view.loading;
@@ -1723,7 +1766,7 @@
         if (view.data && view.data.packages.length) {
           const list = document.createElement("ul"); list.className = "provider-model-list";
           for (const item of view.data.packages) {
-            if (!item || typeof item.remaining !== "number" || !Number.isFinite(item.remaining) || item.remaining <= 0 || item.expired ||
+            if (!item || typeof item.remaining !== "number" || !Number.isFinite(item.remaining) || (provider === "loomy" ? item.remaining < 0 : item.remaining <= 0) || item.expired ||
                 (typeof item.expire_at === "number" && item.expire_at > 0 && item.expire_at * 1000 <= Date.now())) continue;
             const name = typeof item.name === "string" && item.name ? item.name : t("credits.unnamed");
             const total = typeof item.total === "number" ? ` / ${item.total}` : "";
@@ -1749,7 +1792,8 @@
           view.open = !view.open;
           if (view.open && !view.items && !view.loading) void loadProviderModels(provider, account, false);
           else if (provider === "workbuddy") renderAccounts();
-          else renderTrae();
+          else if (provider === "trae") renderTrae();
+          else renderLoomy();
         });
         toggle.setAttribute("aria-expanded", String(view.open));
         heading.append(toggle);
@@ -1775,7 +1819,7 @@
           list.className = "provider-model-list";
           for (const item of view.items) {
             if (!item || typeof item.id !== "string") continue;
-            const name = typeof item.display_name === "string" ? item.display_name : item.id;
+            const name = typeof item.display_name === "string" ? item.display_name : provider === "loomy" && typeof item.name === "string" ? item.name : item.id;
             list.append(makeText("li", "", name !== item.id ? `${name} (${item.id})` : item.id));
           }
           panel.append(list);
@@ -1787,24 +1831,26 @@
         const sequence = ++view.sequence;
         view.loading = true;
         view.error = false;
-        if (provider === "workbuddy") renderAccounts(); else renderTrae();
+        if (provider === "workbuddy") renderAccounts(); else if (provider === "trae") renderTrae(); else renderLoomy();
         try {
           const query = refresh ? "?refresh=true" : "";
           const result = provider === "workbuddy"
             ? await request(`/accounts/${encodeURIComponent(account.id)}/models${query}`)
-            : await request(`/trae/v1/models${query}`, {root: true, headers: {"X-Trae-Account-Id": account.id}});
+            : provider === "trae"
+              ? await request(`/trae/v1/models${query}`, {root: true, headers: {"X-Trae-Account-Id": account.id}})
+              : await request('/loomy/v1/models', {root: true, headers: {"X-Loomy-Account-Id": account.id}});
           if (view.sequence !== sequence) return;
           const items = provider === "workbuddy" ? result && result.models : result && result.data;
           if (!Array.isArray(items)) throw new Error("invalid model list");
           view.items = items;
-          view.source = provider === "workbuddy" ? result.catalog && result.catalog.source : result.source;
+          view.source = provider === "workbuddy" ? result.catalog && result.catalog.source : provider === "loomy" ? 'live' : result.source;
           view.stale = provider === "workbuddy" ? result.catalog && result.catalog.stale === true : result.stale === true;
         } catch (_) {
           if (view.sequence === sequence) view.error = true;
         } finally {
           if (view.sequence === sequence) {
             view.loading = false;
-            if (provider === "workbuddy") renderAccounts(); else renderTrae();
+            if (provider === "workbuddy") renderAccounts(); else if (provider === "trae") renderTrae(); else renderLoomy();
           }
         }
       }
@@ -2617,6 +2663,8 @@
       const loomySubmit = document.getElementById('loomy-submit');
       const loomyClose = document.getElementById('loomy-close');
       let loomyJob = null, loomyTarget = null, loomyGeneration = 0, loomyReturnFocus = null;
+      let loomyAccounts = [];
+      const loomyCheckins = new Map();
       function loomyMessage(message, error = false) {
         loomyStatus.textContent = message;
         loomyStatus.className = error ? 'loomy-status error' : 'loomy-status';
@@ -2641,30 +2689,46 @@
       async function refreshLoomy() {
         try {
           const result = await request('/loomy/accounts');
+          loomyAccounts = result.accounts;
+          renderLoomy();
+        } catch (error) { showErrorNotice(error); }
+      }
+      function renderLoomy() {
           loomyList.replaceChildren();
-          for (const account of result.accounts) {
+          for (const account of loomyAccounts) {
             const card = document.createElement('div'); card.className = 'account-card';
+            card.dataset.accountId = String(account.id);
             const info = document.createElement('div');
             info.append(makeText('strong', 'account-name', 'Loomy · ' + account.phone), makeText('div', 'account-meta', account.uid));
-            const statusLine = makeText('div', 'account-meta', '每日积分状态尚未查询');
+            if (!loomyCheckins.has(account.id)) loomyCheckins.set(account.id, {busy:false, message:'每日积分状态尚未查询'});
+            const checkin = loomyCheckins.get(account.id);
+            const statusLine = makeText('div', 'account-meta', checkin.message);
             statusLine.setAttribute('role', 'status');
             statusLine.setAttribute('aria-live', 'polite');
             info.append(statusLine);
+            info.append(renderProviderCredits('loomy', account));
+            info.append(renderProviderModels('loomy', account));
             const actions = document.createElement('div'); actions.className = 'checkin-actions';
             const base = '/loomy/accounts/' + encodeURIComponent(account.id);
-            const queryButton = makeButton('查询每日积分状态', 'button small', async () => {
-              queryButton.disabled = true;
-              statusLine.textContent = '正在查询积分记录…';
-              try { const status = await request(base + '/checkin-status'); statusLine.textContent = status?.message || '查询完成，状态未知'; }
-              catch (error) { statusLine.textContent = error.message || '积分查询失败，请稍后重试'; }
-              finally { queryButton.disabled = false; }
-            });
+            const operation = async (claim) => {
+              if (checkin.busy) return;
+              checkin.busy = true; checkin.message = claim ? '正在同步每日积分…' : '正在查询积分记录…';
+              renderLoomy();
+              try {
+                const result = await request(base + (claim ? '/checkin' : '/checkin-status'), claim ? {method:'POST', write:true} : {});
+                checkin.message = result?.message || '查询完成，状态未知';
+                if (claim) creditViews.delete(`loomy:${account.id}`);
+              } catch (error) { checkin.message = error.message || '积分查询失败，请稍后重试'; }
+              finally { checkin.busy = false; renderLoomy(); }
+            };
+            const queryButton = makeButton('查询每日积分状态', 'button small', () => operation(false));
+            const checkinButton = makeButton('签到', 'button small primary', () => operation(true));
+            queryButton.disabled = checkinButton.disabled = checkin.busy;
             const reloginButton = makeButton('重新登录', 'button small', () => openLoomyLogin(account.id, reloginButton));
-            actions.append(queryButton, reloginButton,
-            makeButton('删除', 'button small', async () => { if (!window.confirm('确定删除该 Loomy 账号？')) return; try { await request(base, {method:'DELETE', write:true}); await refreshLoomy(); } catch (error) { showErrorNotice(error); } }));
+            actions.append(queryButton, checkinButton, reloginButton,
+            makeButton('删除', 'button small', async () => { if (!window.confirm('确定删除该 Loomy 账号？')) return; try { await request(base, {method:'DELETE', write:true}); loomyCheckins.delete(account.id); creditViews.delete(`loomy:${account.id}`); modelViews.delete(`loomy:${account.id}`); await refreshLoomy(); } catch (error) { showErrorNotice(error); } }));
             card.append(info, actions); loomyList.append(card);
           }
-        } catch (error) { showErrorNotice(error); }
       }
       document.getElementById('loomy-add').addEventListener('click', () => { closeAddDialog(); openLoomyLogin(); });
       loomyClose.addEventListener('click', closeLoomyLogin);
@@ -2706,12 +2770,23 @@
       });
       void refreshLoomy();
 
-      const routingView = {loaded: false, models: {}, routes: {}, autoSwitch: {}, autoAssign: {}, exclusions: {}, bindingCounts: {}, expanded: null, failed: 0};
+      const routingView = {loaded: false, models: {}, routes: {}, autoSwitch: {}, autoAssign: {}, exclusions: {}, bindingCounts: {}, mappings: {}, expanded: null, failed: 0};
       let routingSaveChain = Promise.resolve();
       const routingList = document.getElementById('routing-list');
       const routingStatus = document.getElementById('routing-status');
       function renderRouting() {
         routingList.replaceChildren();
+        const mappingList = document.getElementById('mapping-list');
+        mappingList.replaceChildren();
+        for (const [scope, entries] of Object.entries(routingView.mappings)) {
+          for (const [upstream, name] of Object.entries(entries)) {
+            const row = document.createElement('div'); row.className = 'routing-row';
+            row.append(makeText('span', '', `${scope} · ${upstream} → ${name}`));
+            row.append(makeButton(t('mapping.delete'), 'button small', () => saveMapping(scope, upstream, null)));
+            mappingList.append(row);
+          }
+        }
+        if (!mappingList.children.length) mappingList.append(makeText('p', 'section-note', t('mapping.empty')));
         const fallback = document.getElementById('routing-default-account');
         fallback.replaceChildren();
         if (!state.accounts.length) {
@@ -2737,7 +2812,7 @@
         traeDefault.disabled = !traeAccounts || !traeAccounts.length;
         traeDefault.value = traeActiveAccountId || '';
         const names = [...new Set([...Object.keys(routingView.models), ...Object.keys(routingView.routes), ...Object.keys(routingView.autoSwitch), ...Object.keys(routingView.autoAssign)])].sort();
-        routingStatus.textContent = t('routing.ready', {count: names.length, failed: routingView.failed});
+        routingStatus.textContent = routingView.catalogError || t('routing.ready', {count: names.length, failed: routingView.failed});
         for (const name of names) {
           const row = document.createElement('div'); row.className = 'routing-row routing-model-row';
           row.append(makeText('strong', '', name));
@@ -2749,7 +2824,7 @@
           for (const option of options) {
             const item = document.createElement('option');
             item.value = JSON.stringify([option.provider, option.account_id]);
-            item.textContent = `${option.provider === 'trae' ? 'Trae CN' : option.backend === 'global' ? 'WorkBuddy Global' : 'WorkBuddy CN'} · ${option.label}`;
+            item.textContent = `${option.provider === 'loomy' ? 'Loomy' : option.provider === 'trae' ? 'Trae CN' : option.backend === 'global' ? 'WorkBuddy Global' : 'WorkBuddy CN'} · ${option.label}${option.upstream_model ? ` · ${option.upstream_model}` : ''}`;
             if (selected && selected.provider === option.provider && selected.account_id === option.account_id) found = true;
             select.append(item);
           }
@@ -2819,7 +2894,7 @@
                 const label = document.createElement('label');
                 const toggle = document.createElement('input'); toggle.type = 'checkbox';
                 toggle.checked = !excluded.some(item => item.provider === option.provider && item.account_id === option.account_id);
-                const provider = option.provider === 'trae' ? 'Trae CN' : option.backend === 'global' ? 'WorkBuddy Global' : 'WorkBuddy CN';
+                const provider = option.provider === 'loomy' ? 'Loomy' : option.provider === 'trae' ? 'Trae CN' : option.backend === 'global' ? 'WorkBuddy Global' : 'WorkBuddy CN';
                 toggle.setAttribute('aria-label', `${name} ${provider} ${option.label}`);
                 toggle.addEventListener('change', async () => {
                   toggle.disabled = true;
@@ -2850,12 +2925,33 @@
         try {
           const data = await request(`/model-routing${refresh ? '?refresh=true' : ''}`);
           if (!data || !data.models || !data.routes) throw new Error('invalid routing');
-          routingView.models = data.models; routingView.routes = data.routes; routingView.autoSwitch = data.auto_switch || {}; routingView.autoAssign = data.auto_assign || {}; routingView.exclusions = data.assignment_exclusions || {}; routingView.bindingCounts = data.binding_counts || {}; routingView.failed = data.unavailable_sources || 0; routingView.loaded = true;
+          routingView.models = data.models; routingView.routes = data.routes; routingView.autoSwitch = data.auto_switch || {}; routingView.autoAssign = data.auto_assign || {}; routingView.exclusions = data.assignment_exclusions || {}; routingView.bindingCounts = data.binding_counts || {}; routingView.mappings = data.mappings || {}; routingView.failed = data.unavailable_sources || 0; routingView.catalogError = data.catalog_error || ''; routingView.loaded = true;
           renderRouting();
         } catch (_) { routingStatus.textContent = t('routing.failed'); }
         finally { document.getElementById('routing-refresh').disabled = false; }
       }
       const accountsTab = document.getElementById('accounts-tab'), routingTab = document.getElementById('routing-tab');
+      const mappingDialog = document.getElementById('mapping-dialog');
+      document.getElementById('mapping-open').addEventListener('click', () => mappingDialog.showModal());
+      document.getElementById('mapping-close').addEventListener('click', () => mappingDialog.close());
+      mappingDialog.addEventListener('click', (event) => { if (event.target === mappingDialog) mappingDialog.close(); });
+      async function saveMapping(scope, upstream, name) {
+        const button = document.getElementById('mapping-save');
+        const status = document.getElementById('mapping-status');
+        button.disabled = true;
+        try {
+          await request('/model-mappings', {method:'PUT', write:true, body:{scope, upstream, name}});
+          await loadRouting(); status.textContent = '模型映射已保存';
+        } catch (error) { status.textContent = error.message || '模型映射保存失败'; }
+        finally { button.disabled = false; }
+      }
+      document.getElementById('mapping-save').addEventListener('click', () => {
+        const scope = document.getElementById('mapping-scope').value;
+        const upstream = document.getElementById('mapping-upstream').value.trim();
+        const name = document.getElementById('mapping-name').value.trim();
+        if (!upstream || !name) { document.getElementById('mapping-status').textContent = '请填写原始模型 ID 和映射名称'; return; }
+        void saveMapping(scope, upstream, name);
+      });
       function selectTab(routing) {
         document.getElementById('accounts-panel').hidden = routing;
         document.getElementById('routing-panel').hidden = !routing;

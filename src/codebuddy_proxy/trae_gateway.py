@@ -50,6 +50,26 @@ def stream_error(exc):
     return {'message': messages.get(code, messages['upstream_protocol_error']), 'type': 'upstream_error', 'code': code}
 
 
+def upstream_error(data, status=None):
+    if not isinstance(data, dict):
+        data = {}
+    if isinstance(data.get('error'), dict):
+        data = data['error']
+    code = data.get('code', data.get('error_code'))
+    if type(code) is not int and not (isinstance(code, str) and code.strip()):
+        code = status
+    reason = next((data[key].strip() for key in ('message', 'msg', 'error_msg', 'error_message')
+                   if isinstance(data.get(key), str) and data[key].strip()), None)
+    limited = str(code) == '4008'
+    if reason is None:
+        reason = ('Trae premium usage limit reached; check credits and usage limits' if limited
+                  else 'Upstream did not provide an error reason')
+    label = f'Trae upstream error ({code})' if code is not None else 'Trae upstream error'
+    logger.warning('Trae upstream error: code=%s', code)
+    return {'message': f'{label}: {reason}',
+            'type': 'rate_limit_error' if limited else 'upstream_error', 'code': code}
+
+
 def prepare_body(body, uid, device_id, machine_id):
     if not isinstance(body, dict) or not isinstance(body.get("messages"), list):
         raise ValueError("messages must be an array")
@@ -152,12 +172,7 @@ class Converter:
             return []
         if kind == "error":
             self.finished = True
-            code = data.get("code")
-            code = code if type(code) is int else None
-            logger.warning('Trae upstream error: code=%s', code)
-            if code == 4008:
-                return [{"error": {"message": "Trae premium usage limit reached (4008); check credits and usage limits", "type": "rate_limit_error", "code": code}}]
-            return [{"error": {"message": "Trae upstream returned an error", "type": "upstream_error", "code": code}}]
+            return [{"error": upstream_error(data)}]
         if kind == "token_usage":
             self.usage = {k: data[k] for k in ("prompt_tokens", "completion_tokens", "total_tokens") if k in data}
             return []
@@ -297,9 +312,16 @@ async def forward_trae(body, accounts, account_id=None):
         raise HTTPException(502, "Trae upstream connection failed") from None
     if response.status_code >= 400:
         status = response.status_code
-        await response.aclose()
-        await client.aclose()
-        raise HTTPException(status if status in (401, 403, 429) else 502, "Trae upstream request failed")
+        try:
+            await response.aread()
+            data = response.json()
+        except (ValueError, httpx.HTTPError):
+            data = {}
+        finally:
+            await response.aclose()
+            await client.aclose()
+        error = upstream_error(data, status)
+        return JSONResponse({'error': error}, status_code=status if status in (401, 403, 429) else 502)
     converter = Converter(body["model"])
     async def stream():
         try:
@@ -324,7 +346,7 @@ async def forward_trae(body, accounts, account_id=None):
         async for kind, data in events(response):
             chunks = converter.event(kind, data)
             if chunks and "error" in chunks[0]:
-                return JSONResponse(chunks[0], status_code=429 if chunks[0]['error']['code'] == 4008 else 502)
+                return JSONResponse(chunks[0], status_code=429 if chunks[0]['error']['type'] == 'rate_limit_error' else 502)
             if converter.finished:
                 break
         if not converter.finished:

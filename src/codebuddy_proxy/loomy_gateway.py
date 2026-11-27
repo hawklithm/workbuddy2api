@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import httpx
+import hashlib
+import time
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from buddy_agent_auth.providers.codebuddy.login_jobs import AccountManagerError
@@ -28,25 +30,52 @@ async def get_account(request):
 
 @router.get('/loomy/v1/models')
 async def models(request: Request):
-    account = await get_account(request)
+    payload = await models_for_account(get_accounts(request), request.headers.get('x-loomy-account-id'))
+    return JSONResponse(payload)
+
+
+async def models_for_account(accounts, account_id):
+    try:
+        account = await accounts.get(account_id)
+    except AccountManagerError as exc:
+        raise HTTPException(409, exc.message) from None
     try:
         async with httpx.AsyncClient(timeout=30, follow_redirects=False) as client:
             response = await client.get(protocol.API_URL + '/models', headers={'token': account['session'], 'Accept': 'application/json'})
             response.raise_for_status()
             payload = response.json()
-            if not isinstance(payload, dict):
+            if not isinstance(payload, dict) or not isinstance(payload.get('data'), list):
                 raise ValueError()
-            return JSONResponse(payload)
+            return payload
     except (httpx.HTTPError, ValueError):
         raise HTTPException(502, 'Loomy 模型列表请求失败') from None
+
+
+async def routing_models_for_account(accounts, account_id, refresh=False):
+    """Briefly reuse a successful catalog while keeping it tied to the login session."""
+    account = await accounts.get(account_id)
+    session_hash = hashlib.sha256(account['session'].encode()).digest()
+    cached = accounts.model_cache.get(account_id)
+    if not refresh and cached and cached[0] == session_hash and time.monotonic() - cached[1] < 60:
+        return cached[2]
+    payload = await models_for_account(accounts, account_id)
+    accounts.model_cache[account_id] = (session_hash, time.monotonic(), payload)
+    return payload
 
 
 @router.post('/loomy/v1/chat/completions')
 async def chat(request: Request):
     body = await request.app.state.trae_parse_request_body(request)
+    return await forward_loomy(body, get_accounts(request), request.headers.get('x-loomy-account-id'))
+
+
+async def forward_loomy(body, accounts, account_id=None):
     if not isinstance(body, dict) or not isinstance(body.get('model'), str) or not body['model'].strip() or not isinstance(body.get('messages'), list) or ('stream' in body and type(body['stream']) is not bool):
         raise HTTPException(400, 'Invalid Loomy chat request')
-    account = await get_account(request)
+    try:
+        account = await accounts.get(account_id)
+    except AccountManagerError as exc:
+        raise HTTPException(409, exc.message) from None
     client = httpx.AsyncClient(timeout=httpx.Timeout(120, connect=15), follow_redirects=False)
     try:
         response = await client.send(client.build_request('POST', protocol.API_URL + '/chat/completions',

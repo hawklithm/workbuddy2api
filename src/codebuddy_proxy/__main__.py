@@ -1061,32 +1061,48 @@ async def list_models(refresh: bool = False):
     if root is None:
         result = await workbuddy_models_for_client(state.client, state.model_catalog, refresh)
     else:
-        from codebuddy_proxy.model_routing import ModelRouting, RoutingError, provider_defaults, list_candidates, automatic_target
+        from codebuddy_proxy.model_routing import ModelRouting, RoutingError, provider_defaults, add_loomy_default, get_loomy_accounts, list_candidates, automatic_target
         try:
             routes = ModelRouting(root).read()
-            defaults = provider_defaults(manager, state.client)
+            defaults = await add_loomy_default(manager, provider_defaults(manager, state.client))
         except RoutingError:
             raise HTTPException(503, '模型路由配置损坏') from None
         except Exception:
             raise HTTPException(503, '供应商默认账号不可用') from None
-        candidates, failed = await list_candidates(app, manager, refresh, defaults, include_metadata=True)
+        from codebuddy_proxy.model_mappings import ModelMappings, MappingError
+        try:
+            candidates, failed = await list_candidates(app, manager, refresh, defaults, include_metadata=True)
+            mappings = ModelMappings(root).read()
+            routed_candidates = (await list_candidates(app, manager, refresh, mappings=mappings))[0] if mappings and routes else None
+        except MappingError as exc:
+            raise HTTPException(503, str(exc)) from None
         models = []
         for name, options in candidates.items():
             target = automatic_target(name, candidates)
             chosen = next(option for option in options if option['provider'] == target['provider'] and option['account_id'] == target['account_id'])
             entry = chosen['metadata']
-            if target['provider'] == 'trae':
+            if target['provider'] in ('trae', 'loomy'):
                 entry = model_to_codex_format({'id': name, 'name': entry.get('display_name') or name,
-                                               'vendor': 'trae', 'max_input': entry.get('context_length')})
+                                               'vendor': target['provider'], 'max_input': entry.get('context_length')})
+            else:
+                entry = {**entry, 'id': name}
             models.append(entry)
         result = {'models': models, 'catalog': {'source': 'provider_catalogs', 'unavailable_sources': failed}}
         known = {model['id']: index for index, model in enumerate(models)}
         trae = getattr(manager, 'trae_accounts', None)
         for name, target in routes.items():
+            if routed_candidates is not None and not any(
+                option['provider'] == target['provider'] and option['account_id'] == target['account_id']
+                for option in routed_candidates.get(name, [])
+            ):
+                continue
             if target['provider'] == 'workbuddy':
                 exists = manager.has_account(target['account_id'])
-            else:
+            elif target['provider'] == 'trae':
                 exists = trae is not None and any(a['id'] == target['account_id'] for a in trae.snapshot()['accounts'])
+            else:
+                loomy = get_loomy_accounts(manager)
+                exists = loomy is not None and any(a['id'] == target['account_id'] for a in (await loomy.snapshot())['accounts'])
             if exists:
                 # A shared model name may have different capabilities per provider.
                 # Do not advertise the default account's metadata for a routed account.
@@ -1156,8 +1172,8 @@ app.include_router(loomy_gateway_router)
 
 async def route_model_chat(body, protocol, original=None):
     """Pin an explicit target or a model-capable provider's default account."""
-    from codebuddy_proxy.model_routing import ModelRouting, RoutingError, provider_defaults, list_candidates, automatic_target, failover_state
-    from codebuddy_proxy.model_failover import observe_response, error_outcome
+    from codebuddy_proxy.model_routing import ModelRouting, RoutingError, provider_defaults, add_loomy_default, get_loomy_accounts, list_candidates, automatic_target, failover_state
+    from codebuddy_proxy.model_failover import observe_response, error_outcome, preflight_stream, cooldown_seconds, expose_model
     from codebuddy_proxy.session_routing import SessionRouting, SessionRoutingError, session_key
     state = get_request_state()
     manager = getattr(state, 'account_runtime', None)
@@ -1165,22 +1181,27 @@ async def route_model_chat(body, protocol, original=None):
     if root is None:
         return await forward_chat(body, protocol, original=original)
     try:
+        from codebuddy_proxy.model_mappings import ModelMappings, MappingError
+        mappings = ModelMappings(root).read()
         name = body.get('model')
         routing = ModelRouting(root)
         target = routing.read().get(name) if isinstance(name, str) else None
         auto_switch = routing.read_auto_switch().get(name, False) if isinstance(name, str) else False
         auto_assign = routing.read_auto_assign().get(name, False) if isinstance(name, str) else False
-    except RoutingError:
+    except (RoutingError, MappingError):
         raise HTTPException(503, '模型路由配置损坏') from None
     if auto_assign:
         try:
             session = session_key(original if isinstance(original, dict) else body, getattr(state, 'inbound_headers', {}))
-            all_candidates, failed = await list_candidates(app, manager)
+            all_candidates, failed = await list_candidates(app, manager, **({'mappings': mappings} if mappings else {}))
             options = all_candidates.get(name, [])
             known = {('workbuddy', item['id']) for item in manager.store.list_accounts()} if failed else None
             trae_accounts = getattr(manager, 'trae_accounts', None)
             if failed and trae_accounts is not None:
                 known.update(('trae', item['id']) for item in trae_accounts.snapshot()['accounts'])
+            loomy_accounts = get_loomy_accounts(manager)
+            if failed and loomy_accounts is not None:
+                known.update(('loomy', item['id']) for item in (await loomy_accounts.snapshot())['accounts'])
             session_routes = SessionRouting(root, event_logger=getattr(state, 'write_log', None))
             target = await asyncio.to_thread(session_routes.resolve, session, name, options, bool(failed), known)
         except SessionRoutingError as exc:
@@ -1191,10 +1212,10 @@ async def route_model_chat(body, protocol, original=None):
         if not isinstance(name, str) or not name.strip():
             raise HTTPException(400, '必须指定模型名称')
         try:
-            defaults = provider_defaults(manager, state.client)
+            defaults = await add_loomy_default(manager, provider_defaults(manager, state.client))
             if not any(defaults.values()):
                 raise HTTPException(401, detail={'error': {'type': 'authentication_error', 'message': '请先关联供应商账号并设置默认账号'}})
-            candidates, failed = await list_candidates(app, manager, defaults=defaults)
+            candidates, failed = await list_candidates(app, manager, defaults=defaults, **({'mappings': mappings} if mappings else {}))
         except HTTPException:
             raise
         except Exception:
@@ -1209,58 +1230,135 @@ async def route_model_chat(body, protocol, original=None):
         options = []
     if auto_switch and not auto_assign:
         try:
-            all_candidates, _ = await list_candidates(app, manager)
+            all_candidates, _ = await list_candidates(app, manager, **({'mappings': mappings} if mappings else {}))
             options = all_candidates.get(name, [])
             target = failover_state.choose(root, name, initial, options)
+            if options:
+                available = failover_state.available(root, name, initial, options)
+                if not available:
+                    raise HTTPException(429, '该模型的候选账号均在冷却中，请稍后重试')
+                if not any(o['provider'] == target['provider'] and o['account_id'] == target['account_id'] for o in available):
+                    target = {'provider': available[0]['provider'], 'account_id': available[0]['account_id']}
+        except HTTPException:
+            raise
         except Exception:
             # Keep the configured target when catalogs are unavailable.
             auto_switch = False
-    account_id = target['account_id']
-    def record_outcome(outcome):
+    attempted = set()
+    if mappings and not auto_assign and not options:
         try:
-            if auto_assign:
-                session_routes.record(name, target, outcome, auto_switch, session=session)
-            elif auto_switch:
-                failover_state.record(root, name, initial, target, options, outcome)
+            all_candidates, _ = await list_candidates(app, manager, mappings=mappings)
+            options = all_candidates.get(name, [])
         except Exception:
-            logging.getLogger(__name__).warning('Failed to record account availability', exc_info=True)
-    if target['provider'] == 'workbuddy':
-        try:
-            client = manager.store.get_client(account_id)
-        except Exception:
-            raise HTTPException(409, '模型路由指向的 WorkBuddy 账号不可用') from None
-        routed = copy.copy(state)
-        routed._client = client
-        routed.account_manager = None
-        routed.account_runtime = None  # Never fail over to a different configured target.
-        token = _request_state.set(routed)
-        try:
+            raise HTTPException(503, '无法确认映射模型的账号目录') from None
+    while True:
+        account_id = target['account_id']
+        pair = (target['provider'], account_id)
+        attempted.add(pair)
+        candidate = next((item for item in options if (item['provider'], item['account_id']) == pair), None)
+        if candidate is None and not auto_assign and 'candidates' in locals():
+            candidate = next((item for item in candidates.get(name, []) if (item['provider'], item['account_id']) == pair), None)
+        if mappings and candidate is None:
+            raise HTTPException(409, '所选账号未确认支持该映射模型')
+        upstream_model = candidate.get('upstream_model', name) if candidate else name
+        upstream_body = {**body, 'model': upstream_model}
+        def record_outcome(outcome, cooldown=None):
             try:
-                response = await forward_chat(body, protocol, original=original)
-            except HTTPException as exc:
-                if (auto_switch or auto_assign) and (exc.status_code in (401, 403, 429) or exc.status_code >= 500):
-                    detail = exc.detail.get('error', exc.detail) if isinstance(exc.detail, dict) else {}
-                    record_outcome(error_outcome(detail, target['provider']))
-                raise
-            return observe_response(response, root, name, initial, target, options, recorder=record_outcome) if (auto_switch or auto_assign) else response
-        finally:
-            _request_state.reset(token)
-    from codebuddy_proxy.trae_gateway import forward_trae
-    accounts = getattr(manager, 'trae_accounts', None)
-    if accounts is None:
-        raise HTTPException(409, '模型路由指向的 Trae 账号不可用')
-    with accounts.lock:
-        if not any(item['id'] == account_id for item in accounts._records()):
-            raise HTTPException(409, '模型路由指向的 Trae 账号不可用')
-    try:
-        response = await forward_trae(body, accounts, account_id)
-    except HTTPException as exc:
-        if (auto_switch or auto_assign) and (exc.status_code in (401, 403, 429) or exc.status_code >= 500):
+                from codebuddy_proxy.model_mappings import provider_scope
+                scope = provider_scope(target['provider'], candidate.get('backend') if candidate else None)
+                if ModelMappings(root).read().get(scope, {}) != mappings.get(scope, {}):
+                    return
+                if auto_assign:
+                    session_routes.record(name, target, outcome, auto_switch, session=session, cooldown=cooldown)
+                elif auto_switch:
+                    failover_state.record(root, name, initial, target, options, outcome, cooldown=cooldown)
+            except Exception:
+                logging.getLogger(__name__).warning('Failed to record account availability', exc_info=True)
+
+        try:
+            if target['provider'] == 'workbuddy':
+                try:
+                    client = manager.store.get_client(account_id)
+                except Exception:
+                    raise HTTPException(409, '模型路由指向的 WorkBuddy 账号不可用') from None
+                routed = copy.copy(state)
+                routed._client = client
+                routed.account_manager = None
+                routed.account_runtime = None
+                token = _request_state.set(routed)
+                try:
+                    response = await forward_chat(upstream_body, protocol, original=original)
+                finally:
+                    _request_state.reset(token)
+            elif target['provider'] == 'trae':
+                from codebuddy_proxy.trae_gateway import forward_trae
+                accounts = getattr(manager, 'trae_accounts', None)
+                if accounts is None:
+                    raise HTTPException(409, '模型路由指向的 Trae 账号不可用')
+                with accounts.lock:
+                    if not any(item['id'] == account_id for item in accounts._records()):
+                        raise HTTPException(409, '模型路由指向的 Trae 账号不可用')
+                response = await forward_trae(upstream_body, accounts, account_id)
+            else:
+                from codebuddy_proxy.loomy_gateway import forward_loomy
+                accounts = get_loomy_accounts(manager)
+                if accounts is None:
+                    raise HTTPException(409, '模型路由指向的 Loomy 账号不可用')
+                response = await forward_loomy(upstream_body, accounts, account_id)
+        except HTTPException as exc:
             detail = exc.detail.get('error', exc.detail) if isinstance(exc.detail, dict) else {}
-            record_outcome(error_outcome(detail, target['provider']))
-        raise
-    if auto_switch or auto_assign:
-        response = observe_response(response, root, name, initial, target, options, recorder=record_outcome)
+            outcome = error_outcome(detail, target['provider'])
+            if exc.status_code == 401:
+                outcome = 'auth'
+            elif exc.status_code == 429 and outcome == 'error':
+                outcome = 'quota'
+            if not auto_switch or outcome not in ('quota', 'auth'):
+                if (auto_switch or auto_assign) and (exc.status_code in (401, 403, 429) or exc.status_code >= 500):
+                    record_outcome(outcome)
+                raise
+            response = JSONResponse({'error': detail}, status_code=exc.status_code, headers=exc.headers)
+
+        if auto_switch and isinstance(response, StreamingResponse):
+            response = await preflight_stream(response, target['provider'])
+        outcome = None
+        error = None
+        if isinstance(response, JSONResponse) and response.status_code >= 400:
+            try:
+                payload = json.loads(response.body)
+                error = payload.get('error', payload.get('detail', {}))
+                if isinstance(error, dict) and isinstance(error.get('error'), dict):
+                    error = error['error']
+                outcome = error_outcome(error, target['provider'])
+            except (ValueError, TypeError, AttributeError):
+                outcome = 'error'
+            if response.status_code == 401:
+                outcome = 'auth'
+            elif response.status_code == 429 and outcome == 'error':
+                outcome = 'quota'
+
+        if auto_switch and outcome in ('quota', 'auth'):
+            record_outcome(outcome, cooldown_seconds(response, error, outcome))
+            next_target = None
+            if auto_assign:
+                try:
+                    next_target = await asyncio.to_thread(session_routes.resolve, session, name, options, bool(failed), known, attempted)
+                except SessionRoutingError:
+                    pass
+            else:
+                available = failover_state.available(root, name, initial, options, attempted)
+                if available:
+                    next_target = {'provider': available[0]['provider'], 'account_id': available[0]['account_id']}
+            if next_target is not None:
+                target = next_target
+                continue
+            return response
+
+        if auto_switch or auto_assign:
+            response = observe_response(response, root, name, initial, target, options, recorder=record_outcome)
+        response = expose_model(response, upstream_model, name)
+        if target['provider'] == 'workbuddy':
+            return response
+        break
     if protocol == 'openai':
         return response
     if isinstance(response, JSONResponse):
@@ -1285,8 +1383,10 @@ async def route_model_chat(body, protocol, original=None):
                     if 'error' in chunk:
                         failed = True
                         error = chunk['error']
-                        events = (converter.fail('upstream_error', str(error.get('message', 'Trae upstream error')))
-                                  if protocol == 'responses' else [('error', {'type': 'error', 'error': {'type': 'api_error', 'message': 'Trae upstream error'}})])
+                        message = str(error.get('message', 'Upstream returned an error'))
+                        code = error.get('code')
+                        events = (converter.fail(str(code) if code is not None else 'upstream_error', message)
+                                  if protocol == 'responses' else [('error', {'type': 'error', 'error': {'type': 'api_error', 'message': message, 'code': code}})])
                     else:
                         events = converter.feed_chunk(chunk)
                     for event, data in events:

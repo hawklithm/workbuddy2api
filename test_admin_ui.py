@@ -91,6 +91,7 @@ class Element {
     this.value = '';
     this.lang = '';
     this.hidden = false;
+    this.open = false;
     this.disabled = false;
     this.href = '';
     this.style = {};
@@ -103,6 +104,8 @@ class Element {
   append(...nodes) { this.children.push(...nodes); }
   prepend(node) { this.children.unshift(node); }
   replaceChildren(...nodes) { this.children = [...nodes]; }
+  showModal() { this.open = true; }
+  close() { this.open = false; }
   addEventListener(name, fn) { (this.listeners[name] ||= []).push(fn); }
   async dispatch(name) {
     for (const fn of this.listeners[name] || []) await fn({ target: this });
@@ -144,7 +147,8 @@ function makePageElements() {
     'auto-checkin-toggle', 'checkin-settings-status', 'travel-auto', 'travel-message', 'sync-status', 'language-select',
     'trae-list', 'trae-message', 'trae-login-status', 'trae-login-link', 'trae-cancel',
     'trae-auto', 'trae-add', 'qoder-add', 'qoder-global-add', 'qoder-list', 'qoder-login-status', 'qoder-login-link', 'qoder-cancel', 'loomy-list', 'loomy-login', 'loomy-close', 'loomy-status', 'loomy-phone', 'loomy-code', 'loomy-add', 'loomy-send', 'loomy-submit', 'add-account-button', 'add-account-dialog', 'add-dialog-close', 'add-workbuddy-global',
-    'accounts-tab', 'routing-tab', 'accounts-panel', 'routing-panel', 'routing-refresh', 'routing-status', 'routing-list', 'routing-default-account', 'routing-default-trae'
+    'accounts-tab', 'routing-tab', 'accounts-panel', 'routing-panel', 'routing-refresh', 'routing-status', 'routing-list', 'routing-default-account', 'routing-default-trae',
+    'mapping-open', 'mapping-dialog', 'mapping-close', 'mapping-scope', 'mapping-upstream', 'mapping-name', 'mapping-save', 'mapping-status', 'mapping-list'
   ];
   const elements = Object.fromEntries(ids.map((id) => [id, new Element(
     id === 'associate-button' ? 'button' : id === 'language-select' ? 'select' : 'div', id
@@ -1434,6 +1438,42 @@ async function verifyAutoCheckinIsBackendOwned() {
   assert.deepEqual(signWrites, ['existing']);
 }
 
+async function verifyModelMappingControls() {
+  const elements = makePageElements(), document = makeDocument(elements), {window} = makeWindow(makeTimers());
+  let saved = {};
+  async function fetch(url, options = {}) {
+    if (url.endsWith('/model-mappings')) {
+      assert.equal(options.headers.get('X-Account-Manager'), '1');
+      const body = JSON.parse(options.body);
+      if (body.name === null) saved = {}; else saved = {[body.scope]: {[body.upstream]: body.name}};
+      return jsonResponse({mappings:saved});
+    }
+    if (url.includes('/model-routing')) return jsonResponse({models:{},routes:{},mappings:saved});
+    if (url.endsWith('/accounts')) return jsonResponse(snapshotFixture([]));
+    if (url.endsWith('/settings')) return jsonResponse(settingsFixture());
+    return jsonResponse({});
+  }
+  startPage(document, window, fetch); await flushMany();
+  await elements['routing-tab'].dispatch('click'); await flushMany();
+  assert.equal(elements['mapping-dialog'].open, false);
+  await elements['mapping-open'].dispatch('click');
+  assert.equal(elements['mapping-dialog'].open, true);
+  assert.ok(walk(elements['mapping-list']).some(node => node.textContent === '暂无模型名称映射。'));
+  elements['mapping-scope'].value='loomy'; elements['mapping-upstream'].value='fake'; elements['mapping-name'].value='separate';
+  await elements['mapping-save'].dispatch('click'); await flushMany();
+  assert.equal(elements['mapping-status'].textContent, '模型映射已保存');
+  assert.equal(elements['mapping-dialog'].open, true, 'saving keeps the mapping dialog open');
+  assert.ok(walk(elements['mapping-list']).some(node => node.textContent === 'loomy · fake → separate'));
+  await elements['mapping-close'].dispatch('click');
+  assert.equal(elements['mapping-dialog'].open, false);
+  await elements['mapping-open'].dispatch('click');
+  assert.ok(walk(elements['mapping-list']).some(node => node.textContent === 'loomy · fake → separate'));
+  await walk(elements['mapping-list']).find(node => node.textContent === '删除映射').dispatch('click'); await flushMany();
+  assert.deepEqual(saved, {});
+  await elements['mapping-dialog'].dispatch('click');
+  assert.equal(elements['mapping-dialog'].open, false);
+}
+
 async function verifyLoomyLoginDialog() {
   const elements = makePageElements(), document = makeDocument(elements), {window} = makeWindow(makeTimers());
   const requests = [];
@@ -1494,32 +1534,56 @@ async function verifyLoomyStatusFeedback() {
   }
   let resolveQuery;
   let fail = false;
-  fetch.loomy = async (url) => {
+  const modelCalls = [];
+  fetch.loomy = async (url, options = {}) => {
     if (url.endsWith('/loomy/accounts')) return jsonResponse({accounts:[{id:'one',uid:'u1',phone:'138****0000'}, {id:'two',uid:'u2',phone:'139****0000'}]});
+    if (url.endsWith('/loomy/v1/models')) {
+      const accountId = options.headers.get('X-Loomy-Account-Id');
+      modelCalls.push(accountId);
+      return jsonResponse({data: [{id: accountId + '-model', name: '模型 ' + accountId}]});
+    }
+    if (url.endsWith('/credits')) return jsonResponse({remaining:18804,packages:[{name:'长期积分',remaining:14000},{name:'每日赠送积分',remaining:4804}]});
+    if (url.endsWith('/checkin')) { assert.equal(options.headers.get('X-Account-Manager'), '1'); return jsonResponse({status:'unknown',message:'服务端每日积分周期已返回，签到结果尚未确认'}); }
     if (fail) return jsonResponse({detail:'积分查询失败'}, false, 502);
     return await new Promise(resolve => { resolveQuery = resolve; });
   };
   startPage(document, window, fetch);
   await flushMany();
-  const cards = elements['loomy-list'].children;
-  const first = walk(cards[0]), second = walk(cards[1]);
-  const button = first.find(node => node.textContent === '查询每日积分状态');
-  const status = first.find(node => node.textContent === '每日积分状态尚未查询');
-  assert.ok(button && status);
+  const first = () => walk(elements['loomy-list'].children[0]);
+  const second = () => walk(elements['loomy-list'].children[1]);
+  const button = first().find(node => node.textContent === '查询每日积分状态');
+  assert.ok(button && first().some(node => node.textContent === '每日积分状态尚未查询'));
   const pending = button.dispatch('click');
   await flush();
-  assert.equal(status.textContent, '正在查询积分记录…');
-  assert.equal(button.disabled, true);
+  assert.ok(first().some(node => node.textContent === '正在查询积分记录…'));
+  assert.equal(first().find(node => node.textContent === '查询每日积分状态').disabled, true);
   assert.equal(elements['loomy-login'].hidden, true);
   resolveQuery(jsonResponse({status:'unknown',message:'积分查询成功；每日刷新状态尚无法确认'}));
   await pending;
-  assert.equal(button.disabled, false);
-  assert.equal(status.textContent, '积分查询成功；每日刷新状态尚无法确认');
-  assert.ok(second.some(node => node.textContent === '每日积分状态尚未查询'));
+  assert.equal(first().find(node => node.textContent === '查询每日积分状态').disabled, false);
+  assert.ok(first().some(node => node.textContent === '积分查询成功；每日刷新状态尚无法确认'));
+  assert.ok(second().some(node => node.textContent === '每日积分状态尚未查询'));
+  await first().find(node => node.textContent === '查询积分').dispatch('click');
+  assert.ok(first().some(node => node.textContent === '剩余积分：18804'));
+  assert.ok(first().some(node => node.textContent === '每日赠送积分: 4804'));
+  await first().find(node => node.textContent === '签到').dispatch('click');
+  assert.ok(first().some(node => node.textContent.includes('签到结果尚未确认')));
+  await first().find(node => node.textContent === '查看模型').dispatch('click');
+  await flushMany();
+  assert.deepEqual(modelCalls, ['one']);
+  assert.ok(first().some(node => node.textContent === '模型 one (one-model)'));
+  assert.ok(!second().some(node => node.textContent === '模型 one (one-model)'));
+  await second().find(node => node.textContent === '查看模型').dispatch('click');
+  await flushMany();
+  assert.deepEqual(modelCalls, ['one', 'two']);
+  assert.ok(second().some(node => node.textContent === '模型 two (two-model)'));
+  await first().find(node => node.textContent === '刷新模型').dispatch('click');
+  await flushMany();
+  assert.deepEqual(modelCalls, ['one', 'two', 'one']);
   fail = true;
-  await button.dispatch('click');
-  assert.equal(status.textContent, '积分查询失败');
-  assert.equal(button.disabled, false);
+  await first().find(node => node.textContent === '查询每日积分状态').dispatch('click');
+  assert.ok(first().some(node => node.textContent === '积分查询失败'));
+  assert.equal(first().find(node => node.textContent === '查询每日积分状态').disabled, false);
 }
 
 async function verifyQoderGlobalControls() {
@@ -1595,6 +1659,7 @@ async function verifyCatTravelControls() {
 }
 
 (async () => {
+  await verifyModelMappingControls();
   await verifyLoomyLoginDialog();
   await verifyLoomyStatusFeedback();
   await verifyQoderGlobalControls();
@@ -1655,23 +1720,35 @@ def test_unified_account_list_and_provider_dialog():
             super().__init__()
             self.sections = []
             self.controls = {}
+            self.dialogs = []
+            self.dialog_controls = {}
             self.void_tags = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
 
         def handle_starttag(self, tag, attrs):
             attrs = dict(attrs)
             if tag == "section":
                 self.sections.append(attrs.get("aria-labelledby"))
+            if tag == "dialog":
+                self.dialogs.append(attrs.get("id"))
+            if attrs.get("id") and self.dialogs:
+                self.dialog_controls[attrs["id"]] = self.dialogs[-1]
             if attrs.get("id") and self.sections:
                 self.controls[attrs["id"]] = self.sections[-1]
 
         def handle_endtag(self, tag):
             if tag == "section":
                 self.sections.pop()
+            if tag == "dialog":
+                self.dialogs.pop()
 
     parser = PanelParser()
     parser.feed(ADMIN_HTML.read_text(encoding="utf-8"))
     for control in ("add-account-button", "login-progress", "account-list", "trae-list", "auto-switch-toggle", "auto-checkin-toggle", "trae-auto"):
         assert parser.controls[control] == "accounts-heading"
+    assert parser.controls["mapping-open"] == "routing-heading"
+    for control in ("mapping-scope", "mapping-upstream", "mapping-name", "mapping-save", "mapping-list"):
+        assert parser.dialog_controls[control] == "mapping-dialog"
+        assert control not in parser.controls
     text = ADMIN_HTML.read_text(encoding="utf-8")
     assert 'id="add-account-dialog"' in text
     assert 'role="dialog"' in text
