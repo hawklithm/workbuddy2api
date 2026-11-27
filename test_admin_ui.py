@@ -148,7 +148,12 @@ function makePageElements() {
     'trae-list', 'trae-message', 'trae-login-status', 'trae-login-link', 'trae-cancel',
     'trae-auto', 'trae-add', 'qoder-add', 'qoder-global-add', 'qoder-list', 'qoder-login-status', 'qoder-login-link', 'qoder-cancel', 'loomy-list', 'loomy-login', 'loomy-close', 'loomy-status', 'loomy-phone', 'loomy-code', 'loomy-add', 'loomy-send', 'loomy-submit', 'add-account-button', 'add-account-dialog', 'add-dialog-close', 'add-workbuddy-global',
     'accounts-tab', 'routing-tab', 'accounts-panel', 'routing-panel', 'routing-refresh', 'routing-status', 'routing-list', 'routing-default-account', 'routing-default-trae',
-    'mapping-open', 'mapping-dialog', 'mapping-close', 'mapping-scope', 'mapping-upstream', 'mapping-name', 'mapping-save', 'mapping-status', 'mapping-list'
+    'mapping-open', 'mapping-dialog', 'mapping-close', 'mapping-scope', 'mapping-upstream', 'mapping-name', 'mapping-save', 'mapping-status', 'mapping-list',
+    'overview-tab', 'overview-panel', 'overview-status', 'overview-account-count', 'overview-request-count', 'overview-input-count', 'overview-output-count', 'overview-excluded', 'overview-speed', 'overview-source',
+    'overview-live-tab', 'overview-live-panel', 'overview-history-tab', 'overview-history-panel',
+    'history-provider', 'history-source', 'history-start', 'history-end', 'history-refresh', 'history-status', 'history-coverage',
+    'history-input', 'history-output', 'history-cache', 'history-total', 'history-empty', 'history-chart', 'history-records', 'history-accounts', 'history-models', 'history-sources',
+    'overview-chart', 'overview-chart-grid', 'overview-chart-axis', 'overview-chart-path', 'overview-chart-input', 'overview-chart-max', 'overview-chart-input-max', 'overview-chart-input-zero', 'overview-chart-start', 'overview-chart-end', 'overview-accounts'
   ];
   const elements = Object.fromEntries(ids.map((id) => [id, new Element(
     id === 'associate-button' ? 'button' : id === 'language-select' ? 'select' : 'div', id
@@ -210,6 +215,7 @@ function makeDocument(elements, staticNodes = []) {
     getElementById: (id) => elements[id] || null,
     querySelectorAll: (selector) => allElements().filter((node) => matchesSelector(node, selector)),
     createElement: (tag) => new Element(tag),
+    createElementNS: (_, tag) => new Element(tag),
     addEventListener(name, fn) { (listeners[name] ||= []).push(fn); },
     async dispatch(name, event = {}) { for (const fn of listeners[name] || []) await fn(event); },
   };
@@ -1474,6 +1480,92 @@ async function verifyModelMappingControls() {
   assert.equal(elements['mapping-dialog'].open, false);
 }
 
+async function verifyOverviewPolling() {
+  const elements = makePageElements(), document = makeDocument(elements), timers = makeTimers(), {window} = makeWindow(timers);
+  let reads = 0, pending = null;
+  const snapshot = {server_time:200, active_requests:2, excluded_nontext_parts:1,
+    tokens:{input_tokens:100,output_tokens:1234,total_tokens:1334}, usage_sources:{upstream:1,estimated:0,mixed:1}, average_output_tps:20,
+    series:[{timestamp:198,input_tokens:0,output_tokens:0},{timestamp:199,input_tokens:100,output_tokens:1234}],
+    accounts:[{provider:'trae',account_id:'account-one',requests:2,models:{'model-one':2},started_at:190,last_output_at:199,usage_source:'mixed'}]};
+  async function fetch(url) {
+    if (url.endsWith('/overview')) { reads++; if (pending) return await pending; return jsonResponse(snapshot); }
+    if (url.endsWith('/accounts')) return jsonResponse(snapshotFixture([]));
+    if (url.endsWith('/settings')) return jsonResponse(settingsFixture());
+    return jsonResponse({});
+  }
+  startPage(document, window, fetch); await flushMany();
+  assert.equal(reads, 0, 'other tabs do not poll traffic');
+  await elements['overview-tab'].dispatch('click'); await flushMany();
+  assert.equal(elements['overview-panel'].hidden, false);
+  assert.equal(elements['accounts-panel'].hidden, true);
+  assert.equal(elements['overview-request-count'].textContent, 2);
+  assert.ok(walk(elements['overview-accounts']).some(node => node.textContent === 'model-one × 2'));
+  assert.match(elements['overview-chart-path'].getAttribute('d'), /^M52.0,166.0 L740.0,22.0$/);
+  assert.match(elements['overview-chart-input'].getAttribute('d'), /^M52.0,166.0 L740.0,22.0$/);
+  assert.equal(elements['overview-excluded'].hidden, false);
+  assert.match(elements['overview-speed'].textContent, /20 token\/s/);
+  assert.match(elements['overview-source'].textContent, /1 个请求采用上游/);
+  const poll = [...timers.timeouts.values()].find(timer => timer.delay === 1000);
+  assert.ok(poll); await poll.fn();
+  assert.equal(reads, 2);
+  document.visibilityState='hidden'; await document.dispatch('visibilitychange');
+  await poll.fn(); assert.equal(reads, 2, 'hidden page stops polling');
+  document.visibilityState='visible'; await document.dispatch('visibilitychange'); await flushMany();
+  assert.equal(reads, 3, 'returning to the page refreshes immediately');
+  let resolve;
+  pending = new Promise(done => {resolve=done;});
+  const next = [...timers.timeouts.values()].filter(timer => timer.delay === 1000).at(-1).fn();
+  await flushMany();
+  await elements['accounts-tab'].dispatch('click');
+  resolve(jsonResponse({...snapshot,active_requests:99})); await next;
+  assert.equal(elements['overview-request-count'].textContent, 2, 'late response cannot repaint a hidden tab');
+  assert.equal(elements['overview-panel'].hidden, true);
+}
+
+async function verifyHistoryOverview() {
+  const elements = makePageElements(), document = makeDocument(elements), timers = makeTimers(), {window} = makeWindow(timers);
+  let reads = 0, live = 0, pending = null;
+  const totals = {input_tokens:100, output_tokens:20, cache_write_tokens:5, total_tokens:125, records:2,estimated_records:1,incomplete_records:0};
+  const sources = [
+    {id:'.workbuddy',provider:'workbuddy',kind:'client',status:'ok',coverage_start:'2026-11-20',coverage_end:'2026-11-20',range_tokens:125},
+    {id:'trae-client',provider:'trae',kind:'client',status:'unavailable',reason:'trae_plaintext_required',coverage_start:null,coverage_end:null,range_tokens:0}];
+  const snapshot = {start:'2026-11-20',end:'2026-11-20',source:'.workbuddy',sources,totals,series:[{day:'2026-11-20',...totals}],
+    accounts:[{account_id:'unknown',...totals}],models:[{model:'<unsafe-model>',...totals}]};
+  async function fetch(url) {
+    if (url.includes('/overview/history?')) { reads++; if (pending) return await pending; return jsonResponse(snapshot); }
+    if (url.endsWith('/overview')) { live++; return jsonResponse({}); }
+    if (url.endsWith('/accounts')) return jsonResponse(snapshotFixture([]));
+    if (url.endsWith('/settings')) return jsonResponse(settingsFixture());
+    return jsonResponse({});
+  }
+  startPage(document, window, fetch); await flushMany();
+  assert.equal(reads, 0);
+  await elements['overview-tab'].dispatch('click'); await flushMany();
+  await elements['overview-history-tab'].dispatch('click'); await flushMany();
+  assert.equal(elements['overview-live-panel'].hidden, true);
+  assert.equal(elements['overview-history-panel'].hidden, false);
+  assert.equal(reads, 1);
+  assert.equal(elements['history-total'].textContent, '125');
+  assert.equal(elements['history-chart'].children.filter(n => n.tagName === 'RECT').length, 3);
+  assert.ok(walk(elements['history-models']).some(n => n.textContent === '<unsafe-model>'));
+  assert.ok(walk(elements['history-sources']).some(n => n.textContent.includes('明文会话库')));
+  assert.equal([...timers.timeouts.values()].filter(t => t.delay === 1000).length, 0, 'live polling stops in history view');
+  const poll = [...timers.timeouts.values()].find(t => t.delay === 60000);
+  assert.ok(poll); await poll.fn(); await flushMany(); assert.equal(reads, 2);
+  elements['history-start'].value='2026-11-25'; elements['history-end'].value='2026-11-01';
+  await elements['history-refresh'].dispatch('click'); await flushMany();
+  assert.equal(reads, 2, 'invalid dates do not query');
+  assert.match(elements['history-status'].textContent, /366/);
+  elements['history-start'].value='2026-11-01'; elements['history-end'].value='2026-11-28';
+  let resolve; pending = new Promise(done => {resolve=done;});
+  await elements['history-refresh'].dispatch('click'); await flushMany();
+  await elements['accounts-tab'].dispatch('click');
+  resolve(jsonResponse({...snapshot,totals:{...totals,total_tokens:999}})); await flushMany();
+  assert.equal(elements['history-total'].textContent, '125', 'late response cannot paint another view');
+  const previous = reads; document.visibilityState='hidden'; await document.dispatch('visibilitychange');
+  await poll.fn(); assert.equal(reads, previous);
+}
+
 async function verifyLoomyLoginDialog() {
   const elements = makePageElements(), document = makeDocument(elements), {window} = makeWindow(makeTimers());
   const requests = [];
@@ -1659,6 +1751,8 @@ async function verifyCatTravelControls() {
 }
 
 (async () => {
+  await verifyOverviewPolling();
+  await verifyHistoryOverview();
   await verifyModelMappingControls();
   await verifyLoomyLoginDialog();
   await verifyLoomyStatusFeedback();

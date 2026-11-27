@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from buddy_agent_auth.providers.codebuddy.login_jobs import AccountManagerError
 from codebuddy_proxy import loomy_protocol as protocol
 from codebuddy_proxy.loomy_accounts import LoomyAccounts
+from codebuddy_proxy import traffic
 
 router = APIRouter()
 
@@ -76,6 +77,14 @@ async def forward_loomy(body, accounts, account_id=None):
         account = await accounts.get(account_id)
     except AccountManagerError as exc:
         raise HTTPException(409, exc.message) from None
+    return await traffic.track('loomy', account.get('id') or account_id or account.get('uid'), body['model'],
+                               lambda: _send_loomy(body, account))
+
+
+async def _send_loomy(body, account):
+    if body.get('stream') and 'stream_options' not in body:
+        body = {**body, 'stream_options': {'include_usage': True}}
+    await traffic.observe_request(body)
     client = httpx.AsyncClient(timeout=httpx.Timeout(120, connect=15), follow_redirects=False)
     try:
         response = await client.send(client.build_request('POST', protocol.API_URL + '/chat/completions',

@@ -12,6 +12,7 @@ import uuid
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+from codebuddy_proxy import traffic
 
 URL = "https://trae-api-cn.mchost.guru/api/agent/v3/llm_utils_chat"
 APP_ID = "6eefa01c-1036-4c7e-9ca5-d891f63bfcd8"
@@ -175,6 +176,7 @@ class Converter:
             return [{"error": upstream_error(data)}]
         if kind == "token_usage":
             self.usage = {k: data[k] for k in ("prompt_tokens", "completion_tokens", "total_tokens") if k in data}
+            traffic.observe_chunk({'usage': data})
             return []
         if kind in ("done", "turn_completion"):
             self.finished = True
@@ -228,7 +230,11 @@ class Converter:
                 calls.append(part)
         if calls:
             delta["tool_calls"] = calls
-        return [self.chunk(delta)] if delta else []
+        if delta:
+            chunk = self.chunk(delta)
+            traffic.observe_chunk(chunk)
+            return [chunk]
+        return []
 
     def result(self):
         message = {"role": "assistant", "content": self.content or None}
@@ -304,6 +310,15 @@ async def forward_trae(body, accounts, account_id=None):
         raise
     except Exception:
         raise HTTPException(502, "Trae account authentication failed; check account login") from None
+    if account_id is None and hasattr(accounts, '_records'):
+        with accounts.lock:
+            account_id = next((r['id'] for r in accounts._records() if r['uid'] == uid), uid)
+    return await traffic.track('trae', account_id or uid, body['model'],
+                               lambda: _send_trae(body, upstream, token, device, machine))
+
+
+async def _send_trae(body, upstream, token, device, machine):
+    await traffic.observe_request(upstream)
     client = httpx.AsyncClient(timeout=httpx.Timeout(120, connect=15))
     try:
         response = await client.send(client.build_request("POST", URL, headers=headers(token, device, machine), json=upstream), stream=True)

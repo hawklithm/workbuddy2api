@@ -18,6 +18,8 @@ Trae CN 的实验性 OpenAI 入口包括 `GET /trae/v1/models` 和 `POST /trae/v
 
 账号管理页的“模型路由”标签按账号实际获取的模型列表配置供应商和账号。未配置模型从提供该模型的供应商默认账号中选择，双方都提供时优先 WorkBuddy；没有可用模型清单或路由账号失效时返回错误。按模型自动切换默认关闭。
 
+“总览”包含实时与历史两个视图。实时视图每秒刷新请求中的账号与模型，优先采用聊天响应中的 `usage`，缺失或非法字段才用随包提供的 `cl100k_base` 词表估算；显示最近两分钟的上行、下行 token/s 曲线及 Harness 同口径的平均输出 TPS。实时曲线重启清零；已结束请求的用量持久化保存。历史视图按日查询 WorkBuddy CN/Global、CodeBuddy 客户端日志、BuddySwitch 网关账本及本代理记录，支持日期、供应商和来源筛选。来源分开统计以避免重复，Trae 加密库及有限日志会明确显示覆盖限制，详见 [总览统计口径](docs/proxy-overview.md)。
+
 ## ✨ 核心特性
 
 - **协议转换** - 支持 OpenAI Chat Completions、Anthropic Messages API 和 Responses 三种标准格式

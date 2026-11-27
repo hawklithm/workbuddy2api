@@ -17,6 +17,7 @@
       --accent: #4868e8;
       --accent-hover: #3654cd;
       --accent-soft: #edf1ff;
+      --upload: #a9570b;
       --danger: #bd3844;
       --danger-soft: #fff0f1;
       --success: #13764e;
@@ -36,6 +37,7 @@
         --accent: #91a5ff;
         --accent-hover: #b2bfff;
         --accent-soft: #293456;
+        --upload: #f4bc73;
         --danger: #ff9aa3;
         --danger-soft: #40252e;
         --success: #7ad7aa;
@@ -110,6 +112,32 @@
     .provider-option:hover, .provider-option:focus-visible { border-color: var(--accent); outline-color: var(--accent); }
     .provider-option small { color: var(--muted); font-size: 12px; font-weight: 400; }
     .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+    .overview-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 20px 0; }
+    .overview-metric { padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-soft); }
+    .overview-metric span { display: block; color: var(--muted); font-size: 12px; }
+    .overview-metric strong { display: block; margin-top: 8px; font-size: 26px; font-variant-numeric: tabular-nums; }
+    .overview-chart { width: 100%; height: auto; margin: 12px 0; color: var(--muted); }
+    .overview-chart text { fill: currentColor; font-size: 12px; }
+    .overview-legend { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 12px; font-size: 12px; }
+    .overview-legend span::before { display: inline-block; width: 18px; height: 3px; margin-right: 7px; vertical-align: middle; background: currentColor; content: ''; }
+    .overview-upload { color: var(--upload); }
+    .overview-download { color: var(--accent); }
+    .overview-account { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; }
+    .overview-account p { margin: 5px 0 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+    .overview-live { color: var(--success); font-size: 12px; }
+    .history-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 18px 0; }
+    .history-controls label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; color: var(--muted); font-size: 12px; min-width: 120px; max-width: 100%; }
+    .history-controls input, .history-controls select { width: 100%; min-width: 0; min-height: 36px; padding: 7px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; }
+    .history-controls .history-source-control { flex: 1 1 240px; min-width: 0; }
+    #overview-history-panel .overview-metric strong { font-size: clamp(16px, 2.2vw, 24px); overflow-wrap: anywhere; }
+    .history-breakdowns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+    .history-row { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+    .history-row span { overflow-wrap: anywhere; min-width: 0; }
+    .history-row strong { white-space: nowrap; }
+    @media (max-width: 600px) {
+      .history-breakdowns, #overview-history-panel .overview-metrics { grid-template-columns: 1fr; }
+      #overview-history-panel .overview-metric strong { font-size: 24px; }
+    }
     .routing-list { display: grid; gap: 10px; }
     .routing-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, 1fr); align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
     .routing-model-row { grid-template-columns: minmax(0, 1fr) minmax(180px, 1fr) auto auto; }
@@ -240,6 +268,7 @@
       .progress-top { align-items: flex-start; }
       .settings-row { align-items: flex-start; }
       .mapping-dialog .routing-row { grid-template-columns: minmax(0, 1fr); }
+      .overview-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
   </style>
 </head>
@@ -263,11 +292,77 @@
     <div id="notice" class="notice" role="status" aria-live="polite"></div>
 
     <nav class="tabs" aria-label="管理页面">
+      <button id="overview-tab" class="button" type="button" data-i18n="tabs.overview">总览</button>
       <button id="accounts-tab" class="button primary" type="button" data-i18n="tabs.accounts">账号管理</button>
       <button id="routing-tab" class="button" type="button" data-i18n="tabs.routing">模型路由</button>
     </nav>
 
     <div class="layout">
+      <section id="overview-panel" class="panel" aria-labelledby="overview-heading" hidden>
+        <div class="panel-heading"><div><h2 id="overview-heading" data-i18n="overview.heading">代理实时总览</h2>
+          <p class="section-note" data-i18n="overview.description">每秒刷新账号活动与 token 用量，优先使用上游回报，缺失字段由本地分词估算。</p></div>
+          <span id="overview-status" class="section-note" role="status" aria-live="polite"></span></div>
+        <div class="toolbar" style="margin-top:16px" role="group" aria-label="总览视图" data-i18n-aria-label="history.views">
+          <button id="overview-live-tab" class="button small primary" type="button" aria-pressed="true" data-i18n="history.live">实时总览</button>
+          <button id="overview-history-tab" class="button small" type="button" aria-pressed="false" data-i18n="history.heading">历史总览</button>
+        </div>
+        <div id="overview-live-panel">
+        <div class="overview-metrics">
+          <div class="overview-metric"><span data-i18n="overview.activeAccounts">请求中的账号</span><strong id="overview-account-count">—</strong></div>
+          <div class="overview-metric"><span data-i18n="overview.activeRequests">进行中的请求</span><strong id="overview-request-count">—</strong></div>
+          <div class="overview-metric"><span data-i18n="overview.inputTotal">累计上行 token</span><strong id="overview-input-count">—</strong></div>
+          <div class="overview-metric"><span data-i18n="overview.outputTotal">累计下行 token</span><strong id="overview-output-count">—</strong></div>
+        </div>
+        <h3 data-i18n="overview.chartTitle">Token 速率 · 上游优先</h3>
+        <p class="section-note" data-i18n="overview.chartNote">优先使用聊天响应中的 usage，缺失字段用 cl100k_base 本地估算。流式期间暂估，收到累计用量后按已收到文本的分布校准曲线；秒级分布仍为估算。非流式回复在整包到达时计入。</p>
+        <p id="overview-speed" class="section-note"></p>
+        <p id="overview-source" class="section-note"></p>
+        <div class="overview-legend"><span class="overview-upload" data-i18n="overview.upload">上行 · 消息与工具定义（右轴）</span><span class="overview-download" data-i18n="overview.download">下行 · 回复、思考与工具调用（左轴）</span></div>
+        <p id="overview-excluded" class="section-note" hidden></p>
+        <svg id="overview-chart" class="overview-chart" viewBox="0 0 800 200" role="img" aria-label="最近两分钟本地估算的上行与下行 token 速率" data-i18n-aria-label="overview.chartAria">
+          <line id="overview-chart-grid" x1="52" y1="22" x2="784" y2="22" stroke="var(--line)" stroke-dasharray="4 4"/>
+          <line id="overview-chart-axis" x1="52" y1="166" x2="784" y2="166" stroke="var(--line)"/>
+          <text id="overview-chart-max" class="overview-download" x="4" y="26">0</text><text class="overview-download" x="28" y="170">0</text>
+          <text id="overview-chart-input-max" class="overview-upload" x="798" y="26" text-anchor="end">0</text><text id="overview-chart-input-zero" class="overview-upload" x="798" y="170" text-anchor="end">0</text>
+          <text id="overview-chart-start" x="52" y="192"></text><text id="overview-chart-end" x="784" y="192" text-anchor="end"></text>
+          <path id="overview-chart-path" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linejoin="round"/>
+          <path id="overview-chart-input" fill="none" stroke="var(--upload)" stroke-width="2.5" stroke-linejoin="round"/>
+        </svg>
+        <h3 data-i18n="overview.accountsTitle">当前请求账号</h3>
+        <p class="section-note" data-i18n="overview.activityNote">进行中的请求不等于已确认扣费；“最近有输出”包括正文、思考或工具调用。无请求的账号不列出。</p>
+        <div id="overview-accounts" class="routing-list" style="margin-top:12px"></div>
+        <p class="footer-note" data-i18n="overview.scope">仅统计当前代理进程启动后的流量；重启清零，不含绕过本代理的调用。切走此页或隐藏窗口时暂停刷新。</p>
+        </div>
+        <div id="overview-history-panel" hidden>
+          <p class="section-note" data-i18n="history.note">每个来源单独统计，避免客户端、BuddySwitch 和本代理的重复调用被累加。历史记录不等于官方账单；缺失记录不代表零消耗。首次扫描可能需要一些时间，之后缓存并每分钟刷新。</p>
+          <div class="history-controls">
+            <label><span data-i18n="history.provider">供应商</span><select id="history-provider"><option value="" data-i18n="history.allProviders">全部供应商</option><option value="workbuddy">WorkBuddy CN</option><option value="workbuddy-global">WorkBuddy Global</option><option value="codebuddy">CodeBuddy CLI</option><option value="trae">Trae</option><option value="loomy">Loomy</option></select></label>
+            <label class="history-source-control"><span data-i18n="history.source">数据来源</span><select id="history-source" aria-label="数据来源" data-i18n-aria-label="history.source"></select></label>
+            <label><span data-i18n="history.start">开始日期</span><input id="history-start" type="date"></label>
+            <label><span data-i18n="history.end">结束日期</span><input id="history-end" type="date"></label>
+            <button id="history-refresh" class="button small" type="button" data-i18n="history.refresh">查询历史</button>
+          </div>
+          <p id="history-status" class="section-note" role="status" aria-live="polite"></p>
+          <p id="history-coverage" class="section-note"></p>
+          <div class="overview-metrics">
+            <div class="overview-metric"><span data-i18n="history.input">输入 token</span><strong id="history-input">—</strong></div>
+            <div class="overview-metric"><span data-i18n="history.output">输出 token</span><strong id="history-output">—</strong></div>
+            <div class="overview-metric"><span data-i18n="history.cacheWrite">缓存创建 token（另计）</span><strong id="history-cache">—</strong></div>
+            <div class="overview-metric"><span data-i18n="history.total">总 token</span><strong id="history-total">—</strong></div>
+          </div>
+          <h3 data-i18n="history.chart">每日 token 消耗</h3>
+          <div class="overview-legend"><span class="overview-upload" data-i18n="history.input">输入 token</span><span class="overview-download" data-i18n="history.output">输出 token</span><span style="color:var(--muted)" data-i18n="history.cacheWrite">缓存创建 token（另计）</span></div>
+          <p id="history-empty" class="section-note" data-i18n="history.empty" hidden>此来源在所选日期没有可读取的用量记录。</p>
+          <svg id="history-chart" class="overview-chart" viewBox="0 0 800 210" role="img" aria-label="每日 token 消耗" data-i18n-aria-label="history.chart"></svg>
+          <p id="history-records" class="section-note"></p>
+          <div class="history-breakdowns">
+            <div><h3 data-i18n="history.accounts">按账号 · 前 20</h3><div id="history-accounts"></div></div>
+            <div><h3 data-i18n="history.models">按模型 · 前 20</h3><div id="history-models"></div></div>
+          </div>
+          <h3 data-i18n="history.sources">历史来源与覆盖范围</h3>
+          <div id="history-sources" class="routing-list"></div>
+        </div>
+      </section>
       <section id="accounts-panel" class="panel" aria-labelledby="accounts-heading">
         <div class="panel-heading">
           <div><h2 id="accounts-heading" data-i18n="unified.heading">已关联账号</h2>
@@ -409,6 +504,87 @@
       const LANGUAGE_STORAGE_KEY = "codebuddy.admin.language";
       const STRINGS = {
         "zh-CN": {
+          "tabs.overview": "总览",
+          "overview.heading": "代理用量总览",
+          "history.views": "总览视图",
+          "history.live": "实时总览",
+          "history.heading": "历史总览",
+          "history.note": "每个来源单独统计，避免客户端、BuddySwitch 和本代理的重复调用被累加。历史记录不等于官方账单；缺失记录不代表零消耗。首次扫描可能需要一些时间，之后缓存并每分钟刷新。",
+          "history.provider": "供应商",
+          "history.allProviders": "全部供应商",
+          "history.source": "数据来源",
+          "history.start": "开始日期",
+          "history.end": "结束日期",
+          "history.refresh": "查询历史",
+          "history.input": "输入 token",
+          "history.output": "输出 token",
+          "history.cacheWrite": "缓存创建 token（另计）",
+          "history.total": "总 token",
+          "history.chart": "每日 token 消耗",
+          "history.empty": "此来源在所选日期没有可读取的用量记录。",
+          "history.accounts": "按账号 · 前 20",
+          "history.models": "按模型 · 前 20",
+          "history.sources": "历史来源与覆盖范围",
+          "history.sourceTotal": "所选日期：{tokens} token",
+          "history.loading": "正在读取历史记录，首次扫描可能较慢…",
+          "history.failed": "历史读取失败，请重试；已显示的数据可能过期。",
+          "history.loaded": "已更新 · 每分钟刷新",
+          "history.invalidDates": "请选择有效日期，范围最多 366 天。",
+          "history.client": "客户端日志",
+          "history.proxy": "本代理持久记录",
+          "history.buddy_gateway": "BuddySwitch 网关",
+          "history.coverage": "可读取记录：{start} 至 {end}",
+          "history.noCoverage": "暂无可读取记录",
+          "history.unknown": "未标注 / 账号归属未知",
+          "history.records": "用量记录 {records} 条 · 含估算 {estimated} 条 · 缺输入或输出字段 {incomplete} 条（仅汇总已知字段）",
+          "history.recordsUnknown": "此旧版账本未保存请求条数；仅展示已记录的 token 用量。",
+          "history.status.ok": "已读取",
+          "history.status.partial": "部分记录",
+          "history.status.missing": "未发现数据",
+          "history.status.unavailable": "暂不可读取",
+          "history.status.error": "读取失败",
+          "history.reason.no_client_logs": "未发现对应客户端 projects 日志目录。",
+          "history.reason.unreadable_records": "部分文件、过大行或缺时间记录无法统计。",
+          "history.reason.no_buddy_ledger": "未发现 BuddySwitch 逐日账本。",
+          "history.reason.ledger_no_model_or_request_count": "旧账本不含模型与请求条数；缓存命中已包含在输入中。",
+          "history.reason.invalid_buddy_ledger": "BuddySwitch 账本格式错误或不可读取。",
+          "history.reason.no_trae_gateway_logs": "未发现 Trae 的 BuddySwitch 网关日志。",
+          "history.reason.ring_log_limited": "仅覆盖网关保留的有限条记录，不代表完整 Trae 历史。",
+          "history.reason.invalid_gateway_logs": "网关日志格式错误或不可读取。",
+          "history.reason.trae_plaintext_required": "Trae 原生库通常加密；请先在 BuddySwitch 配置明文会话库导出。",
+          "history.reason.trae_database_encrypted": "已配置的 Trae 数据库仍是加密格式。",
+          "history.reason.trae_client_schema_limited": "只统计已识别的会话表（最多 20 万行），区域和账号归属未知。",
+          "history.reason.invalid_trae_database": "Trae 导出库不可读取或格式无效。",
+          "history.proxyScope": "仅记录此功能启用后已结束的请求，持久化保存；包含失败或取消前已观测的用量。",
+          "overview.description": "实时视图每秒刷新账号活动；历史视图按日汇总。优先使用上游回报，缺失字段由本地分词估算。",
+          "overview.activeAccounts": "请求中的账号",
+          "overview.activeRequests": "进行中的请求",
+          "overview.inputTotal": "累计上行 token",
+          "overview.outputTotal": "累计下行 token",
+          "overview.chartTitle": "Token 速率 · 上游优先",
+          "overview.chartNote": "优先使用聊天响应中的 usage，缺失字段用 cl100k_base 本地估算。流式期间暂估，收到累计用量后按已收到文本的分布校准曲线；秒级分布仍为估算。非流式回复在整包到达时计入。",
+          "overview.speed": "已结束请求平均输出速度：{value} token/s（输出 token ÷ 首个输出至结束耗时）",
+          "overview.sources": "来源：{upstream} 个请求采用上游，{estimated} 个采用本地估算，{mixed} 个混合。进行中未回报部分暂估。",
+          "overview.accountSource": "用量来源：{source}",
+          "overview.source.upstream": "上游回报",
+          "overview.source.estimated": "本地估算",
+          "overview.source.mixed": "混合（含估算）",
+          "overview.chartAria": "最近两分钟本地估算的上行与下行 token 速率",
+          "overview.upload": "上行 · 消息与工具定义（右轴）",
+          "overview.download": "下行 · 回复、思考与工具调用（左轴）",
+          "overview.excluded": "含 {count} 个非文本输入块，本地估算不覆盖这些内容；上游回报的用量优先。",
+          "overview.accountsTitle": "当前请求账号",
+          "overview.activityNote": "进行中的请求不等于已确认扣费；“最近有输出”包括正文、思考或工具调用。无请求的账号不列出。",
+          "overview.scope": "仅统计当前代理进程启动后的流量；重启清零，不含绕过本代理的调用。切走此页或隐藏窗口时暂停刷新。",
+          "overview.loading": "正在读取…",
+          "overview.live": "每秒更新",
+          "overview.failed": "刷新失败，正在重试；当前数据可能过期。",
+          "overview.empty": "当前没有进行中的模型请求。",
+          "overview.receiving": "最近有输出",
+          "overview.waiting": "等待输出",
+          "overview.active": "请求进行中",
+          "overview.requests": "{count} 个请求 · 已持续 {seconds} 秒",
+          "overview.unmanaged": "未关联的命令行账号",
           "tabs.accounts": "账号管理",
           "tabs.routing": "模型路由",
           "routing.heading": "模型路由",
@@ -732,6 +908,87 @@
           "error.accountDoesNotExist": "账号不存在"
         },
         en: {
+          "tabs.overview": "Overview",
+          "overview.heading": "Proxy usage overview",
+          "history.views": "Overview views",
+          "history.live": "Live overview",
+          "history.heading": "Usage history",
+          "history.note": "Each source is counted separately because client, BuddySwitch and proxy records can overlap. These records are not an official bill; missing records do not mean zero usage. The first scan may take a while. Results are cached and refreshed every minute.",
+          "history.provider": "Provider",
+          "history.allProviders": "All providers",
+          "history.source": "Data source",
+          "history.start": "Start date",
+          "history.end": "End date",
+          "history.refresh": "Query history",
+          "history.input": "Input tokens",
+          "history.output": "Output tokens",
+          "history.cacheWrite": "Cache creation (additional)",
+          "history.total": "Total tokens",
+          "history.chart": "Daily token usage",
+          "history.empty": "No readable usage records for this source in the selected dates.",
+          "history.accounts": "By account · Top 20",
+          "history.models": "By model · Top 20",
+          "history.sources": "History sources and coverage",
+          "history.sourceTotal": "Selected dates: {tokens} tokens",
+          "history.loading": "Reading history; the first scan may take a while…",
+          "history.failed": "History could not be loaded. Retry; displayed data may be stale.",
+          "history.loaded": "Updated · Refreshes every minute",
+          "history.invalidDates": "Select valid dates spanning at most 366 days.",
+          "history.client": "Client logs",
+          "history.proxy": "Persistent proxy records",
+          "history.buddy_gateway": "BuddySwitch gateway",
+          "history.coverage": "Readable records: {start} to {end}",
+          "history.noCoverage": "No readable records",
+          "history.unknown": "Unspecified / account unknown",
+          "history.records": "{records} usage records · {estimated} include estimates · {incomplete} lack input or output (known fields only)",
+          "history.recordsUnknown": "This old ledger does not retain request counts. Only recorded token usage is shown.",
+          "history.status.ok": "Loaded",
+          "history.status.partial": "Partial records",
+          "history.status.missing": "No data found",
+          "history.status.unavailable": "Unavailable",
+          "history.status.error": "Read failed",
+          "history.reason.no_client_logs": "No client projects log directory found.",
+          "history.reason.unreadable_records": "Some files, oversized lines or records without timestamps could not be counted.",
+          "history.reason.no_buddy_ledger": "No BuddySwitch daily ledger found.",
+          "history.reason.ledger_no_model_or_request_count": "Old ledger omits model and request counts. Cache hits are included in input.",
+          "history.reason.invalid_buddy_ledger": "BuddySwitch ledger is unreadable or invalid.",
+          "history.reason.no_trae_gateway_logs": "No BuddySwitch Trae gateway logs found.",
+          "history.reason.ring_log_limited": "Only retained gateway records are included, not the complete Trae history.",
+          "history.reason.invalid_gateway_logs": "Gateway logs are unreadable or invalid.",
+          "history.reason.trae_plaintext_required": "Trae's native database is usually encrypted. Configure a plaintext export in BuddySwitch first.",
+          "history.reason.trae_database_encrypted": "The configured Trae database is still encrypted.",
+          "history.reason.trae_client_schema_limited": "Recognized session tables only (up to 200,000 rows). Region and account attribution unknown.",
+          "history.reason.invalid_trae_database": "Trae export is unreadable or invalid.",
+          "history.proxyScope": "Completed requests since this feature was enabled; persisted across restarts. Includes usage observed before failures or cancellation.",
+          "overview.description": "Live account activity refreshes every second; history is grouped by day. Upstream usage takes priority; missing fields use local estimates.",
+          "overview.activeAccounts": "Active accounts",
+          "overview.activeRequests": "In-flight requests",
+          "overview.inputTotal": "Upload tokens",
+          "overview.outputTotal": "Download tokens",
+          "overview.chartTitle": "Token rates · upstream first",
+          "overview.chartNote": "Chat response usage takes priority; missing fields use local cl100k_base estimates. Streaming counts are provisional, then calibrated to reported totals using the received text distribution. Per-second distribution remains estimated. Non-streaming replies count on arrival.",
+          "overview.speed": "Completed-request average output speed: {value} token/s (output tokens ÷ first-output-to-completion time)",
+          "overview.sources": "Sources: {upstream} upstream, {estimated} locally estimated, {mixed} mixed requests. Unreported in-flight usage is provisional.",
+          "overview.accountSource": "Usage source: {source}",
+          "overview.source.upstream": "Upstream reported",
+          "overview.source.estimated": "Local estimate",
+          "overview.source.mixed": "Mixed (includes estimates)",
+          "overview.chartAria": "Locally estimated upload and download tokens per second over the last two minutes",
+          "overview.upload": "Upload · messages and tools (right axis)",
+          "overview.download": "Download · replies, reasoning and tool calls (left axis)",
+          "overview.excluded": "Contains {count} non-text input parts not covered by local estimates; reported upstream usage takes priority.",
+          "overview.accountsTitle": "Accounts with in-flight requests",
+          "overview.activityNote": "An in-flight request does not confirm billing. Recent output includes text, reasoning and tool calls. Idle accounts are omitted.",
+          "overview.scope": "Current proxy process only, since startup. Restart resets statistics; calls bypassing this proxy are excluded. Refresh pauses when this tab or window is hidden.",
+          "overview.loading": "Loading…",
+          "overview.live": "Updated every second",
+          "overview.failed": "Refresh failed; retrying. Displayed data may be stale.",
+          "overview.empty": "No model requests are currently in flight.",
+          "overview.receiving": "Recent output",
+          "overview.waiting": "Waiting for output",
+          "overview.active": "Request in progress",
+          "overview.requests": "{count} requests · running for {seconds}s",
+          "overview.unmanaged": "Unlinked command-line account",
           "tabs.accounts": "Accounts",
           "tabs.routing": "Model routing",
           "routing.heading": "Model routing",
@@ -1318,6 +1575,8 @@
         renderTrae();
         renderLoomy();
         if (routingView.loaded) renderRouting();
+        if (overviewData) renderOverview(overviewData);
+        if (historyData) renderHistory(historyData);
         if (traeStatusKey) traeStatus.textContent = t(traeStatusKey);
         if (traeMessageKey) traeMessage.textContent = t(traeMessageKey);
         if (state.loginRun && state.loginRun.popup && !state.loginRun.authUrl) showInitialPopup(state.loginRun.popup);
@@ -2952,15 +3211,202 @@
         if (!upstream || !name) { document.getElementById('mapping-status').textContent = '请填写原始模型 ID 和映射名称'; return; }
         void saveMapping(scope, upstream, name);
       });
-      function selectTab(routing) {
-        document.getElementById('accounts-panel').hidden = routing;
-        document.getElementById('routing-panel').hidden = !routing;
-        accountsTab.className = `button${routing ? '' : ' primary'}`;
-        routingTab.className = `button${routing ? ' primary' : ''}`;
-        if (routing && !routingView.loaded) void loadRouting();
+      let currentTab = 'accounts', overviewTimer = null, overviewController = null, overviewGeneration = 0, overviewData = null;
+      let overviewView = 'live', historyData = null;
+      const historyElement = (name) => document.getElementById(`history-${name}`);
+      const localDate = (date) => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
+      const historyToday = new Date(), historyMonth = new Date(historyToday);
+      historyMonth.setDate(historyMonth.getDate() - 29);
+      historyElement('start').value = localDate(historyMonth); historyElement('end').value = localDate(historyToday);
+      function historySourceName(source) {
+        const provider = {'workbuddy':'WorkBuddy CN','workbuddy-global':'WorkBuddy Global','codebuddy':'CodeBuddy CLI','trae':'Trae','loomy':'Loomy'}[source.provider] || source.provider;
+        return `${provider} · ${t(`history.${source.kind}`)}`;
       }
-      accountsTab.addEventListener('click', () => selectTab(false));
-      routingTab.addEventListener('click', () => selectTab(true));
+      function renderHistory(data) {
+        const format = value => Number(value || 0).toLocaleString(state.language);
+        const provider = historyElement('provider').value;
+        const select = historyElement('source'); select.replaceChildren();
+        for (const source of data.sources.filter(source => !provider || source.provider === provider)) {
+          const option = document.createElement('option'); option.value = source.id; option.textContent = historySourceName(source); select.append(option);
+        }
+        select.value = data.source || '';
+        const selected = data.sources.find(source => source.id === data.source);
+        const coverage = source => source.coverage_start ? t('history.coverage', {start:source.coverage_start, end:source.coverage_end}) : t('history.noCoverage');
+        historyElement('coverage').textContent = selected ? `${historySourceName(selected)} · ${coverage(selected)}` : t('history.noCoverage');
+        for (const [id, field] of [['input','input_tokens'],['output','output_tokens'],['cache','cache_write_tokens'],['total','total_tokens']]) historyElement(id).textContent = selected && selected.status !== 'error' && selected.status !== 'missing' && selected.status !== 'unavailable' ? format(data.totals[field]) : '—';
+        historyElement('records').textContent = t('history.records', {records:format(data.totals.records),estimated:format(data.totals.estimated_records),incomplete:format(data.totals.incomplete_records)});
+        if (selected?.id.startsWith('buddy-workbuddy') && !data.totals.records) historyElement('records').textContent = t('history.recordsUnknown');
+        const total = row => row.input_tokens + row.output_tokens + row.cache_write_tokens;
+        const empty = !data.accounts.length;
+        historyElement('empty').hidden = !empty;
+        const chart = historyElement('chart'); chart.hidden = empty; chart.replaceChildren();
+        const svgNode = (tag, attrs, text) => {
+          const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+          for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+          if (text !== undefined) node.textContent = text;
+          return node;
+        };
+        const maximum = Math.max(1, ...data.series.map(total));
+        chart.append(svgNode('line', {x1:60,y1:170,x2:790,y2:170,stroke:'var(--line)'}));
+        chart.append(svgNode('text', {x:2,y:24}, format(maximum)));
+        const step = 730 / Math.max(1, data.series.length);
+        data.series.forEach((row, index) => {
+          let y = 170;
+          for (const [field, color] of [['input_tokens','var(--upload)'],['output_tokens','var(--accent)'],['cache_write_tokens','var(--muted)']]) {
+            const height = row[field] / maximum * 145;
+            y -= height;
+            const bar = svgNode('rect', {x:60+index*step,y,width:Math.max(.5,step*.8),height,fill:color});
+            bar.append(svgNode('title', {}, `${row.day} · ${t(`history.${field === 'input_tokens' ? 'input' : field === 'output_tokens' ? 'output' : 'cacheWrite'}`)}: ${format(row[field])}`));
+            chart.append(bar);
+          }
+        });
+        chart.append(svgNode('text', {x:60,y:198}, data.start),svgNode('text', {x:790,y:198,'text-anchor':'end'}, data.end));
+        const accountLabel = id => {
+          if (id === 'unknown' || id === 'unmanaged') return t('history.unknown');
+          const account = selected?.kind === 'proxy' ? [...state.accounts, ...(traeAccounts || []), ...(loomyAccounts || [])].find(a => a.id === id) : null;
+          return account?.nickname || account?.phone || account?.uid || id;
+        };
+        for (const [id, rows, field] of [['accounts',data.accounts,'account_id'],['models',data.models,'model']]) {
+          const list = historyElement(id); list.replaceChildren();
+          for (const row of [...rows].sort((a,b) => total(b)-total(a)).slice(0,20)) {
+            const line = document.createElement('div'); line.className = 'history-row';
+            line.append(makeText('span','',field === 'account_id' ? accountLabel(row[field]) : row[field] === 'unknown' ? t('history.unknown') : row[field]),makeText('strong','',format(total(row)))); list.append(line);
+          }
+        }
+        const sources = historyElement('sources'); sources.replaceChildren();
+        for (const source of data.sources.filter(source => !provider || source.provider === provider)) {
+          const card = document.createElement('div'); card.className = 'overview-account';
+          const info = document.createElement('div'); info.append(makeText('strong','',historySourceName(source)),makeText('p','',coverage(source)));
+          if (source.coverage_start) info.append(makeText('p','',t('history.sourceTotal',{tokens:format(source.range_tokens)})));
+          const reason = source.reason ? t(`history.reason.${source.reason}`) : source.kind === 'proxy' ? t('history.proxyScope') : '';
+          if (reason) info.append(makeText('p','',reason));
+          card.append(info,makeText('span','section-note',t(`history.status.${source.status}`))); sources.append(card);
+        }
+      }
+      async function refreshHistory() {
+        if (currentTab !== 'overview' || overviewView !== 'history' || document.visibilityState === 'hidden') return;
+        const start = historyElement('start').value, end = historyElement('end').value;
+        const status = historyElement('status');
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end) || start > end || (new Date(end)-new Date(start))/86400000 > 365) { status.textContent = t('history.invalidDates'); return; }
+        const generation = overviewGeneration;
+        const controller = new AbortController(); overviewController = controller;
+        const deadline = window.setTimeout(() => controller.abort(), 120000);
+        const query = `?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&source=${encodeURIComponent(historyElement('source').value)}&provider=${encodeURIComponent(historyElement('provider').value)}`;
+        status.textContent = t('history.loading');
+        try {
+          const data = await request(`/overview/history${query}`, {signal:controller.signal});
+          if (!data || !Array.isArray(data.sources) || !Array.isArray(data.series) || !data.totals) throw new Error('invalid history');
+          if (generation !== overviewGeneration) return;
+          historyData = data; renderHistory(data); status.textContent = t('history.loaded');
+        } catch (_) { if (generation === overviewGeneration) status.textContent = t('history.failed'); }
+        finally {
+          window.clearTimeout(deadline);
+          if (generation === overviewGeneration) { overviewController = null; overviewTimer = window.setTimeout(refreshHistory, 60000); }
+        }
+      }
+      function refreshOverviewView() { return overviewView === 'history' ? refreshHistory() : refreshOverview(); }
+      function selectOverviewView(view) {
+        stopOverview(); overviewView = view;
+        for (const name of ['live','history']) {
+          document.getElementById(`overview-${name}-panel`).hidden = view !== name;
+          const button = document.getElementById(`overview-${name}-tab`);
+          button.className = `button small${view === name ? ' primary' : ''}`; button.setAttribute('aria-pressed',view === name);
+        }
+        document.getElementById('overview-status').hidden = view === 'history';
+        void refreshOverviewView();
+      }
+      document.getElementById('overview-live-tab').addEventListener('click', () => selectOverviewView('live'));
+      document.getElementById('overview-history-tab').addEventListener('click', () => selectOverviewView('history'));
+      historyElement('refresh').addEventListener('click', () => { stopOverview(); void refreshHistory(); });
+      historyElement('source').addEventListener('change', () => { stopOverview(); void refreshHistory(); });
+      historyElement('provider').addEventListener('change', () => { historyElement('source').value = ''; stopOverview(); void refreshHistory(); });
+      function renderOverview(data) {
+        document.getElementById('overview-account-count').textContent = data.accounts.length;
+        document.getElementById('overview-request-count').textContent = data.active_requests;
+        document.getElementById('overview-input-count').textContent = data.tokens.input_tokens.toLocaleString();
+        document.getElementById('overview-output-count').textContent = data.tokens.output_tokens.toLocaleString();
+        document.getElementById('overview-source').textContent = t('overview.sources', data.usage_sources);
+        document.getElementById('overview-speed').textContent = t('overview.speed', {value:data.average_output_tps === null ? '—' : data.average_output_tps.toLocaleString(state.language, {maximumFractionDigits:1})});
+        const excluded = document.getElementById('overview-excluded');
+        excluded.hidden = !data.excluded_nontext_parts;
+        excluded.textContent = t('overview.excluded', {count:data.excluded_nontext_parts || 0});
+        const series = data.series;
+        const maxima = {input_tokens:Math.max(1, ...series.map(point => point.input_tokens)), output_tokens:Math.max(1, ...series.map(point => point.output_tokens))};
+        const chart = document.getElementById('overview-chart'), width = Math.max(260, chart.clientWidth || 800), right = width - 60;
+        chart.setAttribute('viewBox', `0 0 ${width} 200`);
+        for (const id of ['overview-chart-grid', 'overview-chart-axis']) document.getElementById(id).setAttribute('x2', right);
+        document.getElementById('overview-chart-end').setAttribute('x', right);
+        const path = key => series.map((point, i) => `${i ? 'L' : 'M'}${(52 + (right - 52) * i / Math.max(1, series.length - 1)).toFixed(1)},${(166 - 144 * point[key] / maxima[key]).toFixed(1)}`).join(' ');
+        document.getElementById('overview-chart-path').setAttribute('d', path('output_tokens'));
+        document.getElementById('overview-chart-input').setAttribute('d', path('input_tokens'));
+        document.getElementById('overview-chart-max').textContent = maxima.output_tokens.toLocaleString(state.language, {notation:'compact',maximumFractionDigits:1});
+        const uploadMax = document.getElementById('overview-chart-input-max');
+        uploadMax.textContent = maxima.input_tokens.toLocaleString(state.language, {notation:'compact',maximumFractionDigits:1});
+        uploadMax.setAttribute('x', width - 2);
+        document.getElementById('overview-chart-input-zero').setAttribute('x', width - 2);
+        const stamp = value => new Date(value * 1000).toLocaleTimeString(state.language, {hour12:false});
+        document.getElementById('overview-chart-start').textContent = series.length ? stamp(series[0].timestamp) : '';
+        document.getElementById('overview-chart-end').textContent = series.length ? stamp(series[series.length - 1].timestamp) : '';
+        const list = document.getElementById('overview-accounts'); list.replaceChildren();
+        for (const account of data.accounts) {
+          const source = account.provider.startsWith('workbuddy') ? state.accounts : account.provider === 'trae' ? (traeAccounts || []) : (loomyAccounts || []);
+          const record = source.find(item => item.id === account.account_id || item.uid === account.account_id);
+          const label = record && (record.nickname || record.phone || record.uid) || (account.account_id === 'unmanaged' ? t('overview.unmanaged') : account.account_id.slice(0, 12));
+          const provider = account.provider.startsWith('workbuddy') ? (account.provider === 'workbuddy-global' || record && record.backend === 'global' ? 'WorkBuddy Global' : 'WorkBuddy CN') : account.provider === 'trae' ? 'Trae CN' : 'Loomy';
+          const row = document.createElement('div'); row.className = 'overview-account';
+          const info = document.createElement('div'); info.append(makeText('strong', '', `${provider} · ${label}`));
+          info.append(makeText('p', '', Object.entries(account.models).map(([model, count]) => `${model} × ${count}`).join(' · ')));
+          info.append(makeText('p', '', t('overview.requests', {count:account.requests, seconds:Math.max(0, Math.floor(data.server_time - account.started_at))})));
+          info.append(makeText('p', '', t('overview.accountSource', {source:t(`overview.source.${account.usage_source}`)})));
+          const recent = account.last_output_at !== null && data.server_time - account.last_output_at < 3;
+          row.append(info, makeText('span', recent ? 'overview-live' : 'section-note', t(recent ? 'overview.receiving' : account.last_output_at === null ? 'overview.waiting' : 'overview.active')));
+          list.append(row);
+        }
+        if (!data.accounts.length) list.append(makeText('p', 'empty', t('overview.empty')));
+      }
+      function stopOverview() {
+        overviewGeneration += 1;
+        window.clearTimeout(overviewTimer); overviewTimer = null;
+        if (overviewController) overviewController.abort();
+        overviewController = null;
+      }
+      async function refreshOverview() {
+        if (currentTab !== 'overview' || overviewView !== 'live' || document.visibilityState === 'hidden') return;
+        const generation = overviewGeneration;
+        const controller = new AbortController(); overviewController = controller;
+        const deadline = window.setTimeout(() => controller.abort(), 5000);
+        const status = document.getElementById('overview-status');
+        status.textContent = t('overview.loading');
+        try {
+          const data = await request('/overview', {signal:controller.signal});
+          if (!data || !Array.isArray(data.accounts) || !Array.isArray(data.series) || !data.tokens || !data.usage_sources) throw new Error('invalid overview');
+          if (generation !== overviewGeneration) return;
+          overviewData = data; renderOverview(data); status.textContent = t('overview.live');
+        } catch (_) {
+          if (generation === overviewGeneration) status.textContent = t('overview.failed');
+        } finally {
+          window.clearTimeout(deadline);
+          if (generation === overviewGeneration) {
+            overviewController = null;
+            if (currentTab === 'overview' && document.visibilityState !== 'hidden') overviewTimer = window.setTimeout(refreshOverview, 1000);
+          }
+        }
+      }
+      function selectTab(tab) {
+        stopOverview(); currentTab = tab;
+        for (const name of ['overview', 'accounts', 'routing']) {
+          document.getElementById(`${name}-panel`).hidden = name !== tab;
+          document.getElementById(`${name}-tab`).className = `button${name === tab ? ' primary' : ''}`;
+        }
+        if (tab === 'routing' && !routingView.loaded) void loadRouting();
+        if (tab === 'overview') void refreshOverviewView();
+      }
+      accountsTab.addEventListener('click', () => selectTab('accounts'));
+      routingTab.addEventListener('click', () => selectTab('routing'));
+      document.getElementById('overview-tab').addEventListener('click', () => selectTab('overview'));
+      document.addEventListener('visibilitychange', () => {
+        if (currentTab === 'overview') { stopOverview(); void refreshOverviewView(); }
+      });
       document.getElementById('routing-refresh').addEventListener('click', () => loadRouting(true));
       document.getElementById('routing-default-account').addEventListener('change', async (event) => {
         const select = event.target; select.disabled = true;

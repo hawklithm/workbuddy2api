@@ -60,6 +60,7 @@ from codebuddy_proxy.protocol_response import format_nonstream_response
 from codebuddy_proxy.process_diagnostics import ProcessDiagnostics
 from codebuddy_proxy.admin_api import create_admin_router
 from codebuddy_proxy.workbuddy_catalog import WorkBuddyCatalog, TTL_SECONDS as MODEL_CATALOG_TTL
+from codebuddy_proxy import traffic
 
 # 尝试导入高级功能模块（可选）
 try:
@@ -1282,6 +1283,7 @@ async def route_model_chat(body, protocol, original=None):
                 except Exception:
                     raise HTTPException(409, '模型路由指向的 WorkBuddy 账号不可用') from None
                 routed = copy.copy(state)
+                routed.traffic_account_id = account_id
                 routed._client = client
                 routed.account_manager = None
                 routed.account_runtime = None
@@ -1594,6 +1596,16 @@ async def rate_limited_account(state, retry_after, attempted, *, model):
 
 
 async def _forward_chat_once(body, protocol, original, state):
+    account_id = getattr(state, 'traffic_account_id', None)
+    manager = getattr(state, 'account_runtime', None)
+    if account_id is None and manager is not None and hasattr(manager, 'account_id_for_client'):
+        account_id = manager.account_id_for_client(state.client)
+    provider = 'workbuddy-global' if getattr(getattr(state.client, 'profile', None), 'key', '') == 'global' else 'workbuddy'
+    return await traffic.track(provider, account_id, body.get('model', 'auto'),
+                               lambda: _forward_chat_once_impl(body, protocol, original, state))
+
+
+async def _forward_chat_once_impl(body, protocol, original, state):
     """One account attempt; any returned stream has already passed HTTP preflight."""
     if isinstance(state, ProxyState) and state.managed_auth:
         await asyncio.to_thread(state.ensure_auth)
@@ -1615,6 +1627,7 @@ async def _forward_chat_once(body, protocol, original, state):
     stream, upstream_body, url, headers = (
         prepared.stream, prepared.body, prepared.url, prepared.headers,
     )
+    await traffic.observe_request(upstream_body)
 
     # Keep the original diagnostics after gateway-specific header injection.
     if state.logger:
@@ -1679,7 +1692,7 @@ async def _forward_chat_once(body, protocol, original, state):
                     await upstream_client.aclose()
                     state.prompt_degrade_attempted = True
                     diagnostic("prompt_degraded", protocol=protocol)
-                    return await _forward_chat_once(body, protocol, original, state)
+                    return await _forward_chat_once_impl(body, protocol, original, state)
                 error_info = {
                     "type": "upstream_error",
                     "message": str(error_message)[:1000],
@@ -1718,7 +1731,7 @@ async def _forward_chat_once(body, protocol, original, state):
                 and rewriter.trigger(prepared.prompt_scope)):
             diagnostic("prompt_degraded", protocol=protocol)
             state.prompt_degrade_attempted = True
-            return await _forward_chat_once(body, protocol, original, state)
+            return await _forward_chat_once_impl(body, protocol, original, state)
         if exc.status_code != 429:
             raise
         return JSONResponse(
@@ -2051,6 +2064,7 @@ async def stream_upstream(
                     chunk = reasoning_normalizer.normalize(chunk)
                     if chunk is None:
                         continue
+                    traffic.observe_chunk(chunk)
                     chunk_count += 1
                     
                     # 【修复 C3】记录最后一个上游 chunk 的元数据，供流结束 flush 复用
@@ -2412,6 +2426,7 @@ async def collect_upstream(
                     chunk = reasoning_normalizer.normalize(chunk)
                     if chunk is None:
                         continue
+                    traffic.observe_chunk(chunk)
                     usage = chunk.get("usage") or usage
                     
                     for choice in chunk.get("choices") or []:
@@ -2669,6 +2684,8 @@ def _run_proxy(args: argparse.Namespace) -> int:
     log_dir = args.log_file.parent if args.log_file else pathlib.Path("logs")
     logger = setup_logging(log_dir)
     json_logger = setup_json_logging(args.log_file)
+    from codebuddy_proxy.usage_history import history_for
+    traffic.meter.history = history_for(manager.store.root).record if manager is not None else None
     
     # 创建全局状态
     proxy_state = ProxyState(

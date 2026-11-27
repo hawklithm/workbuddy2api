@@ -376,6 +376,21 @@ def create_admin_router(get_manager: Callable[[], AccountManager]) -> APIRouter:
             raise HTTPException(status_code=503, detail="管理页面暂不可用") from None
         return HTMLResponse(html)
 
+    @router.get('/admin/api/overview')
+    async def traffic_overview():
+        import asyncio
+        from codebuddy_proxy.traffic import meter
+        return await asyncio.to_thread(meter.snapshot)
+
+    @router.get('/admin/api/overview/history')
+    async def traffic_history(start: str, end: str, source: str | None = None, provider: str | None = None):
+        import asyncio
+        from codebuddy_proxy.usage_history import history_for
+        try:
+            return await asyncio.to_thread(history_for(get_manager().store.root).snapshot, start, end, source, provider)
+        except ValueError:
+            raise HTTPException(status_code=400, detail='日期范围无效，最多查询 366 天') from None
+
     @router.get("/admin/api/accounts")
     async def list_accounts() -> dict[str, Any]:
         try:
