@@ -88,13 +88,24 @@
     .modal-close { border: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: 26px; line-height: 1; }
     .mapping-dialog { width: min(720px, calc(100% - 32px)); max-height: calc(100dvh - 32px); padding: 0; border: 0; border-radius: 20px; color: var(--text); background: var(--surface); }
     .mapping-dialog::backdrop { background: rgb(10 16 32 / 55%); }
+    .policy-dialog { width: min(880px, calc(100% - 32px)); }
+    .policy-dialog .toolbar { flex-wrap: wrap; }
+    .policy-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 16px 0; min-width: 0; padding: 0; border: 0; }
+    .policy-grid label { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 13px; }
+    .policy-grid input, .policy-grid select, #policy-select { width: 100%; min-width: 0; min-height: 38px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); background: var(--surface); font: inherit; }
+    .policy-grid label.policy-check { flex-direction: row; align-items: center; }
+    .policy-check input { width: 18px; min-height: 18px; flex-shrink: 0; }
+    .policy-preview { border-top: 1px solid var(--line); margin-top: 20px; padding-top: 16px; }
+    #policy-preview-result { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+    @media (max-width: 540px) { .policy-grid { grid-template-columns: minmax(0, 1fr); } }
     .mapping-dialog .modal-card { width: 100%; max-height: calc(100dvh - 32px); overflow-y: auto; }
     .mapping-form { display: grid; gap: 10px; margin-top: 20px; }
     .mapping-dialog .routing-row { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
     .mapping-dialog .routing-row input { width: 100%; min-width: 0; min-height: 38px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); background: var(--surface); font: inherit; }
     .mapping-dialog .routing-row span { overflow-wrap: anywhere; }
     #mapping-list .routing-row { grid-template-columns: minmax(0, 1fr) auto; }
-    .routing-toolbar { flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end; }
+    .routing-toolbar { flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end; max-width: 100%; min-width: 0; }
+    .routing-toolbar .button { white-space: normal; }
     .loomy-dialog { max-width: 440px; padding: 28px; }
     .loomy-dialog-badge { display: inline-flex; margin-bottom: 14px; padding: 5px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 750; letter-spacing: .04em; }
     .loomy-form { display: grid; gap: 18px; margin-top: 24px; }
@@ -141,6 +152,17 @@
     .routing-list { display: grid; gap: 10px; }
     .routing-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, 1fr); align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
     .routing-model-row { grid-template-columns: minmax(0, 1fr) minmax(180px, 1fr) auto auto; }
+    .switch-control { display: flex; align-items: center; gap: 4px; }
+    .order-open { border: 0; padding: 4px; background: transparent; color: var(--accent); cursor: pointer; }
+    .switch-order-popover { position: fixed; z-index: 40; width: min(420px, calc(100vw - 24px)); max-height: min(560px, calc(100dvh - 24px)); overflow-y: auto; padding: 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+    .switch-order-popover h3 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+    .switch-order-popover .panel-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px; margin-bottom: 10px; }
+    .switch-order-list { display: grid; gap: 8px; padding: 0; margin: 14px 0; list-style: none; }
+    .switch-order-item { display: flex; align-items: center; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft); cursor: grab; }
+    .switch-order-item.dragging { opacity: .45; }
+    .switch-order-item .order-name { flex: 1; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
+    .switch-order-item .order-rank { color: var(--muted); font-size: 12px; }
+    .switch-order-item button { padding: 3px 6px; }
     .assignment-accounts { grid-column: 1 / -1; display: grid; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; }
     @media (max-width: 640px) { .routing-model-row { grid-template-columns: minmax(0, 1fr); } }
     .routing-row select { width: 100%; min-height: 38px; padding: 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); }
@@ -438,6 +460,7 @@
         <div class="panel-heading"><div><h2 id="routing-heading" data-i18n="routing.heading">模型路由</h2>
           <p class="section-note" data-i18n="routing.description">为模型指定账号；未设置时根据模型清单选择供应商的默认账号。</p></div>
           <div class="toolbar routing-toolbar"><button id="mapping-open" class="button small" type="button" aria-haspopup="dialog" aria-controls="mapping-dialog" data-i18n="mapping.title">厂商模型名称映射</button>
+            <button id="policy-open" class="button small" type="button" aria-haspopup="dialog" aria-controls="policy-dialog" data-i18n="policy.title">供应商异常策略</button>
             <button id="routing-refresh" class="button small" type="button" data-i18n="routing.refresh">刷新模型</button></div></div>
         <div class="routing-row"><label for="routing-default-account" data-i18n="routing.defaultAccount">WorkBuddy 默认账号</label><select id="routing-default-account"></select></div>
         <div class="routing-row"><label for="routing-default-trae" data-i18n="routing.defaultTrae">Trae CN 默认账号</label><select id="routing-default-trae"></select></div>
@@ -458,6 +481,45 @@
         </div>
         <p id="mapping-status" class="settings-status" role="status" aria-live="polite"></p>
         <div id="mapping-list" class="routing-list"></div>
+      </div>
+    </dialog>
+    <dialog id="policy-dialog" class="mapping-dialog policy-dialog" aria-labelledby="policy-title" aria-describedby="policy-description">
+      <div class="modal-card">
+        <div class="modal-heading"><div><h2 id="policy-title" data-i18n="policy.title">供应商异常策略</h2>
+          <p id="policy-description" class="section-note" data-i18n="policy.description">先匹配精确业务码或错误类型，再保护明确的额度与认证错误，最后匹配 HTTP 状态码。同级按规则顺序匹配；空条件忽略，多个条件需同时满足。</p></div>
+          <button id="policy-close" class="modal-close" type="button" aria-label="关闭" data-i18n-aria-label="unified.close">×</button></div>
+        <div class="toolbar"><button id="policy-reload" class="button small" type="button" data-i18n="policy.reload">重新加载</button><button id="policy-add" class="button small" type="button" data-i18n="policy.add">新增规则</button><button id="policy-delete" class="button small" type="button" data-i18n="policy.delete">删除规则</button><button id="policy-defaults" class="button small" type="button" data-i18n="policy.defaults">恢复默认草稿</button></div>
+        <p id="policy-status" class="settings-status" role="status" aria-live="polite"></p>
+        <label for="policy-select" data-i18n="policy.rules">规则（修改后需保存全部规则）</label><select id="policy-select"></select>
+        <fieldset id="policy-fields" class="policy-grid">
+          <legend data-i18n="policy.rule">规则设置</legend>
+          <label><span data-i18n="policy.id">规则 ID</span><input id="policy-id" maxlength="64" autocomplete="off"></label>
+          <label><span data-i18n="policy.provider">供应商</span><select id="policy-provider"><option value="loomy">Loomy</option><option value="workbuddy">WorkBuddy</option><option value="trae">Trae</option></select></label>
+          <label><span data-i18n="policy.http">HTTP 状态码（可选）</span><input id="policy-http" type="number" min="400" max="599" placeholder="429"></label>
+          <label><span data-i18n="policy.code">业务码（可选，精确匹配）</span><input id="policy-code" maxlength="128" autocomplete="off"></label>
+          <label><span data-i18n="policy.type">错误类型（可选，精确匹配）</span><input id="policy-type" maxlength="128" autocomplete="off" placeholder="rate_limit_error"></label>
+          <label><span data-i18n="policy.kind">业务含义</span><select id="policy-kind"><option value="rate_limit" data-i18n="policy.kind.rate_limit">临时限流</option><option value="busy" data-i18n="policy.kind.busy">服务繁忙</option><option value="quota" data-i18n="policy.kind.quota">额度耗尽</option><option value="quota_window" data-i18n="policy.kind.quota_window">周期额度受限</option><option value="auth" data-i18n="policy.kind.auth">认证异常</option><option value="error" data-i18n="policy.kind.error">其他异常</option></select></label>
+          <label class="policy-check"><input id="policy-enabled" type="checkbox"><span data-i18n="policy.enabled">启用规则</span></label>
+          <label class="policy-check"><input id="policy-balance" type="checkbox"><span data-i18n="policy.balance">检查真实余额</span></label>
+          <label class="policy-check"><input id="policy-retry" type="checkbox"><span data-i18n="policy.retry">允许重试当前账号</span></label>
+          <label class="policy-check"><input id="policy-respect" type="checkbox"><span data-i18n="policy.respect">遵守 Retry-After</span></label>
+          <label><span data-i18n="policy.interval">重试间隔（秒）</span><input id="policy-interval" type="number" min="0.1" max="300" step="0.1"></label>
+          <label><span data-i18n="policy.maxRetries">最多额外重试次数</span><input id="policy-max-retries" type="number" min="0" max="10" step="1"></label>
+          <label><span data-i18n="policy.budget">累计等待上限（秒）</span><input id="policy-budget" type="number" min="0" max="300" step="0.1"></label>
+          <label><span data-i18n="policy.exhausted">重试耗尽后</span><select id="policy-action"><option value="return_error" data-i18n="policy.return">返回错误，保留当前账号</option><option value="switch" data-i18n="policy.switch">按优先级切换（需开启自动切换）</option></select></label>
+        </fieldset>
+        <p class="section-note" data-i18n="policy.note">余额仅作辅助证据：查询失败为未知，总余额不能代表模型额度。每链路查一次，短缓存 5 秒；超时 3 秒。临时异常耗尽后短暂冷却，同账号模型仅放行一个恢复探测。已输出内容后不会重放请求。未匹配异常沿用默认逻辑。</p>
+        <button id="policy-save" class="button small primary" type="button" data-i18n="policy.save">保存全部规则</button>
+        <div class="policy-preview"><h3 data-i18n="policy.preview">离线预览</h3><p class="section-note" data-i18n="policy.previewNote">使用当前草稿，不查询余额、不发送模型请求。流式 HTTP 200 的错误会根据业务码或类型换算为错误状态码后匹配。</p>
+          <div class="policy-grid">
+            <label><span data-i18n="policy.provider">供应商</span><select id="policy-test-provider"><option value="loomy">Loomy</option><option value="workbuddy">WorkBuddy</option><option value="trae">Trae</option></select></label>
+            <label><span data-i18n="policy.testHttp">原始 HTTP 状态码</span><input id="policy-test-http" type="number" min="100" max="599" value="429"></label>
+            <label><span data-i18n="policy.code">业务码（可选，精确匹配）</span><input id="policy-test-code" maxlength="128" value="429"></label>
+            <label><span data-i18n="policy.type">错误类型（可选，精确匹配）</span><input id="policy-test-type" maxlength="128" value="rate_limit_error"></label>
+            <label><span data-i18n="policy.message">错误原因</span><input id="policy-test-message" maxlength="512" value="模型服务当前繁忙，请稍候"></label>
+            <label><span>Retry-After</span><input id="policy-test-after" maxlength="128" placeholder="1"></label>
+          </div><button id="policy-preview" class="button small" type="button" data-i18n="policy.preview">离线预览</button><pre id="policy-preview-result" role="status" aria-live="polite"></pre>
+        </div>
       </div>
     </dialog>
     <div id="add-account-dialog" class="modal-backdrop" hidden>
@@ -491,6 +553,14 @@
       </div>
     </div>
   </main>
+
+  <div id="switch-order-popover" class="switch-order-popover" role="dialog" aria-modal="false" aria-labelledby="switch-order-title" hidden>
+    <div class="panel-heading"><h3 id="switch-order-title"></h3><button id="switch-order-close" class="button small" type="button" aria-label="关闭切换顺序" data-i18n-aria-label="routing.orderClose">×</button></div>
+    <p class="section-note" data-i18n="routing.orderHint">从上到下拖拽排序。当前账号继续使用；切换时跳过冷却、已排除及不支持模型的账号，额度是否可用由上游确认。</p>
+    <ol id="switch-order-list" class="switch-order-list"></ol>
+    <div class="toolbar"><button id="switch-order-reset" class="button small" type="button" data-i18n="routing.orderReset">恢复默认顺序</button><button id="switch-order-save" class="button small primary" type="button" data-i18n="routing.orderSave">保存顺序</button></div>
+    <p id="switch-order-status" class="section-note" role="status" aria-live="polite"></p>
+  </div>
 
   <script>
     (() => {
@@ -602,12 +672,43 @@
           "routing.ready": "{count} 个模型；{failed} 个账号的模型来源不可用。",
           "routing.saved": "模型路由已保存。",
           "routing.autoSwitch": "自动切换账号",
+          "routing.orderTitle": "{model} · 账号切换优先级",
+          "routing.orderEdit": "调整账号切换优先级",
+          "routing.orderClose": "关闭切换顺序",
+          "routing.orderHint": "从上到下拖拽排序。当前账号继续使用；切换时跳过冷却、已排除及不支持模型的账号，额度是否可用由上游确认。",
+          "routing.orderReset": "恢复默认顺序",
+          "routing.orderSave": "保存顺序",
+          "routing.orderSaving": "正在保存…",
+          "routing.orderSaved": "切换顺序已保存",
+          "routing.orderUnavailable": "暂不可用，切换时跳过",
+          "routing.orderExcluded": "已排除，切换时跳过",
+          "routing.orderPinned": "指定账号",
+          "routing.orderUp": "上移 {account}",
+          "routing.orderDown": "下移 {account}",
+          "routing.orderEmpty": "暂未取得此模型的候选账号，请刷新模型列表。",
           "routing.autoAssign": "按会话自动分配",
           "routing.chooseAccounts": "选择分配账号",
           "routing.hideAccounts": "收起分配账号",
           "routing.assignmentEmpty": "暂无已确认支持该模型的账号，请刷新模型列表。",
           "routing.assignmentHelp": "仅确认提供此模型的勾选账号会参与分配；取消后，已绑定会话在下次请求时重新分配。",
           "routing.bindingCount": "{count} 个会话",
+          "policy.title": "供应商异常策略",
+          "policy.description": "先匹配精确业务码或错误类型，再保护明确的额度与认证错误，最后匹配 HTTP 状态码。同级按规则顺序匹配；空条件忽略，多个条件需同时满足。",
+          "policy.reload": "重新加载", "policy.add": "新增规则", "policy.delete": "删除规则", "policy.defaults": "恢复默认草稿",
+          "policy.rules": "规则（修改后需保存全部规则）", "policy.rule": "规则设置", "policy.id": "规则 ID", "policy.provider": "供应商",
+          "policy.http": "HTTP 状态码（可选）", "policy.code": "业务码（可选，精确匹配）", "policy.type": "错误类型（可选，精确匹配）", "policy.kind": "业务含义",
+          "policy.kind.rate_limit": "临时限流", "policy.kind.busy": "服务繁忙", "policy.kind.quota": "额度耗尽", "policy.kind.quota_window": "周期额度受限", "policy.kind.auth": "认证异常", "policy.kind.error": "其他异常",
+          "policy.enabled": "启用规则", "policy.balance": "检查真实余额", "policy.retry": "允许重试当前账号", "policy.respect": "遵守 Retry-After",
+          "policy.interval": "重试间隔（秒）", "policy.maxRetries": "最多额外重试次数", "policy.budget": "累计等待上限（秒）", "policy.exhausted": "重试耗尽后",
+          "policy.return": "返回错误，保留当前账号", "policy.switch": "按优先级切换（需开启自动切换）", "policy.save": "保存全部规则",
+          "policy.note": "余额仅作辅助证据：查询失败为未知，总余额不能代表模型额度。每链路查一次，短缓存 5 秒；超时 3 秒。临时异常耗尽后短暂冷却，同账号模型仅放行一个恢复探测。已输出内容后不会重放请求。未匹配异常沿用默认逻辑。",
+          "policy.preview": "离线预览", "policy.previewNote": "使用当前草稿，不查询余额、不发送模型请求。流式 HTTP 200 的错误会根据业务码或类型换算为错误状态码后匹配。",
+          "policy.testHttp": "原始 HTTP 状态码", "policy.message": "错误原因", "policy.loading": "正在读取策略…", "policy.ready": "已加载 {count} 条规则 · 版本 {revision}",
+          "policy.draft": "草稿已修改，保存后生效。", "policy.saved": "已保存 {count} 条规则 · 版本 {revision}", "policy.empty": "没有自定义规则，将沿用默认异常逻辑。",
+          "policy.invalid": "请填写规则 ID 和至少一个匹配条件，并检查数字范围。", "policy.failed": "策略操作失败，请重试。",
+          "policy.basis.custom_rule": "自定义规则", "policy.basis.confirmed_builtin": "明确的内置业务判断", "policy.basis.legacy_default": "默认异常逻辑",
+          "policy.previewResult": "判断来源：{basis}\n命中规则：{rule}\n业务含义：{kind}\n匹配状态码：{status}（原始 {transport}）\n检查余额：{balance}\n重试：{retry}\n耗尽动作：{action}\nRetry-After：{after}",
+          "policy.retrySummary": "每 {interval} 秒，最多额外 {count} 次，累计等待不超过 {budget} 秒", "policy.yes": "是", "policy.no": "否", "policy.legacy": "沿用默认逻辑", "policy.none": "无",
           "mapping.title": "厂商模型名称映射",
           "mapping.description": "按厂商将原始模型 ID 映射为统一名称；未配置时使用原始 ID。",
           "mapping.provider": "厂商",
@@ -1006,12 +1107,43 @@
           "routing.ready": "{count} models; {failed} account catalogs unavailable.",
           "routing.saved": "Model route saved.",
           "routing.autoSwitch": "Switch accounts automatically",
+          "routing.orderTitle": "{model} · Account switch priority",
+          "routing.orderEdit": "Edit account switch priority",
+          "routing.orderClose": "Close switch order",
+          "routing.orderHint": "Drag to reorder, top first. The current account keeps running. Switching skips cooling, excluded or unsupported accounts; availability is confirmed by the upstream response.",
+          "routing.orderReset": "Restore default order",
+          "routing.orderSave": "Save order",
+          "routing.orderSaving": "Saving…",
+          "routing.orderSaved": "Switch order saved",
+          "routing.orderUnavailable": "Unavailable; skipped when switching",
+          "routing.orderExcluded": "Excluded; skipped when switching",
+          "routing.orderPinned": "Configured account",
+          "routing.orderUp": "Move {account} up",
+          "routing.orderDown": "Move {account} down",
+          "routing.orderEmpty": "No model candidates available. Refresh the model list.",
           "routing.autoAssign": "Assign by session",
           "routing.chooseAccounts": "Choose accounts",
           "routing.hideAccounts": "Hide accounts",
           "routing.assignmentEmpty": "No accounts are confirmed to offer this model. Refresh the model list.",
           "routing.assignmentHelp": "Only checked accounts confirmed to offer this model are eligible. Existing sessions are reassigned on their next request after exclusion.",
           "routing.bindingCount": "{count} sessions",
+          "policy.title": "Provider error policies",
+          "policy.description": "Match exact business codes or error types first, then protect confirmed quota/auth errors, then match HTTP status. Rules of equal specificity use list order. Blank conditions are ignored; all specified conditions must match.",
+          "policy.reload": "Reload", "policy.add": "Add rule", "policy.delete": "Delete rule", "policy.defaults": "Restore default draft",
+          "policy.rules": "Rules (save all rules to apply edits)", "policy.rule": "Rule settings", "policy.id": "Rule ID", "policy.provider": "Provider",
+          "policy.http": "HTTP status (optional)", "policy.code": "Business code (optional, exact)", "policy.type": "Error type (optional, exact)", "policy.kind": "Business meaning",
+          "policy.kind.rate_limit": "Temporary rate limit", "policy.kind.busy": "Service busy", "policy.kind.quota": "Quota exhausted", "policy.kind.quota_window": "Quota window limit", "policy.kind.auth": "Authentication error", "policy.kind.error": "Other error",
+          "policy.enabled": "Enable rule", "policy.balance": "Check real balance", "policy.retry": "Retry current account", "policy.respect": "Respect Retry-After",
+          "policy.interval": "Retry interval (seconds)", "policy.maxRetries": "Maximum extra retries", "policy.budget": "Total wait budget (seconds)", "policy.exhausted": "When retries are exhausted",
+          "policy.return": "Return error, keep current account", "policy.switch": "Switch by priority (requires auto switch)", "policy.save": "Save all rules",
+          "policy.note": "Balance is supporting evidence: failed queries mean unknown; total balance does not prove model quota. Query once per chain, cache for 5 seconds, timeout after 3 seconds. Temporary errors use a short cooldown and a single recovery probe per account/model. Never replay after content output. Unmatched errors use existing handling.",
+          "policy.preview": "Offline preview", "policy.previewNote": "Uses the draft without querying balances or models. Errors inside HTTP 200 streams are mapped to an error status using their business code or type before matching.",
+          "policy.testHttp": "Original HTTP status", "policy.message": "Error reason", "policy.loading": "Loading policies…", "policy.ready": "Loaded {count} rules · revision {revision}",
+          "policy.draft": "Draft changed. Save to apply.", "policy.saved": "Saved {count} rules · revision {revision}", "policy.empty": "No custom rules. Existing error handling applies.",
+          "policy.invalid": "Enter a rule ID and at least one match condition, and check numeric ranges.", "policy.failed": "Policy operation failed. Please retry.",
+          "policy.basis.custom_rule": "Custom rule", "policy.basis.confirmed_builtin": "Confirmed built-in classification", "policy.basis.legacy_default": "Existing error handling",
+          "policy.previewResult": "Source: {basis}\nMatched rule: {rule}\nMeaning: {kind}\nMatching status: {status} (original {transport})\nCheck balance: {balance}\nRetry: {retry}\nExhausted action: {action}\nRetry-After: {after}",
+          "policy.retrySummary": "Every {interval}s, up to {count} extra retries, total wait at most {budget}s", "policy.yes": "Yes", "policy.no": "No", "policy.legacy": "Existing handling", "policy.none": "None",
           "mapping.title": "Provider model name mappings",
           "mapping.description": "Map each provider's original model IDs to shared names. Unmapped models use their original IDs.",
           "mapping.provider": "Provider",
@@ -1575,6 +1707,7 @@
         renderTrae();
         renderLoomy();
         if (routingView.loaded) renderRouting();
+        renderPolicyFeedback();
         if (overviewData) renderOverview(overviewData);
         if (historyData) renderHistory(historyData);
         if (traeStatusKey) traeStatus.textContent = t(traeStatusKey);
@@ -3029,11 +3162,127 @@
       });
       void refreshLoomy();
 
-      const routingView = {loaded: false, models: {}, routes: {}, autoSwitch: {}, autoAssign: {}, exclusions: {}, bindingCounts: {}, mappings: {}, expanded: null, failed: 0};
+      const routingView = {loaded: false, models: {}, routes: {}, autoSwitch: {}, autoAssign: {}, switchOrder: {}, exclusions: {}, bindingCounts: {}, mappings: {}, expanded: null, failed: 0};
       let routingSaveChain = Promise.resolve();
       const routingList = document.getElementById('routing-list');
       const routingStatus = document.getElementById('routing-status');
+      const orderPopover = document.getElementById('switch-order-popover');
+      const orderList = document.getElementById('switch-order-list');
+      const orderStatus = document.getElementById('switch-order-status');
+      let orderEditor = null, orderCloseTimer = null;
+      const orderKey = item => JSON.stringify([item.provider, item.account_id]);
+      function defaultSwitchOrder(model) {
+        const pinned = routingView.routes[model];
+        return [...(routingView.models[model] || [])].sort((a,b) => Number(orderKey(b) === (pinned && orderKey(pinned))) - Number(orderKey(a) === (pinned && orderKey(pinned))));
+      }
+      function effectiveSwitchOrder(model) {
+        const defaults = defaultSwitchOrder(model);
+        const saved = routingView.switchOrder[model] || [];
+        const keys = new Set(saved.map(orderKey));
+        return [...saved, ...defaults.filter(item => !keys.has(orderKey(item)))].map(item => ({provider:item.provider, account_id:item.account_id}));
+      }
+      function cancelOrderClose() { window.clearTimeout(orderCloseTimer); orderCloseTimer = null; }
+      function closeSwitchOrder() {
+        cancelOrderClose(); orderPopover.hidden = true;
+        if (orderEditor) orderEditor.trigger.setAttribute('aria-expanded','false');
+        orderEditor = null;
+      }
+      function scheduleOrderClose() {
+        cancelOrderClose();
+        if (orderEditor && !orderEditor.dragged && !orderEditor.saving) orderCloseTimer = window.setTimeout(closeSwitchOrder, 350);
+      }
+      function positionSwitchOrder() {
+        if (!orderEditor) return;
+        const rect = orderEditor.anchor.getBoundingClientRect();
+        const width = Math.min(420, (window.innerWidth || 1024)-24);
+        const height = Math.min(orderPopover.scrollHeight || orderPopover.offsetHeight || 360,560);
+        const viewportHeight = window.innerHeight || 800;
+        if (rect.bottom <= 0 || rect.top >= viewportHeight) { closeSwitchOrder(); return; }
+        const anchorTop = rect.top ?? rect.bottom-rect.height;
+        const above = Math.max(0,anchorTop-20), below = Math.max(0,viewportHeight-rect.bottom-20);
+        const placeAbove = height > below && above > below;
+        const available = placeAbove ? above : below;
+        orderPopover.style.maxHeight = `${Math.max(60,Math.min(560,available))}px`;
+        orderPopover.style.left = `${Math.max(12,Math.min(rect.left,(window.innerWidth || 1024)-width-12))}px`;
+        orderPopover.style.top = `${placeAbove ? Math.max(12,anchorTop-8-Math.min(height,available)) : rect.bottom+8}px`;
+      }
+      function renderSwitchOrder(focusKey, direction) {
+        if (!orderEditor) return;
+        orderList.replaceChildren();
+        const options = routingView.models[orderEditor.model] || [];
+        const excluded = routingView.autoAssign[orderEditor.model] ? routingView.exclusions[orderEditor.model] || [] : [];
+        orderEditor.draft.forEach((item,index) => {
+          const key = orderKey(item);
+          const option = options.find(option => orderKey(option) === key);
+          const row = document.createElement('li'); row.className = 'switch-order-item'; row.draggable = true; row.dataset.accountKey = key;
+          const provider = item.provider === 'loomy' ? 'Loomy' : item.provider === 'trae' ? 'Trae CN' : option?.backend === 'global' ? 'WorkBuddy Global' : 'WorkBuddy CN';
+          const label = `${provider} · ${option?.label || item.account_id.slice(0,12)}`;
+          const info = document.createElement('div'); info.className = 'order-name'; info.append(makeText('span','',label));
+          const note = !option ? 'routing.orderUnavailable' : excluded.some(entry => orderKey(entry) === key) ? 'routing.orderExcluded' : routingView.routes[orderEditor.model] && orderKey(routingView.routes[orderEditor.model]) === key ? 'routing.orderPinned' : null;
+          if (note) info.append(makeText('p','section-note',t(note)));
+          const up = makeButton('↑','button small', () => moveSwitchOrder(key,index-1,'up'));
+          const down = makeButton('↓','button small', () => moveSwitchOrder(key,index+1,'down'));
+          up.disabled = index === 0 || orderEditor.saving; down.disabled = index === orderEditor.draft.length-1 || orderEditor.saving;
+          up.setAttribute('aria-label',t('routing.orderUp',{account:label})); down.setAttribute('aria-label',t('routing.orderDown',{account:label}));
+          row.append(makeText('span','order-rank',`${index+1} ⋮⋮`),info,up,down);
+          row.addEventListener('dragstart', event => {
+            if (!orderEditor || orderEditor.saving) { event.preventDefault(); return; }
+            cancelOrderClose(); orderEditor.dragged = key; row.style.opacity = '.45';
+            if (event.dataTransfer) { event.dataTransfer.effectAllowed='move'; event.dataTransfer.setData('text/plain',key); }
+          });
+          row.addEventListener('dragover', event => { if (orderEditor?.dragged) { event.preventDefault(); if (event.dataTransfer) event.dataTransfer.dropEffect='move'; } });
+          row.addEventListener('drop', event => { event.preventDefault(); if (orderEditor?.dragged) { const dragged = orderEditor.dragged; orderEditor.dragged = null; moveSwitchOrder(dragged,index); } });
+          row.addEventListener('dragend', () => { if (orderEditor) orderEditor.dragged = null; row.style.opacity = ''; });
+          orderList.append(row);
+          if (focusKey === key) (direction === 'up' && !up.disabled ? up : !down.disabled ? down : up).focus?.();
+        });
+        if (!orderEditor.draft.length) orderList.append(makeText('li','section-note',t('routing.orderEmpty')));
+        document.getElementById('switch-order-save').disabled = orderEditor.saving || (!orderEditor.draft.length && !orderEditor.reset);
+        document.getElementById('switch-order-reset').disabled = orderEditor.saving;
+        positionSwitchOrder();
+      }
+      function moveSwitchOrder(key, index, direction) {
+        if (!orderEditor || orderEditor.saving || index<0 || index>=orderEditor.draft.length) return;
+        const from = orderEditor.draft.findIndex(item => orderKey(item) === key);
+        if (from<0 || from===index) return;
+        const [item] = orderEditor.draft.splice(from,1); orderEditor.draft.splice(index,0,item);
+        orderEditor.reset = false; orderStatus.textContent = ''; renderSwitchOrder(direction ? key : null,direction);
+      }
+      function openSwitchOrder(model, anchor, trigger) {
+        cancelOrderClose();
+        if (!routingView.autoSwitch[model]) return;
+        if (orderEditor?.model === model) return;
+        closeSwitchOrder();
+        orderEditor = {model,anchor,trigger,draft:effectiveSwitchOrder(model),reset:false,saving:false,dragged:null};
+        document.getElementById('switch-order-title').textContent = t('routing.orderTitle',{model});
+        orderStatus.textContent = ''; orderPopover.hidden = false; trigger.setAttribute('aria-expanded','true'); renderSwitchOrder();
+      }
+      orderPopover.addEventListener('mouseenter',cancelOrderClose);
+      orderPopover.addEventListener('mouseleave',scheduleOrderClose);
+      orderPopover.addEventListener('focusin',cancelOrderClose);
+      document.getElementById('switch-order-close').addEventListener('click',closeSwitchOrder);
+      document.getElementById('switch-order-reset').addEventListener('click', () => {
+        if (!orderEditor || orderEditor.saving) return;
+        orderEditor.draft = defaultSwitchOrder(orderEditor.model).map(item => ({provider:item.provider,account_id:item.account_id}));
+        orderEditor.reset = true; orderStatus.textContent = ''; renderSwitchOrder();
+      });
+      document.getElementById('switch-order-save').addEventListener('click', async () => {
+        if (!orderEditor || orderEditor.saving) return;
+        const editor = orderEditor; editor.saving = true; orderStatus.textContent = t('routing.orderSaving'); renderSwitchOrder();
+        try {
+          const save = () => request('/model-routing/switch-order',{method:'PUT',write:true,body:{model:editor.model,order:editor.reset ? [] : editor.draft}});
+          const pending = routingSaveChain.catch(() => {}).then(save); routingSaveChain = pending;
+          const result = await pending; routingView.switchOrder = result.switch_order || {};
+          if (orderEditor === editor) orderStatus.textContent = t('routing.orderSaved');
+        } catch (error) { if (orderEditor === editor) orderStatus.textContent = error.message || t('routing.failed'); }
+        finally { editor.saving = false; if (orderEditor === editor) renderSwitchOrder(); }
+      });
+      document.addEventListener('keydown', event => { if (event.key==='Escape') closeSwitchOrder(); });
+      document.addEventListener('pointerdown', event => { if (orderEditor && event.target && !orderPopover.contains(event.target) && !orderEditor.anchor.contains(event.target)) closeSwitchOrder(); });
+      window.addEventListener('resize',positionSwitchOrder);
+      window.addEventListener('scroll',positionSwitchOrder,{passive:true});
       function renderRouting() {
+        closeSwitchOrder();
         routingList.replaceChildren();
         const mappingList = document.getElementById('mapping-list');
         mappingList.replaceChildren();
@@ -3110,6 +3359,7 @@
           autoToggle.checked = routingView.autoSwitch[name] === true;
           autoToggle.setAttribute('aria-label', `${name} ${t('routing.autoSwitch')}`);
           autoToggle.addEventListener('change', async () => {
+            closeSwitchOrder();
             autoToggle.disabled = true;
             try {
               const enabled = autoToggle.checked;
@@ -3120,7 +3370,17 @@
               routingView.autoSwitch = result.auto_switch; renderRouting(); routingStatus.textContent = t('routing.saved');
             } catch (_) { renderRouting(); routingStatus.textContent = t('routing.failed'); }
           });
-          autoLabel.append(autoToggle, makeText('span', '', t('routing.autoSwitch'))); row.append(autoLabel);
+          autoLabel.append(autoToggle, makeText('span', '', t('routing.autoSwitch')));
+          const switchControl = document.createElement('div'); switchControl.className = 'switch-control'; switchControl.append(autoLabel);
+          if (autoToggle.checked) {
+            autoToggle.setAttribute('aria-haspopup','dialog'); autoToggle.setAttribute('aria-controls','switch-order-popover'); autoToggle.setAttribute('aria-expanded','false');
+            autoLabel.addEventListener('mouseenter', () => openSwitchOrder(name,switchControl,autoToggle));
+            autoLabel.addEventListener('mouseleave',scheduleOrderClose);
+            autoToggle.addEventListener('focus', () => openSwitchOrder(name,switchControl,autoToggle));
+            const edit = makeButton('↕','order-open', () => openSwitchOrder(name,switchControl,autoToggle));
+            edit.setAttribute('aria-label',`${name} ${t('routing.orderEdit')}`); switchControl.append(edit);
+          }
+          row.append(switchControl);
           const assignLabel = document.createElement('label');
           const assignToggle = document.createElement('input'); assignToggle.type = 'checkbox';
           assignToggle.checked = routingView.autoAssign[name] === true;
@@ -3184,12 +3444,114 @@
         try {
           const data = await request(`/model-routing${refresh ? '?refresh=true' : ''}`);
           if (!data || !data.models || !data.routes) throw new Error('invalid routing');
-          routingView.models = data.models; routingView.routes = data.routes; routingView.autoSwitch = data.auto_switch || {}; routingView.autoAssign = data.auto_assign || {}; routingView.exclusions = data.assignment_exclusions || {}; routingView.bindingCounts = data.binding_counts || {}; routingView.mappings = data.mappings || {}; routingView.failed = data.unavailable_sources || 0; routingView.catalogError = data.catalog_error || ''; routingView.loaded = true;
+          routingView.models = data.models; routingView.routes = data.routes; routingView.autoSwitch = data.auto_switch || {}; routingView.autoAssign = data.auto_assign || {}; routingView.switchOrder = data.switch_order || {}; routingView.exclusions = data.assignment_exclusions || {}; routingView.bindingCounts = data.binding_counts || {}; routingView.mappings = data.mappings || {}; routingView.failed = data.unavailable_sources || 0; routingView.catalogError = data.catalog_error || ''; routingView.loaded = true;
           renderRouting();
         } catch (_) { routingStatus.textContent = t('routing.failed'); }
         finally { document.getElementById('routing-refresh').disabled = false; }
       }
       const accountsTab = document.getElementById('accounts-tab'), routingTab = document.getElementById('routing-tab');
+      const policyElement = name => document.getElementById(`policy-${name}`);
+      const policyState = {rules:[], defaults:[], revision:null, selected:0, busy:false, feedback:null, preview:null};
+      const policyFieldNames = ['id','provider','http','code','type','kind','enabled','balance','retry','respect','interval','max-retries','budget','action'];
+      function policyFeedback(key, values = {}) {
+        policyState.feedback = {key, values}; renderPolicyFeedback();
+      }
+      function renderPolicyFeedback() {
+        if (policyState.feedback) policyElement('status').textContent = t(policyState.feedback.key, policyState.feedback.values);
+        const result = policyState.preview;
+        policyElement('preview-result').textContent = result ? t('policy.previewResult', {
+          basis:t(`policy.basis.${result.basis}`), rule:result.rule_id || t('policy.none'), kind:t(`policy.kind.${result.business_kind}`),
+          status:result.normalized_status, transport:result.transport_status, balance:t(result.check_balance ? 'policy.yes' : 'policy.no'),
+          retry:result.retry?.enabled ? t('policy.retrySummary',{interval:result.retry.interval_seconds,count:result.retry.max_retries,budget:result.retry.max_wait_seconds}) : t('policy.no'),
+          action:t(result.on_exhausted === 'switch' ? 'policy.switch' : result.on_exhausted === 'return_error' ? 'policy.return' : 'policy.legacy'),
+          after:result.retry_after_seconds ?? t('policy.none')
+        }) : '';
+      }
+      function policyBusy(busy) {
+        policyState.busy = busy;
+        for (const name of ['add','delete','defaults','save','preview','select']) policyElement(name).disabled = busy || policyState.revision === null || name === 'delete' && !policyState.rules.length;
+        policyElement('reload').disabled = busy;
+        policyElement('fields').disabled = busy || !policyState.rules.length || policyState.revision === null;
+      }
+      function renderPolicyForm() {
+        const select = policyElement('select'); select.replaceChildren();
+        policyState.rules.forEach((rule, index) => {
+          const option = document.createElement('option'); option.value = String(index); option.textContent = `${index+1}. ${rule.provider} · ${rule.id}`; select.append(option);
+        });
+        select.value = String(policyState.selected);
+        const rule = policyState.rules[policyState.selected];
+        if (rule) {
+          for (const [name,value] of Object.entries({id:rule.id,provider:rule.provider,http:rule.match.http_status ?? '',code:rule.match.business_code || '',type:rule.match.error_type || '',kind:rule.kind,interval:rule.retry.interval_seconds,'max-retries':rule.retry.max_retries,budget:rule.retry.max_wait_seconds,action:rule.on_exhausted})) policyElement(name).value = String(value);
+          for (const [name,value] of Object.entries({enabled:rule.enabled,balance:rule.check_balance,retry:rule.retry.enabled,respect:rule.retry.respect_retry_after})) policyElement(name).checked = value;
+        } else {
+          for (const name of policyFieldNames) { policyElement(name).value = ''; policyElement(name).checked = false; }
+        }
+        policyBusy(policyState.busy);
+      }
+      function readPolicyForm() {
+        if (!policyState.rules[policyState.selected]) return;
+        const value = name => policyElement(name).value.trim();
+        const number = name => value(name) === '' ? NaN : Number(value(name));
+        const match = {};
+        if (value('http')) match.http_status = number('http');
+        if (value('code')) match.business_code = value('code');
+        if (value('type')) match.error_type = value('type');
+        if (!/^[A-Za-z0-9_-]{1,64}$/.test(value('id')) || !Object.keys(match).length) throw new Error(t('policy.invalid'));
+        const interval = number('interval'), retries = number('max-retries'), budget = number('budget');
+        if (!Number.isFinite(interval) || interval < .1 || interval > 300 || !Number.isInteger(retries) || retries < 0 || retries > 10 || !Number.isFinite(budget) || budget < 0 || budget > 300 || match.http_status !== undefined && (!Number.isInteger(match.http_status) || match.http_status < 400 || match.http_status > 599)) throw new Error(t('policy.invalid'));
+        policyState.rules[policyState.selected] = {id:value('id'),enabled:policyElement('enabled').checked,provider:value('provider'),match,kind:value('kind'),check_balance:policyElement('balance').checked,
+          retry:{enabled:policyElement('retry').checked,interval_seconds:interval,max_retries:retries,max_wait_seconds:budget,respect_retry_after:policyElement('respect').checked},on_exhausted:value('action')};
+      }
+      function policyError(error) { policyState.feedback = null; policyState.preview = null; renderPolicyFeedback(); policyElement('status').textContent = error.message || t('policy.failed'); }
+      function policyDraft() { policyState.preview = null; policyFeedback('policy.draft'); }
+      async function loadPolicies() {
+        if (policyState.busy) return;
+        policyBusy(true); policyFeedback('policy.loading');
+        try {
+          const data = await request('/provider-error-policies');
+          policyState.rules = data.rules; policyState.defaults = data.default_rules; policyState.revision = data.revision; policyState.selected = 0; policyState.preview = null;
+          renderPolicyForm(); policyFeedback('policy.ready',{count:data.rules.length,revision:data.revision});
+        } catch (error) { policyError(error); }
+        finally { policyBusy(false); }
+      }
+      policyElement('open').addEventListener('click', () => { policyElement('dialog').showModal(); if (policyState.revision === null) void loadPolicies(); });
+      policyElement('close').addEventListener('click', () => policyElement('dialog').close());
+      policyElement('dialog').addEventListener('click', event => { if (event.target === policyElement('dialog')) policyElement('dialog').close(); });
+      policyElement('reload').addEventListener('click', loadPolicies);
+      policyElement('select').addEventListener('change', () => {
+        try { readPolicyForm(); policyState.selected = Number(policyElement('select').value); renderPolicyForm(); }
+        catch (error) { policyElement('select').value = String(policyState.selected); policyError(error); }
+      });
+      for (const name of policyFieldNames) policyElement(name).addEventListener('input', policyDraft);
+      policyElement('add').addEventListener('click', () => {
+        try {
+          readPolicyForm();
+          const rule = JSON.parse(JSON.stringify(policyState.defaults[0]));
+          let index = 1; while (policyState.rules.some(item => item.id === `rule-${index}`)) index++;
+          rule.id = `rule-${index}`; policyState.rules.push(rule); policyState.selected = policyState.rules.length-1;
+          renderPolicyForm(); policyDraft();
+        } catch (error) { policyError(error); }
+      });
+      policyElement('delete').addEventListener('click', () => { policyState.rules.splice(policyState.selected,1); policyState.selected = Math.max(0,policyState.selected-1); renderPolicyForm(); policyDraft(); });
+      policyElement('defaults').addEventListener('click', () => { policyState.rules = JSON.parse(JSON.stringify(policyState.defaults)); policyState.selected = 0; renderPolicyForm(); policyDraft(); });
+      policyElement('save').addEventListener('click', async () => {
+        try {
+          readPolicyForm(); policyBusy(true);
+          const data = await request('/provider-error-policies',{method:'PUT',write:true,body:{rules:policyState.rules,revision:policyState.revision}});
+          policyState.rules = data.rules; policyState.revision = data.revision; renderPolicyForm(); policyFeedback('policy.saved',{count:data.rules.length,revision:data.revision});
+        } catch (error) { policyError(error); }
+        finally { policyBusy(false); }
+      });
+      policyElement('preview').addEventListener('click', async () => {
+        try {
+          readPolicyForm(); policyBusy(true); policyState.preview = null; renderPolicyFeedback();
+          policyState.preview = await request('/provider-error-policies/preview',{method:'POST',write:true,body:{rules:policyState.rules,provider:policyElement('test-provider').value,http_status:Number(policyElement('test-http').value),
+            error:{code:policyElement('test-code').value,type:policyElement('test-type').value,message:policyElement('test-message').value},retry_after:policyElement('test-after').value || null}});
+          renderPolicyFeedback();
+        } catch (error) { policyError(error); }
+        finally { policyBusy(false); }
+      });
+      for (const name of ['test-provider','test-http','test-code','test-type','test-message','test-after']) policyElement(name).addEventListener('input', () => { policyState.preview = null; renderPolicyFeedback(); });
       const mappingDialog = document.getElementById('mapping-dialog');
       document.getElementById('mapping-open').addEventListener('click', () => mappingDialog.showModal());
       document.getElementById('mapping-close').addEventListener('click', () => mappingDialog.close());
@@ -3393,6 +3755,7 @@
         }
       }
       function selectTab(tab) {
+        closeSwitchOrder();
         stopOverview(); currentTab = tab;
         for (const name of ['overview', 'accounts', 'routing']) {
           document.getElementById(`${name}-panel`).hidden = name !== tab;

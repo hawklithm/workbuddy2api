@@ -32,12 +32,12 @@ def test_fragmented_tools_and_usage():
     assert result["usage"]["total_tokens"] == 5
 
 
-def test_endpoint_stream_and_aggregate(monkeypatch):
+def test_endpoint_stream_and_aggregate(monkeypatch, tmp_path):
     from fastapi import FastAPI
     app = FastAPI()
     app.include_router(gateway.router)
     app.state.trae_parse_request_body = lambda request: request.json()
-    app.state.trae_get_account_manager = lambda: type("Manager", (), {"trae_accounts": object()})()
+    app.state.trae_get_account_manager = lambda: type("Manager", (), {"trae_accounts": object(), "store":type('Store',(),{'root':tmp_path})()})()
     monkeypatch.setattr(gateway, "load_account", lambda accounts, requested: ("user", "jwt", "device", "machine"))
     payload = b'event: output\ndata: {"response":"hello"}\n\nevent: token_usage\ndata: {"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}\n\nevent: done\ndata: {}'
     real_client = httpx.AsyncClient
@@ -118,12 +118,12 @@ def test_done_sentinel_and_empty_done_event():
     asyncio.run(run())
 
 
-def test_transport_failure_is_classified_without_leaking_details(monkeypatch, caplog):
+def test_transport_failure_is_classified_without_leaking_details(monkeypatch, caplog, tmp_path):
     from fastapi import FastAPI
     app = FastAPI()
     app.include_router(gateway.router)
     app.state.trae_parse_request_body = lambda request: request.json()
-    app.state.trae_get_account_manager = lambda: type('Manager', (), {'trae_accounts': object()})()
+    app.state.trae_get_account_manager = lambda: type('Manager', (), {'trae_accounts': object(), 'store':type('Store',(),{'root':tmp_path})()})()
     monkeypatch.setattr(gateway, 'load_account', lambda *args: ('user', 'jwt', 'device', 'machine'))
     class FailingStream(httpx.AsyncByteStream):
         async def __aiter__(self):
@@ -162,12 +162,12 @@ def test_rate_limit_event_preserves_reason_and_code(caplog):
     assert 'private-token' not in caplog.text
 
 
-def test_rate_limit_propagates_through_stream_and_non_stream(monkeypatch):
+def test_rate_limit_propagates_through_stream_and_non_stream(monkeypatch, tmp_path):
     from fastapi import FastAPI
     app = FastAPI()
     app.include_router(gateway.router)
     app.state.trae_parse_request_body = lambda request: request.json()
-    app.state.trae_get_account_manager = lambda: type('Manager', (), {'trae_accounts': object()})()
+    app.state.trae_get_account_manager = lambda: type('Manager', (), {'trae_accounts': object(), 'store':type('Store',(),{'root':tmp_path})()})()
     monkeypatch.setattr(gateway, 'load_account', lambda *args: ('user', 'jwt', 'device', 'machine'))
     real_client = httpx.AsyncClient
     monkeypatch.setattr(gateway.httpx, 'AsyncClient', lambda **kwargs: real_client(

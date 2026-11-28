@@ -101,23 +101,26 @@ def expose_model(response, upstream, public):
     return response
 
 
-async def preflight_stream(response, provider):
+async def preflight_stream(response, provider, policy_matcher=None, only_policy=False):
     """Hold only pre-content SSE; explicit quota/auth rejection is safe to retry."""
     if not isinstance(response, StreamingResponse):
         return response
     iterator = response.body_iterator
     buffered, pending = [], ''
+    decoder = codecs.getincrementaldecoder('utf-8')('replace')
     size = 0
     try:
         async for raw in iterator:
             buffered.append(raw)
-            text = raw.decode('utf-8', errors='replace') if isinstance(raw, bytes) else raw
+            text = decoder.decode(raw) if isinstance(raw, bytes) else raw
             size += len(text)
             pending += text
             lines = pending.split('\n')
             pending = lines.pop()
             commit = size > 65536
             for line in lines:
+                if commit:
+                    break
                 if not line.startswith('data:'):
                     continue
                 value = line[5:].strip()
@@ -135,14 +138,23 @@ async def preflight_stream(response, provider):
                 if not error and isinstance(data, dict) and data.get('type') == 'response.failed':
                     error = (data.get('response') or {}).get('error')
                 outcome = error_outcome(error, provider) if error else None
-                if outcome in ('quota', 'auth'):
+                policy_failure, rule = None, None
+                if error and policy_matcher is not None:
+                    from codebuddy_proxy.provider_policies import Failure
+                    policy_failure = Failure.build(response.status_code,error,response.headers)
+                    rule = policy_matcher(provider,policy_failure)
+                if rule is not None or (not only_policy and outcome in ('quota', 'auth')):
                     await iterator.aclose()
+                    if rule is not None:
+                        return policy_failure.response()
                     retry_after = response.headers.get('retry-after')
                     headers = {'Retry-After': retry_after} if retry_after else None
                     return JSONResponse({'error': error}, status_code=429 if outcome == 'quota' else 403, headers=headers)
                 if error:
                     commit = True
                     break
+                if isinstance(data,dict) and data.get('type') in ('response.created','response.in_progress','message_start'):
+                    continue
                 choices = data.get('choices') if isinstance(data, dict) else None
                 if not isinstance(choices, list) or any(
                     not isinstance(choice, dict)
@@ -171,7 +183,7 @@ async def preflight_stream(response, provider):
     return response
 
 
-def observe_response(response, root, model, initial, target, options, recorder=None, trace=None):
+def observe_response(response, root, model, initial, target, options, recorder=None, trace=None, classifier=None):
     def record(outcome, error=None, stage='completed', error_type=None):
         if trace is not None:
             trace.emit('model_route_response', outcome=outcome, stage=stage,
@@ -205,12 +217,13 @@ def observe_response(response, root, model, initial, target, options, recorder=N
     original = response.body_iterator
     async def observed():
         pending = ''
+        decoder = codecs.getincrementaldecoder('utf-8')('replace')
         outcome = 'success'
         completed = False
         recorded = False
         try:
             async for raw in original:
-                text = raw.decode('utf-8', errors='replace') if isinstance(raw, bytes) else raw
+                text = decoder.decode(raw) if isinstance(raw, bytes) else raw
                 pending += text
                 lines = pending.split('\n')
                 pending = lines.pop()[-65536:]
@@ -226,7 +239,7 @@ def observe_response(response, root, model, initial, target, options, recorder=N
                         if not error and data.get('type') == 'response.failed':
                             error = (data.get('response') or {}).get('error') or {}
                         if error is not None:
-                            found = error_outcome(error, target['provider'])
+                            found = (classifier(error) if classifier is not None and not recorded else None) or error_outcome(error, target['provider'])
                             if outcome != 'quota':
                                 outcome = found
                             if not recorded:

@@ -1208,6 +1208,42 @@ async def route_model_chat(body, protocol, original=None):
         current_trace.reset(token)
 
 
+async def _dispatch_routed_attempt(upstream_body, protocol, original, state, manager, target):
+    from codebuddy_proxy.model_routing import get_loomy_accounts
+    account_id = target['account_id']
+    if target['provider'] == 'workbuddy':
+        try:
+            client = manager.store.get_client(account_id)
+        except Exception:
+            raise HTTPException(409, '模型路由指向的 WorkBuddy 账号不可用') from None
+        routed = copy.copy(state)
+        routed.traffic_account_id = account_id
+        routed._client = client
+        routed.account_manager = None
+        routed.account_runtime = None
+        token = _request_state.set(routed)
+        try:
+            response = await forward_chat(upstream_body, protocol, original=original)
+        finally:
+            _request_state.reset(token)
+    elif target['provider'] == 'trae':
+        from codebuddy_proxy.trae_gateway import forward_trae
+        accounts = getattr(manager, 'trae_accounts', None)
+        if accounts is None:
+            raise HTTPException(409, '模型路由指向的 Trae 账号不可用')
+        with accounts.lock:
+            if not any(item['id'] == account_id for item in accounts._records()):
+                raise HTTPException(409, '模型路由指向的 Trae 账号不可用')
+        response = await forward_trae(upstream_body, accounts, account_id)
+    else:
+        from codebuddy_proxy.loomy_gateway import forward_loomy
+        accounts = get_loomy_accounts(manager)
+        if accounts is None:
+            raise HTTPException(409, '模型路由指向的 Loomy 账号不可用')
+        response = await forward_loomy(upstream_body, accounts, account_id)
+    return response
+
+
 async def _route_model_chat(body, protocol, original=None):
     """Pin an explicit target or a model-capable provider's default account."""
     from codebuddy_proxy.model_routing import ModelRouting, RoutingError, provider_defaults, add_loomy_default, get_loomy_accounts, list_candidates, automatic_target, failover_state
@@ -1219,6 +1255,11 @@ async def _route_model_chat(body, protocol, original=None):
     root = getattr(getattr(manager, 'store', None), 'root', None)
     if root is None:
         return await forward_chat(body, protocol, original=original)
+    from codebuddy_proxy.provider_policies import ProviderPolicies, PolicyRunner, PolicyError, fetch_balance
+    try:
+        policy_runner = PolicyRunner(root,ProviderPolicies(root).read(),lambda target: fetch_balance(manager,target))
+    except PolicyError as exc:
+        raise HTTPException(503,str(exc)) from None
     try:
         from codebuddy_proxy.model_mappings import ModelMappings, MappingError
         mappings = ModelMappings(root).read()
@@ -1229,7 +1270,8 @@ async def _route_model_chat(body, protocol, original=None):
         auto_switch = routing.read_auto_switch().get(name, False) if isinstance(name, str) else False
         auto_assign = routing.read_auto_assign().get(name, False) if isinstance(name, str) else False
         trace.emit('model_route_config', configured_target=target, auto_switch=auto_switch,
-                   auto_assign=auto_assign, scope='session' if auto_assign else 'model')
+                   auto_assign=auto_assign, scope='session' if auto_assign else 'model',
+                   switch_order=routing.read_switch_order().get(name, []))
     except (RoutingError, MappingError):
         raise HTTPException(503, '模型路由配置损坏') from None
     if auto_assign:
@@ -1237,6 +1279,7 @@ async def _route_model_chat(body, protocol, original=None):
             session = session_key(original if isinstance(original, dict) else body, getattr(state, 'inbound_headers', {}))
             all_candidates, failed = await list_candidates(app, manager, **({'mappings': mappings} if mappings else {}))
             options = all_candidates.get(name, [])
+            switch_priority = routing.order_candidates(name, options, configured_target) if auto_switch else None
             known = {('workbuddy', item['id']) for item in manager.store.list_accounts()} if failed else None
             trae_accounts = getattr(manager, 'trae_accounts', None)
             if failed and trae_accounts is not None:
@@ -1245,7 +1288,8 @@ async def _route_model_chat(body, protocol, original=None):
             if failed and loomy_accounts is not None:
                 known.update(('loomy', item['id']) for item in (await loomy_accounts.snapshot())['accounts'])
             session_routes = SessionRouting(root, event_logger=trace.emit)
-            target = await asyncio.to_thread(session_routes.resolve, session, name, options, bool(failed), known)
+            target = await asyncio.to_thread(session_routes.resolve, session, name, options, bool(failed), known,
+                                             switch_order=switch_priority)
         except SessionRoutingError as exc:
             raise HTTPException(409, str(exc)) from None
         except Exception:
@@ -1273,7 +1317,7 @@ async def _route_model_chat(body, protocol, original=None):
     if auto_switch and not auto_assign:
         try:
             all_candidates, _ = await list_candidates(app, manager, **({'mappings': mappings} if mappings else {}))
-            options = all_candidates.get(name, [])
+            options = routing.order_candidates(name, all_candidates.get(name, []), initial)
             target = failover_state.choose(root, name, initial, options)
             if options:
                 available = failover_state.available(root, name, initial, options)
@@ -1299,6 +1343,8 @@ async def _route_model_chat(body, protocol, original=None):
             raise HTTPException(503, '无法确认映射模型的账号目录') from None
     trace.emit('model_route_selected', configured_target=configured_target, initial_target=initial, selected_target=target,
                auto_switch=auto_switch, auto_assign=auto_assign, candidate_count=len(options),
+               effective_switch_order=[{'provider': item['provider'], 'account_id': item['account_id']}
+                                       for item in (switch_priority if auto_assign and switch_priority is not None else options)[:100]],
                selection_reason='session_binding' if auto_assign else 'retained_failover_target' if target != initial else 'configured_or_default',
                **(failover_state.describe(root, name) if auto_switch and not auto_assign else {}))
     while True:
@@ -1316,6 +1362,8 @@ async def _route_model_chat(body, protocol, original=None):
                                    upstream_model=upstream_model, attempt=len(attempted))
         attempt_trace.emit('model_route_attempt')
         def record_outcome(outcome, cooldown=None):
+            if outcome == 'policy_handled':
+                return
             try:
                 from codebuddy_proxy.model_mappings import provider_scope
                 scope = provider_scope(target['provider'], candidate.get('backend') if candidate else None)
@@ -1338,39 +1386,14 @@ async def _route_model_chat(body, protocol, original=None):
 
         attempt_token = current_trace.set(attempt_trace)
         try:
-            if target['provider'] == 'workbuddy':
-                try:
-                    client = manager.store.get_client(account_id)
-                except Exception:
-                    raise HTTPException(409, '模型路由指向的 WorkBuddy 账号不可用') from None
-                routed = copy.copy(state)
-                routed.traffic_account_id = account_id
-                routed._client = client
-                routed.account_manager = None
-                routed.account_runtime = None
-                token = _request_state.set(routed)
-                try:
-                    response = await forward_chat(upstream_body, protocol, original=original)
-                finally:
-                    _request_state.reset(token)
-            elif target['provider'] == 'trae':
-                from codebuddy_proxy.trae_gateway import forward_trae
-                accounts = getattr(manager, 'trae_accounts', None)
-                if accounts is None:
-                    raise HTTPException(409, '模型路由指向的 Trae 账号不可用')
-                with accounts.lock:
-                    if not any(item['id'] == account_id for item in accounts._records()):
-                        raise HTTPException(409, '模型路由指向的 Trae 账号不可用')
-                response = await forward_trae(upstream_body, accounts, account_id)
-            else:
-                from codebuddy_proxy.loomy_gateway import forward_loomy
-                accounts = get_loomy_accounts(manager)
-                if accounts is None:
-                    raise HTTPException(409, '模型路由指向的 Loomy 账号不可用')
-                response = await forward_loomy(upstream_body, accounts, account_id)
+            response = await policy_runner.run(
+                lambda: _dispatch_routed_attempt(upstream_body, protocol, original, state, manager, target),
+                target, upstream_model, attempt_trace, auto_switch)
         except HTTPException as exc:
-            detail = exc.detail.get('error', exc.detail) if isinstance(exc.detail, dict) else {}
-            outcome = error_outcome(detail, target['provider'])
+            from codebuddy_proxy.provider_policies import confirmed_kind
+            normalized_failure = getattr(exc,'provider_failure',None)
+            detail = normalized_failure.error() if normalized_failure else exc.detail.get('error', exc.detail) if isinstance(exc.detail, dict) else {}
+            outcome = (confirmed_kind(target['provider'],normalized_failure) if normalized_failure else None) or error_outcome(detail, target['provider'])
             if exc.status_code == 401:
                 outcome = 'auth'
             elif exc.status_code == 429 and outcome == 'error':
@@ -1382,20 +1405,26 @@ async def _route_model_chat(body, protocol, original=None):
                     record_outcome(outcome)
                 raise
             response = JSONResponse({'error': detail}, status_code=exc.status_code, headers=exc.headers)
+            if normalized_failure is not None:
+                response.provider_failure = normalized_failure
         finally:
             current_trace.reset(attempt_token)
 
+        if getattr(response,'policy_terminal',False):
+            break
         if auto_switch and isinstance(response, StreamingResponse):
             response = await preflight_stream(response, target['provider'])
-        outcome = None
-        error = None
-        if isinstance(response, JSONResponse) and response.status_code >= 400:
+        outcome = getattr(response,'policy_switch_outcome',None)
+        error = response.provider_failure.error() if outcome is not None else None
+        if outcome is None and isinstance(response, JSONResponse) and response.status_code >= 400:
             try:
                 payload = json.loads(response.body)
                 error = payload.get('error', payload.get('detail', {}))
                 if isinstance(error, dict) and isinstance(error.get('error'), dict):
                     error = error['error']
-                outcome = error_outcome(error, target['provider'])
+                from codebuddy_proxy.provider_policies import confirmed_kind
+                normalized_failure = getattr(response,'provider_failure',None)
+                outcome = (confirmed_kind(target['provider'],normalized_failure) if normalized_failure else None) or error_outcome(error, target['provider'])
             except (ValueError, TypeError, AttributeError):
                 outcome = 'error'
             if response.status_code == 401:
@@ -1403,16 +1432,18 @@ async def _route_model_chat(body, protocol, original=None):
             elif response.status_code == 429 and outcome == 'error':
                 outcome = 'quota'
 
-        if auto_switch and outcome in ('quota', 'auth'):
+        if auto_switch and outcome in ('quota', 'auth', 'temporary'):
             from codebuddy_proxy.model_failover import cooldown_details
-            cooldown_info = cooldown_details(response, error, outcome)
+            cooldown_info = ({'cooldown_seconds':response.policy_cooldown,'cooldown_source':'provider_policy'}
+                             if hasattr(response,'policy_cooldown') else cooldown_details(response, error, outcome))
             attempt_trace.emit('model_route_retry_decision', outcome=outcome,
                                http_status=response.status_code, **error_fields(error), **cooldown_info)
             record_outcome(outcome, cooldown_info['cooldown_seconds'])
             next_target = None
             if auto_assign:
                 try:
-                    next_target = await asyncio.to_thread(session_routes.resolve, session, name, options, bool(failed), known, attempted)
+                    next_target = await asyncio.to_thread(session_routes.resolve, session, name, options, bool(failed), known, attempted,
+                                                          switch_order=switch_priority)
                 except SessionRoutingError:
                     pass
             else:
@@ -1430,7 +1461,8 @@ async def _route_model_chat(body, protocol, original=None):
 
         response = observe_response(response, root, name, initial, target, options,
                                     recorder=record_outcome if auto_switch or auto_assign else lambda outcome: None,
-                                    trace=attempt_trace)
+                                    trace=attempt_trace,
+                                    classifier=lambda error: policy_runner.stream_outcome(error,target,upstream_model,attempt_trace,record_outcome,auto_switch))
         response = expose_model(response, upstream_model, name)
         if target['provider'] == 'workbuddy':
             return response
@@ -1776,10 +1808,13 @@ async def _forward_chat_once_impl(body, protocol, original, state):
                     {"type": "error", "error": error_info}
                     if protocol == "anthropic" else {"error": error_info}
                 )
-                return JSONResponse(
+                result = JSONResponse(
                     status_code=upstream_response.status_code, content=error_payload,
                     headers=_retry_after_header(upstream_response),
                 )
+                from codebuddy_proxy.provider_policies import Failure
+                result.provider_failure = Failure.build(upstream_response.status_code,error_json or error_info,_retry_after_header(upstream_response))
+                return result
             finally:
                 await upstream_response.aclose()
                 await upstream_client.aclose()
@@ -1808,9 +1843,12 @@ async def _forward_chat_once_impl(body, protocol, original, state):
             return await _forward_chat_once_impl(body, protocol, original, state)
         if exc.status_code != 429:
             raise
-        return JSONResponse(
+        response = JSONResponse(
             status_code=429, content={"detail": exc.detail}, headers=exc.headers,
         )
+        if hasattr(exc,'provider_failure'):
+            response.provider_failure = exc.provider_failure
+        return response
     return JSONResponse(content=convert_nonstream(collected, protocol, original))
 
 
@@ -2125,11 +2163,17 @@ async def stream_upstream(
                             for event_name, event_data in responses_state.fail(
                                 "upstream_stream_error", message
                             ):
+                                if event_name == 'response.failed' and isinstance(upstream_error,dict):
+                                    from codebuddy_proxy.provider_policies import Failure
+                                    event_data['response']['error'].update(Failure.build(200,upstream_error).error())
                                 yield f"event: {event_name}\ndata: {json.dumps(event_data, ensure_ascii=False)}\n\n".encode()
                         elif protocol == "anthropic":
                             payload = {"type": "error", "error": {
                                 "type": "api_error", "message": message
                             }}
+                            if isinstance(upstream_error,dict):
+                                from codebuddy_proxy.provider_policies import Failure
+                                payload['error'].update(Failure.build(200,upstream_error).error())
                             yield f"event: error\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n".encode()
                         else:
                             yield f"data: {json.dumps({'error': upstream_error}, ensure_ascii=False)}\n\n".encode()
@@ -2473,11 +2517,18 @@ async def collect_upstream(
             async with open_upstream_stream(client, url, headers, body, protocol, request_id) as resp:
                 if resp.status_code != 200:
                     error_body = await resp.aread()
-                    raise HTTPException(
+                    rejection = HTTPException(
                         status_code=resp.status_code,
                         detail={"error": {"message": error_body.decode("utf-8", "replace")[:500], "type": "upstream_error"}},
                         headers=_retry_after_header(resp),
                     )
+                    from codebuddy_proxy.provider_policies import Failure
+                    try:
+                        raw_error = json.loads(error_body[:8192])
+                    except (ValueError,UnicodeError):
+                        raw_error = rejection.detail
+                    rejection.provider_failure = Failure.build(resp.status_code,raw_error,_retry_after_header(resp))
+                    raise rejection
                 
                 async for line in resp.aiter_lines():
                     line = line.strip()
@@ -2495,8 +2546,11 @@ async def collect_upstream(
                         continue
                     
                     if chunk.get("error"):
-                        raise HTTPException(status_code=502, detail={"error": {
+                        from codebuddy_proxy.provider_policies import Failure
+                        rejection = HTTPException(status_code=502, detail={"error": {
                             "type": "upstream_error", "message": "Upstream emitted an error event"}})
+                        rejection.provider_failure = Failure.build(200,chunk['error'],_retry_after_header(resp))
+                        raise rejection
                     chunk = reasoning_normalizer.normalize(chunk)
                     if chunk is None:
                         continue

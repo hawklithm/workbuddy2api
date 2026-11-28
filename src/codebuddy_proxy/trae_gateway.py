@@ -13,6 +13,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from codebuddy_proxy import traffic
+from codebuddy_proxy.routing_diagnostics import safe_text
 
 URL = "https://trae-api-cn.mchost.guru/api/agent/v3/llm_utils_chat"
 APP_ID = "6eefa01c-1036-4c7e-9ca5-d891f63bfcd8"
@@ -68,7 +69,7 @@ def upstream_error(data, status=None):
     label = f'Trae upstream error ({code})' if code is not None else 'Trae upstream error'
     logger.warning('Trae upstream error: code=%s', code)
     return {'message': f'{label}: {reason}',
-            'type': 'rate_limit_error' if limited else 'upstream_error', 'code': code}
+            'type': safe_text(data.get('type') or data.get('error_type'),128) or ('rate_limit_error' if limited else 'upstream_error'), 'code': code}
 
 
 def prepare_body(body, uid, device_id, machine_id):
@@ -290,7 +291,12 @@ async def events(response):
 async def trae_chat(request: Request):
     body = await request.app.state.trae_parse_request_body(request)
     manager = request.app.state.trae_get_account_manager()
-    return await forward_trae(body, getattr(manager, "trae_accounts", None), request.headers.get("x-trae-account-id"))
+    from codebuddy_proxy.provider_policies import standalone_policy
+    accounts = getattr(manager,'trae_accounts',None)
+    if accounts is None:
+        return await forward_trae(body,accounts,request.headers.get('x-trae-account-id'))
+    return await standalone_policy(request,'trae',body,accounts,request.headers.get('x-trae-account-id'),
+                                   lambda account:forward_trae(body,accounts,account))
 
 
 async def forward_trae(body, accounts, account_id=None):
@@ -336,7 +342,16 @@ async def _send_trae(body, upstream, token, device, machine):
             await response.aclose()
             await client.aclose()
         error = upstream_error(data, status)
-        return JSONResponse({'error': error}, status_code=status if status in (401, 403, 429) else 502)
+        from codebuddy_proxy.provider_policies import Failure
+        failure = Failure.build(status,data,response.headers)
+        fallback = Failure.build(status,error,response.headers)
+        failure.code = failure.code or fallback.code
+        failure.error_type = failure.error_type or fallback.error_type
+        if failure.message == 'Upstream request failed':
+            failure.message = fallback.message
+        result = JSONResponse({'error': error}, status_code=status if status in (401, 403, 429) else 502)
+        result.provider_failure = failure
+        return result
     converter = Converter(body["model"])
     async def stream():
         try:
@@ -356,7 +371,9 @@ async def _send_trae(body, upstream, token, device, machine):
             await client.aclose()
         yield "data: [DONE]\n\n"
     if body.get("stream", False):
-        return StreamingResponse(stream(), media_type="text/event-stream")
+        from codebuddy_proxy.provider_policies import Failure
+        hint = Failure.build(200,{},response.headers).response().headers.get('retry-after')
+        return StreamingResponse(stream(), media_type="text/event-stream",headers={'Retry-After':hint} if hint else None)
     try:
         async for kind, data in events(response):
             chunks = converter.event(kind, data)

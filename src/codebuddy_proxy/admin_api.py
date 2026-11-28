@@ -381,6 +381,61 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
             raise HTTPException(status_code=503, detail="管理页面暂不可用") from None
         return HTMLResponse(html)
 
+    @router.get('/admin/api/provider-error-policies')
+    async def get_provider_policies():
+        import copy
+        from codebuddy_proxy.provider_policies import ProviderPolicies, PolicyError, DEFAULT_RULES
+        try:
+            return {**ProviderPolicies(get_manager().store.root).read(),'default_rules':copy.deepcopy(DEFAULT_RULES)}
+        except PolicyError as exc:
+            raise HTTPException(503,str(exc)) from None
+
+    @router.put('/admin/api/provider-error-policies')
+    async def save_provider_policies(request: Request):
+        from codebuddy_proxy.provider_policies import ProviderPolicies, PolicyError
+        from codebuddy_proxy.routing_diagnostics import RouteTrace
+        _require_write_header(request)
+        payload = await _read_json_object(request, 65536)
+        if set(payload) != {'revision','rules'}:
+            raise HTTPException(400,'请求参数无效')
+        try:
+            result = ProviderPolicies(get_manager().store.root).save(payload['rules'],payload['revision'])
+            RouteTrace(event_logger).emit('provider_policies_changed',policy_revision=result['revision'],
+                                         rule_ids=[r['id'] for r in result['rules']],source='admin_api')
+            return result
+        except PolicyError as exc:
+            status = 409 if '其他操作' in str(exc) else 400
+            raise HTTPException(status,str(exc)) from None
+
+    @router.post('/admin/api/provider-error-policies/preview')
+    async def preview_provider_policy(request: Request):
+        from codebuddy_proxy.provider_policies import Failure, match_rule, confirmed_kind, validate_rules, PolicyError
+        from codebuddy_proxy.model_failover import error_outcome
+        _require_write_header(request)
+        payload = await _read_json_object(request,65536)
+        if (set(payload) != {'rules','provider','http_status','error','retry_after'}
+                or payload.get('provider') not in ('workbuddy','trae','loomy')
+                or type(payload.get('http_status')) is not int or not 100 <= payload['http_status'] <= 599
+                or not isinstance(payload.get('error'),dict)
+                or payload.get('retry_after') is not None and not isinstance(payload['retry_after'],str)):
+            raise HTTPException(400,'预览参数无效')
+        try:
+            validate_rules(payload['rules'])
+        except PolicyError as exc:
+            raise HTTPException(400,str(exc)) from None
+        failure = Failure.build(payload['http_status'],payload['error'],{'retry-after':payload['retry_after']})
+        rule = match_rule({'rules':payload['rules']},payload['provider'],failure)
+        builtin = confirmed_kind(payload['provider'],failure)
+        fallback = error_outcome(failure.error(),payload['provider'])
+        if failure.status==429 and fallback=='error':
+            fallback='quota'
+        return {'rule_id':rule['id'] if rule else None,'business_kind':rule['kind'] if rule else builtin or fallback,
+                'basis':'custom_rule' if rule else 'confirmed_builtin' if builtin else 'legacy_default',
+                'normalized_status':failure.status,'transport_status':failure.transport_status,
+                'check_balance':rule['check_balance'] if rule else False,
+                'retry':rule['retry'] if rule else None,'on_exhausted':rule['on_exhausted'] if rule else 'legacy',
+                'retry_after_seconds':failure.delay_hint(),'preview_only':True}
+
     @router.get('/admin/api/overview')
     async def traffic_overview():
         import asyncio
@@ -405,7 +460,7 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
 
     @router.get("/admin/api/model-routing")
     async def get_model_routing(request: Request, refresh: bool = False):
-        from codebuddy_proxy.model_routing import ModelRouting, RoutingError, list_candidates
+        from codebuddy_proxy.model_routing import ModelRouting, RoutingError, list_candidates, default_candidates
         from codebuddy_proxy.model_mappings import ModelMappings, MappingError
         from codebuddy_proxy.session_routing import SessionRouting
         manager = get_manager()
@@ -420,7 +475,10 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
             session_store = SessionRouting(manager.store.root)
             counts = session_store.binding_counts() if session_store.path.exists() else {}
             exclusions = session_store.assignment_exclusions() if session_store.path.exists() else {}
-            return {'routes': routes, 'auto_switch': routing.read_auto_switch(), 'auto_assign': routing.read_auto_assign(), 'assignment_exclusions': exclusions, 'binding_counts': counts, 'models': candidates, 'unavailable_sources': failed, 'catalog_error': catalog_error, 'mappings': ModelMappings(manager.store.root).read()}
+            defaults = {model: [{'provider': item['provider'], 'account_id': item['account_id']}
+                                for item in default_candidates(options, routes.get(model))]
+                        for model, options in candidates.items()}
+            return {'routes': routes, 'auto_switch': routing.read_auto_switch(), 'auto_assign': routing.read_auto_assign(), 'switch_order': routing.read_switch_order(), 'default_switch_order': defaults, 'assignment_exclusions': exclusions, 'binding_counts': counts, 'models': candidates, 'unavailable_sources': failed, 'catalog_error': catalog_error, 'mappings': ModelMappings(manager.store.root).read()}
         except MappingError as exc:
             raise HTTPException(503, str(exc)) from None
         except RoutingError:
@@ -513,6 +571,31 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
             return {'auto_switch': flags}
         except RoutingError:
             raise HTTPException(400, '模型自动切换配置无效') from None
+
+    @router.put('/admin/api/model-routing/switch-order')
+    async def set_model_switch_order(request: Request):
+        from codebuddy_proxy.model_routing import ModelRouting, RoutingError, list_candidates, validate_switch_order
+        _require_write_header(request)
+        payload = await _read_json_object(request, 32768)
+        if set(payload) != {'model', 'order'}:
+            raise HTTPException(400, '请求参数无效')
+        manager = get_manager()
+        try:
+            model, order = payload['model'], payload['order']
+            validate_switch_order(model, order)
+            routing = ModelRouting(manager.store.root)
+            before = routing.read_switch_order().get(model, [])
+            if order:
+                candidates, _ = await list_candidates(request.app, manager)
+                allowed = {(item['provider'], item['account_id']) for item in candidates.get(model, [])}
+                allowed.update((item['provider'], item['account_id']) for item in before)
+                if any((item['provider'], item['account_id']) not in allowed for item in order):
+                    raise HTTPException(409, '部分账号已不可用或未确认支持此模型，请刷新后重试')
+            orders = routing.set_switch_order(model, order)
+            audit_routing(model, 'switch_order', before, order, failover_reset=False)
+            return {'switch_order': orders}
+        except RoutingError as exc:
+            raise HTTPException(400, str(exc)) from None
 
     @router.put('/admin/api/model-routing/auto-assign')
     async def set_model_auto_assign(request: Request):

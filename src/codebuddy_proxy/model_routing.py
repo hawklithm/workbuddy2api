@@ -13,6 +13,28 @@ class RoutingError(ValueError):
     pass
 
 
+def validate_switch_order(model, order):
+    if (not isinstance(model, str) or not model.strip() or len(model) > 256
+            or not isinstance(order, list) or len(order) > 100):
+        raise RoutingError('模型切换顺序无效')
+    seen = set()
+    for target in order:
+        if (not isinstance(target, dict) or set(target) != {'provider', 'account_id'}
+                or target.get('provider') not in ('workbuddy', 'trae', 'loomy')
+                or not isinstance(target.get('account_id'), str)
+                or not 0 < len(target['account_id']) <= 256):
+            raise RoutingError('模型切换顺序无效')
+        pair = (target['provider'], target['account_id'])
+        if pair in seen:
+            raise RoutingError('模型切换顺序包含重复账号')
+        seen.add(pair)
+
+
+def default_candidates(options, initial=None):
+    pair = (initial.get('provider'), initial.get('account_id')) if initial else None
+    return sorted(options, key=lambda item: (item['provider'], item['account_id']) != pair)
+
+
 class ModelRouting:
     def __init__(self, root):
         self.root = Path(root)
@@ -46,7 +68,7 @@ class ModelRouting:
                 routes.pop(model, None)
             else:
                 routes[model] = {'provider': target['provider'], 'account_id': target['account_id']}
-            _atomic_json(self.path, {'version': 1, 'routes': routes, 'auto_switch': self.read_auto_switch(), 'auto_assign': self.read_auto_assign()})
+            _atomic_json(self.path, {'version': 1, 'routes': routes, 'auto_switch': self.read_auto_switch(), 'auto_assign': self.read_auto_assign(), 'switch_order': self.read_switch_order()})
         return routes
 
     def read_auto_switch(self):
@@ -71,7 +93,7 @@ class ModelRouting:
                 flags[model] = True
             else:
                 flags.pop(model, None)
-            _atomic_json(self.path, {'version': 1, 'routes': routes, 'auto_switch': flags, 'auto_assign': self.read_auto_assign()})
+            _atomic_json(self.path, {'version': 1, 'routes': routes, 'auto_switch': flags, 'auto_assign': self.read_auto_assign(), 'switch_order': self.read_switch_order()})
             return flags
 
     def read_auto_assign(self):
@@ -96,8 +118,41 @@ class ModelRouting:
                 flags[model] = True
             else:
                 flags.pop(model, None)
-            _atomic_json(self.path, {'version': 1, 'routes': routes, 'auto_switch': self.read_auto_switch(), 'auto_assign': flags})
+            _atomic_json(self.path, {'version': 1, 'routes': routes, 'auto_switch': self.read_auto_switch(), 'auto_assign': flags, 'switch_order': self.read_switch_order()})
             return flags
+
+    def read_switch_order(self):
+        with self.lock:
+            self.read()
+            if not self.path.exists():
+                return {}
+            try:
+                orders = json.loads(self.path.read_text(encoding='utf-8')).get('switch_order', {})
+                if not isinstance(orders, dict):
+                    raise ValueError()
+                for model, order in orders.items():
+                    validate_switch_order(model, order)
+                return orders
+            except (OSError, ValueError, TypeError):
+                raise RoutingError('模型切换顺序配置损坏') from None
+
+    def set_switch_order(self, model, order):
+        validate_switch_order(model, order)
+        with self.lock:
+            orders = self.read_switch_order()
+            if order:
+                orders[model] = order
+            else:
+                orders.pop(model, None)
+            _atomic_json(self.path, {'version': 1, 'routes': self.read(), 'auto_switch': self.read_auto_switch(),
+                                    'auto_assign': self.read_auto_assign(), 'switch_order': orders})
+            return orders
+
+    def order_candidates(self, model, options, initial=None):
+        order = self.read_switch_order().get(model, [])
+        ranks = {(item['provider'], item['account_id']): i for i, item in enumerate(order)}
+        return sorted(default_candidates(options, initial),
+                      key=lambda item: ranks.get((item['provider'], item['account_id']), len(ranks)))
 
 
 class FailoverState:
@@ -123,8 +178,9 @@ class FailoverState:
                 if until <= now:
                     state['counts'].pop(pair, None)
             state['failed'] = {pair: until for pair, until in state['failed'].items() if until > now}
-            if state['current'] not in eligible and state['current'] != initial_pair:
-                state['current'] = initial_pair
+            if state['current'] not in eligible:
+                state['current'] = initial_pair if initial_pair in eligible else next(
+                    (self.pair(o) for o in options if self.pair(o) not in state['failed']), state['current'])
             if state['current'] in state['failed']:
                 state['current'] = next((self.pair(o) for o in options if self.pair(o) not in state['failed']), state['current'])
             provider, account_id = state['current']
@@ -139,12 +195,12 @@ class FailoverState:
             if outcome == 'success':
                 state['counts'][pair] = 0
                 return {'state_update_applied': True, 'failures': 0}
-            if outcome not in ('quota', 'auth', 'error'):
+            if outcome not in ('quota', 'auth', 'error', 'temporary'):
                 return {'state_update_applied': False, 'state_update_reason': 'unhandled_outcome'}
             state['counts'][pair] = state['counts'].get(pair, 0) + 1
             if outcome == 'error' and state['counts'][pair] < 5:
                 return {'state_update_applied': True, 'failures': state['counts'][pair], 'blocked_until': None}
-            delay = cooldown if cooldown is not None else 3600 if outcome == 'quota' else 300 if outcome == 'auth' else 60
+            delay = cooldown if cooldown is not None else 3600 if outcome == 'quota' else 300 if outcome == 'auth' else 10 if outcome == 'temporary' else 60
             state['failed'][pair] = time.time() + delay
             for option in options:
                 candidate = self.pair(option)

@@ -15,9 +15,12 @@ from codebuddy_proxy.session_routing import session_key
 
 
 def test_loomy_rejection_fallback_and_sticky_selection_are_correlated(tmp_path, monkeypatch):
+    from codebuddy_proxy.provider_policies import ProviderPolicies
+    ProviderPolicies(tmp_path).save([],0)
     import codebuddy_proxy.__main__ as proxy
     import codebuddy_proxy.loomy_gateway as gateway
     import codebuddy_proxy.model_routing as routing
+    monkeypatch.setattr(routing.time, 'time', lambda: 1000)
     events = []
     logger = lambda event, **fields: events.append({'event': event, **fields})
     config = ModelRouting(tmp_path)
@@ -58,8 +61,7 @@ def test_loomy_rejection_fallback_and_sticky_selection_are_correlated(tmp_path, 
     assert upstream['upstream_model'] == 'vendor-model' and upstream['public_model'] == 'public-model'
     assert upstream['retry_after'] == '2' and upstream['upstream_request_id'] == 'upstream-123'
     decision = next(e for e in events if e['event'] == 'model_route_retry_decision')
-    # Diagnostics expose the existing header loss; this change does not alter policy.
-    assert decision['cooldown_seconds'] == 3600 and decision['cooldown_source'] == 'default_quota'
+    assert decision['cooldown_seconds'] == 2 and decision['cooldown_source'] == 'retry_after'
     fallback = next(e for e in events if e['event'] == 'model_route_fallback')
     assert fallback['account_id'] == 'lm' and fallback['next_account_id'] == 'wb'
     assert fallback['same_request_retry'] and fallback['routing_request_id'] == upstream['routing_request_id']

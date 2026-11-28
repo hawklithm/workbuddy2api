@@ -47,7 +47,7 @@ class SessionRouting:
         db.execute('CREATE TABLE IF NOT EXISTS assignment_exclusions (model TEXT NOT NULL, provider TEXT NOT NULL, account TEXT NOT NULL, PRIMARY KEY(model,provider,account))')
         return db
 
-    def resolve(self, session, model, options, catalog_incomplete=False, known_accounts=None, attempted=None):
+    def resolve(self, session, model, options, catalog_incomplete=False, known_accounts=None, attempted=None, switch_order=None):
         now = time.time()
         eligible = {(o['provider'], o['account_id']) for o in options}
         db = self.connect()
@@ -83,7 +83,11 @@ class SessionRouting:
                         raise SessionRoutingError('该模型没有可用的候选账号：允许使用的账号均在冷却中，请稍后重试')
                 raise SessionRoutingError('该模型没有可用的候选账号')
             loads = {(p, a): count for p, a, count in db.execute('SELECT provider,account,COUNT(*) FROM bindings WHERE model=? GROUP BY provider,account', (model,))}
-            provider, account = min(candidates, key=lambda pair: (loads.get(pair, 0), pair[0] != 'workbuddy', pair))
+            if row and switch_order is not None:
+                ranks = {(item['provider'], item['account_id']): i for i, item in enumerate(switch_order)}
+                provider, account = min(candidates, key=lambda pair: (ranks.get(pair, len(ranks)), pair))
+            else:
+                provider, account = min(candidates, key=lambda pair: (loads.get(pair, 0), pair[0] != 'workbuddy', pair))
             db.execute('INSERT INTO bindings(session,model,provider,account,updated) VALUES(?,?,?,?,?) ON CONFLICT(session,model) DO UPDATE SET provider=excluded.provider,account=excluded.account,updated=excluded.updated', (session, model, provider, account, now))
             db.commit()
             reason = ('initial' if not row else 'blocked' if row in blocked else
@@ -115,6 +119,8 @@ class SessionRouting:
                 failures, until, reason = 0, now + (cooldown if cooldown is not None else 3600), 'quota'
             elif outcome == 'auth' and switch_errors:
                 failures, until, reason = 0, now + (cooldown if cooldown is not None else 300), 'auth'
+            elif outcome == 'temporary' and switch_errors:
+                failures, until, reason = 0, now + (cooldown if cooldown is not None else 10), 'temporary'
             elif outcome == 'error' and switch_errors:
                 failures += 1
                 until, reason = (now + 60, 'errors') if failures >= 5 else (0, None)

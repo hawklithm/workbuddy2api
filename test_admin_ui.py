@@ -107,9 +107,11 @@ class Element {
   showModal() { this.open = true; }
   close() { this.open = false; }
   addEventListener(name, fn) { (this.listeners[name] ||= []).push(fn); }
-  async dispatch(name) {
-    for (const fn of this.listeners[name] || []) await fn({ target: this });
+  async dispatch(name, event = {}) {
+    for (const fn of this.listeners[name] || []) await fn({ target: this, preventDefault() {}, ...event });
   }
+  getBoundingClientRect() { return {left:100,bottom:100,width:120,height:30}; }
+  contains(node) { return walk(this).includes(node); }
   querySelector(selector) {
     return selector === 'span' ? this.children.find((child) => child.tagName === 'SPAN') || null : null;
   }
@@ -148,7 +150,11 @@ function makePageElements() {
     'trae-list', 'trae-message', 'trae-login-status', 'trae-login-link', 'trae-cancel',
     'trae-auto', 'trae-add', 'qoder-add', 'qoder-global-add', 'qoder-list', 'qoder-login-status', 'qoder-login-link', 'qoder-cancel', 'loomy-list', 'loomy-login', 'loomy-close', 'loomy-status', 'loomy-phone', 'loomy-code', 'loomy-add', 'loomy-send', 'loomy-submit', 'add-account-button', 'add-account-dialog', 'add-dialog-close', 'add-workbuddy-global',
     'accounts-tab', 'routing-tab', 'accounts-panel', 'routing-panel', 'routing-refresh', 'routing-status', 'routing-list', 'routing-default-account', 'routing-default-trae',
+    'switch-order-popover', 'switch-order-title', 'switch-order-close', 'switch-order-list', 'switch-order-status', 'switch-order-save', 'switch-order-reset',
     'mapping-open', 'mapping-dialog', 'mapping-close', 'mapping-scope', 'mapping-upstream', 'mapping-name', 'mapping-save', 'mapping-status', 'mapping-list',
+    'policy-open','policy-dialog','policy-close','policy-reload','policy-add','policy-delete','policy-defaults','policy-status','policy-select','policy-fields',
+    'policy-id','policy-provider','policy-http','policy-code','policy-type','policy-kind','policy-enabled','policy-balance','policy-retry','policy-respect','policy-interval','policy-max-retries','policy-budget','policy-action','policy-save','policy-preview',
+    'policy-test-provider','policy-test-http','policy-test-code','policy-test-type','policy-test-message','policy-test-after','policy-preview-result',
     'overview-tab', 'overview-panel', 'overview-status', 'overview-account-count', 'overview-request-count', 'overview-input-count', 'overview-output-count', 'overview-excluded', 'overview-speed', 'overview-source',
     'overview-live-tab', 'overview-live-panel', 'overview-history-tab', 'overview-history-panel',
     'history-provider', 'history-source', 'history-start', 'history-end', 'history-refresh', 'history-status', 'history-coverage',
@@ -163,6 +169,7 @@ function makePageElements() {
   elements['associate-button'].append(label);
   elements['add-account-dialog'].hidden = true;
   elements['loomy-login'].hidden = true;
+  elements['switch-order-popover'].hidden = true;
   return elements;
 }
 
@@ -254,6 +261,7 @@ function makeWindow(timers, now = () => Date.now(), options = {}) {
     navigator,
     window: {
       location: { href: 'http://127.0.0.1:8765/admin' },
+      addEventListener() {},
       confirm: () => true,
       open: () => popup,
       setTimeout: timers.setTimeout,
@@ -306,6 +314,50 @@ function startPage(document, window, fetch, clock = Date) {
 }
 
 async function flush() { await new Promise((resolve) => setImmediate(resolve)); }
+
+async function verifyProviderPolicies() {
+  const elements=makePageElements(), document=makeDocument(elements), {window}=makeWindow(makeTimers());
+  const rule={id:'loomy-429',enabled:true,provider:'loomy',match:{http_status:429},kind:'rate_limit',check_balance:true,retry:{enabled:true,interval_seconds:1,max_retries:3,max_wait_seconds:10,respect_retry_after:true},on_exhausted:'return_error'};
+  let stored={rules:[rule],revision:0}, conflict=false; const calls=[];
+  async function fetch(url,options={}) {
+    if(url.includes('/provider-error-policies')) {
+      calls.push({url,options}); const body=options.body&&JSON.parse(options.body);
+      if(options.method && options.method !== 'GET') assert.equal(options.headers.get('X-Account-Manager'),'1');
+      if(url.endsWith('/preview')) return jsonResponse({rule_id:body.rules[0]?.id,business_kind:'rate_limit',basis:'custom_rule',normalized_status:429,transport_status:429,check_balance:true,retry:body.rules[0]?.retry,on_exhausted:'return_error',retry_after_seconds:2});
+      if(options.method==='PUT') {
+        if(conflict) return jsonResponse({detail:'策略已被其他操作修改'},false,409);
+        stored={rules:body.rules,revision:body.revision+1}; return jsonResponse(JSON.parse(JSON.stringify(stored)));
+      }
+      return jsonResponse(JSON.parse(JSON.stringify({...stored,default_rules:[rule]})));
+    }
+    if(url.endsWith('/accounts')) return jsonResponse(snapshotFixture([]));
+    if(url.endsWith('/settings')) return jsonResponse(settingsFixture());
+    return jsonResponse({});
+  }
+  startPage(document,window,fetch); await flush();
+  await elements['policy-open'].dispatch('click'); await flush();
+  assert.equal(elements['policy-dialog'].open,true); assert.equal(elements['policy-interval'].value,'1');
+  assert.equal(elements['policy-balance'].checked,true);
+  elements['policy-interval'].value='2'; await elements['policy-interval'].dispatch('input');
+  elements['policy-test-http'].value='429'; elements['policy-test-provider'].value='loomy';
+  await elements['policy-preview'].dispatch('click');
+  assert.match(elements['policy-preview-result'].textContent,/每 2 秒/);
+  assert.equal(stored.revision,0);
+  await elements['policy-save'].dispatch('click');
+  assert.equal(stored.rules[0].retry.interval_seconds,2); assert.equal(stored.revision,1);
+  await elements['policy-add'].dispatch('click'); assert.equal(elements['policy-id'].value,'rule-1');
+  await elements['policy-delete'].dispatch('click'); assert.equal(elements['policy-id'].value,'loomy-429');
+  elements['policy-interval'].value='0'; await elements['policy-save'].dispatch('click');
+  assert.match(elements['policy-status'].textContent,/数字范围/); assert.equal(stored.revision,1);
+  elements['policy-interval'].value='3'; conflict=true; await elements['policy-save'].dispatch('click');
+  assert.match(elements['policy-status'].textContent,/其他操作/); assert.equal(elements['policy-interval'].value,'3');
+  await elements['policy-reload'].dispatch('click'); assert.equal(elements['policy-interval'].value,'2');
+  await elements['policy-defaults'].dispatch('click'); assert.equal(elements['policy-interval'].value,'1');
+  await elements['policy-delete'].dispatch('click'); conflict=false; await elements['policy-save'].dispatch('click');
+  assert.deepEqual(stored.rules,[]); assert.equal(elements['policy-fields'].disabled,true);
+  await elements['policy-close'].dispatch('click'); assert.equal(elements['policy-dialog'].open,false);
+  assert.equal(calls.filter(c=>c.url.endsWith('/preview')).length,1);
+}
 
 async function verifyModelRoutingTab() {
   const elements = makePageElements(), document = makeDocument(elements), {window} = makeWindow(makeTimers());
@@ -1522,6 +1574,48 @@ async function verifyOverviewPolling() {
   assert.equal(elements['overview-panel'].hidden, true);
 }
 
+async function verifySwitchOrderPopover() {
+  const elements=makePageElements(),document=makeDocument(elements),timers=makeTimers(),{window}=makeWindow(timers);
+  let orders={}, writes=[], fail=false;
+  const options=[{provider:'workbuddy',account_id:'a',label:'Alpha'},{provider:'workbuddy',account_id:'b',label:'Beta'},{provider:'loomy',account_id:'lm',label:'Loomy account'}];
+  async function fetch(url,opts={}) {
+    if(url.endsWith('/model-routing/switch-order')){
+      const body=JSON.parse(opts.body);writes.push(body);
+      if(fail)return jsonResponse({detail:'保存失败'},false,500);
+      orders=body.order.length?{m:body.order}:{};return jsonResponse({switch_order:orders});
+    }
+    if(url.endsWith('/model-routing'))return jsonResponse({models:{m:options,off:options},routes:{m:{provider:'loomy',account_id:'lm'}},auto_switch:{m:true},switch_order:orders});
+    if(url.endsWith('/accounts'))return jsonResponse(snapshotFixture([]));
+    if(url.endsWith('/settings'))return jsonResponse(settingsFixture());
+    return jsonResponse({});
+  }
+  startPage(document,window,fetch);await flushMany();await elements['routing-tab'].dispatch('click');await flushMany();
+  const toggle=walk(elements['routing-list']).find(n=>n.getAttribute('aria-label')==='m 自动切换账号');
+  const label=walk(elements['routing-list']).find(n=>n.tagName==='LABEL'&&n.children.includes(toggle));
+  const off=walk(elements['routing-list']).find(n=>n.getAttribute('aria-label')==='off 自动切换账号');
+  const offLabel=walk(elements['routing-list']).find(n=>n.tagName==='LABEL'&&n.children.includes(off));
+  await offLabel.dispatch('mouseenter');assert.equal(elements['switch-order-popover'].hidden,true);
+  await label.dispatch('mouseenter');assert.equal(elements['switch-order-popover'].hidden,false);
+  const keys=()=>elements['switch-order-list'].children.map(n=>JSON.parse(n.dataset.accountKey)[1]);
+  assert.deepEqual(keys(),['lm','a','b']);
+  const rows=elements['switch-order-list'].children;
+  await rows[2].dispatch('dragstart');await rows[0].dispatch('drop');
+  assert.deepEqual(keys(),['b','lm','a']);
+  await elements['switch-order-save'].dispatch('click');await flushMany();
+  assert.deepEqual(writes[0],{model:'m',order:[{provider:'workbuddy',account_id:'b'},{provider:'loomy',account_id:'lm'},{provider:'workbuddy',account_id:'a'}]});
+  assert.equal(elements['switch-order-status'].textContent,'切换顺序已保存');
+  await document.dispatch('keydown',{key:'Escape'});assert.equal(elements['switch-order-popover'].hidden,true);
+  await label.dispatch('mouseenter');assert.deepEqual(keys(),['b','lm','a']);
+  await elements['switch-order-list'].children[0].children.at(-1).dispatch('click');
+  assert.deepEqual(keys(),['lm','b','a']);
+  fail=true;await elements['switch-order-save'].dispatch('click');await flushMany();
+  assert.equal(elements['switch-order-status'].textContent,'保存失败');
+  await elements['switch-order-close'].dispatch('click');await label.dispatch('mouseenter');assert.deepEqual(keys(),['b','lm','a']);
+  fail=false;await elements['switch-order-reset'].dispatch('click');assert.deepEqual(keys(),['lm','a','b']);
+  await elements['switch-order-save'].dispatch('click');await flushMany();assert.deepEqual(writes.at(-1).order,[]);
+  await elements['accounts-tab'].dispatch('click');assert.equal(elements['switch-order-popover'].hidden,true);
+}
+
 async function verifyHistoryOverview() {
   const elements = makePageElements(), document = makeDocument(elements), timers = makeTimers(), {window} = makeWindow(timers);
   let reads = 0, live = 0, pending = null;
@@ -1752,6 +1846,8 @@ async function verifyCatTravelControls() {
 
 (async () => {
   await verifyOverviewPolling();
+  await verifySwitchOrderPopover();
+  await verifyProviderPolicies();
   await verifyHistoryOverview();
   await verifyModelMappingControls();
   await verifyLoomyLoginDialog();
@@ -1797,7 +1893,7 @@ def test_admin_inline_script_syntax_and_terminal_controls(tmp_path: Path) -> Non
     translations_path = tmp_path / "admin-translations.json"
     translations_path.write_text(json.dumps(translation_parser.nodes), encoding="utf-8")
 
-    subprocess.run([node, "--check", str(script_path)], check=True, capture_output=True, text=True)
+    subprocess.run([node, "--check", str(script_path)], check=True, capture_output=True, text=True, encoding="utf-8")
     harness_path = tmp_path / "admin-page-mock.cjs"
     harness_path.write_text(_DOM_HARNESS, encoding="utf-8")
     subprocess.run(
@@ -1805,6 +1901,7 @@ def test_admin_inline_script_syntax_and_terminal_controls(tmp_path: Path) -> Non
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
 
 
