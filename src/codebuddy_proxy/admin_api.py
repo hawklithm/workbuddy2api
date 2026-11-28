@@ -360,10 +360,15 @@ def _manager_has_account(manager: Any, account_id: str) -> bool:
     )
 
 
-def create_admin_router(get_manager: Callable[[], AccountManager]) -> APIRouter:
+def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logger=None) -> APIRouter:
     """Create the loopback-only `/admin` page and `/admin/api` routes."""
 
     router = APIRouter(route_class=_NoStoreRoute, dependencies=[Depends(_check_admin_request)])
+
+    def audit_routing(model, action, before, after, **fields):
+        from codebuddy_proxy.routing_diagnostics import RouteTrace
+        RouteTrace(event_logger).emit('model_routing_changed', model=model, action=action,
+                                     before=before, after=after, source='admin_api', **fields)
 
     @router.get("/admin", response_class=HTMLResponse)
     @router.get("/admin/", response_class=HTMLResponse, include_in_schema=False)
@@ -478,12 +483,15 @@ def create_admin_router(get_manager: Callable[[], AccountManager]) -> APIRouter:
             if not any(item['provider'] == target['provider'] and item['account_id'] == target['account_id'] for item in candidates.get(model, [])):
                 raise HTTPException(409, '所选账号的模型列表中没有该模型')
         try:
-            routes = ModelRouting(manager.store.root).set(model, target)
+            routing = ModelRouting(manager.store.root)
+            before = routing.read().get(model)
+            routes = routing.set(model, target)
             failover_state.clear(manager.store.root, model)
             from codebuddy_proxy.session_routing import SessionRouting
             session_store = SessionRouting(manager.store.root)
             if session_store.path.exists():
                 session_store.clear_bindings(model)
+            audit_routing(model, 'route', before, target, failover_reset=True, session_bindings_cleared=True)
             return {'routes': routes}
         except RoutingError:
             raise HTTPException(400, '模型路由配置无效') from None
@@ -497,8 +505,11 @@ def create_admin_router(get_manager: Callable[[], AccountManager]) -> APIRouter:
             raise HTTPException(400, '请求参数无效')
         root = get_manager().store.root
         try:
-            flags = ModelRouting(root).set_auto_switch(payload['model'], payload['enabled'])
+            routing = ModelRouting(root)
+            before = routing.read_auto_switch().get(payload['model'], False)
+            flags = routing.set_auto_switch(payload['model'], payload['enabled'])
             failover_state.clear(root, payload['model'])
+            audit_routing(payload['model'], 'auto_switch', before, payload['enabled'], failover_reset=True)
             return {'auto_switch': flags}
         except RoutingError:
             raise HTTPException(400, '模型自动切换配置无效') from None
@@ -513,7 +524,9 @@ def create_admin_router(get_manager: Callable[[], AccountManager]) -> APIRouter:
         root = get_manager().store.root
         try:
             routing = ModelRouting(root)
+            before = routing.read_auto_assign().get(payload['model'], False)
             flags = routing.set_auto_assign(payload['model'], payload['enabled'])
+            audit_routing(payload['model'], 'auto_assign', before, payload['enabled'], failover_reset=False)
             return {'auto_assign': flags}
         except RoutingError:
             raise HTTPException(400, '模型自动分配配置无效') from None

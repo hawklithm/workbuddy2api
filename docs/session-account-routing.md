@@ -1,5 +1,29 @@
 # 会话账号分配与可用性路由
 
+## 路由诊断日志
+
+诊断事件写入已有 `codebuddy-proxy.jsonl`，不逐 token 记录。每次聊天生成独立的 `routing_request_id`，与已有 WorkBuddy 上游 `request_id` 区分；同一请求内跨账号重试共用路由 ID，用 `attempt` 区分。记录 `pid` 以区分进程及重启，客户端提供稳定会话 ID 时记录与会话分配相同算法的 `session_hash`，不记录原始会话 ID。
+
+| 事件 | 用来回答的问题 |
+| --- | --- |
+| `model_route_config` | 当时指定哪个账号，自动切换、会话分配是否开启？ |
+| `model_route_selected` | 实际选择哪个账号，是否沿用之前的备用账号？当前哪些账号仍在冷却？ |
+| `model_route_attempt` | 本次第几次账号尝试，实际供应商、账号、公开模型和上游模型分别是什么？ |
+| `loomy_upstream_response` / `loomy_upstream_error` | Loomy 原始 HTTP 状态、可解析错误码/原因、请求 ID、原始 `Retry-After` 是什么？是否连接失败或错误正文读取不完整？HTTP 200 后流内拒绝与 HTTP 层拒绝可据此区分。 |
+| `model_route_response` | 回复成功、HTTP 拒绝、流内错误、流读取异常，还是取消？ |
+| `model_route_retry_decision` | 代理把错误分类为什么，采用多少秒冷却，来自 `retry_after`、`reset_time`，还是默认值？ |
+| `model_account_outcome` | 状态是否成功更新？失败计数、实际冷却时长与截止时间是什么？是否因并发请求已改变选择或模型映射已改变而忽略旧结果？ |
+| `model_failover_changed` | 进程内该模型的备用账号是否改变？此变化影响后续账号尝试，不等于当前流被重放。 |
+| `model_route_fallback` | 是否在同一个请求内立即尝试另一个账号，切到了哪个账号？ |
+| `model_route_unavailable` / `model_route_failed` | 是否已无可用候选，或请求在配置、目录查询、认证等阶段失败？ |
+| `model_routing_changed` | 管理接口何时修改了指定账号、自动切换或自动分配？前后值是什么，是否清除了故障切换状态或会话绑定？ |
+
+排查时先按 `session_hash` / 公开模型与时间找到 `model_route_selected`，再按 `routing_request_id` 串起全部账号尝试。配置事件的 `source=admin_api` 仅表示修改入口，不证明操作者身份；直接手工改文件不会产生该事件。原有 `session_binding_changed` 等会话分配事件也带同一个路由 ID。
+
+例如看到 `loomy_upstream_error.retry_after="2"`，而同一次尝试的 `model_route_retry_decision.cooldown_source="default_quota"`、`cooldown_seconds=3600`，就能明确发现原始等待时间没有传入决策。日志中的 `quota` 是现有路由分类，不能单凭该字段断定积分耗尽；诊断不额外查询余额，也不改变限流分类、切换阈值、错误响应或自动回切策略。
+
+Loomy 错误正文最多读取 8 KiB、最多等待 2 秒，只提取有限字段，原因限制 300 字符，并遮盖账号凭据、常见 token/授权字段与 JWT；非 JSON 正文不直接保存。冷却列表最多展示 20 项，另记录总数和是否截断。新增日志不保存消息正文、完整请求头、完整错误响应或原始会话标识；日志写入失败不应改变聊天结果。需要重启代理后才会开始生成新事件，旧日志无法补回。
+
 ## 厂商模型名称映射
 
 在管理页的“模型路由”标签中，点击“厂商模型名称映射”打开弹窗，查看已配置的映射，或选择厂商并填写其模型目录中的原始模型 ID 和统一名称，保存后即可按统一名称调用。映射按厂商和原始 ID 精确匹配，区分大小写；没有配置映射时，原始 ID 本身就是统一名称。同名模型自动进入同一个候选组，账号仍须在自己的模型目录中提供对应原始 ID，才能参与分配和切换。WorkBuddy 国内和国际账号分别配置。

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import httpx
+import asyncio
+import json
 import hashlib
 import time
 from fastapi import APIRouter, HTTPException, Request
@@ -10,8 +12,20 @@ from buddy_agent_auth.providers.codebuddy.login_jobs import AccountManagerError
 from codebuddy_proxy import loomy_protocol as protocol
 from codebuddy_proxy.loomy_accounts import LoomyAccounts
 from codebuddy_proxy import traffic
+from codebuddy_proxy.routing_diagnostics import current_trace, error_fields, safe_text
 
 router = APIRouter()
+ERROR_LOG_TIMEOUT = 2
+
+
+async def _error_body(response):
+    payload = bytearray()
+    async for part in response.aiter_bytes():
+        remaining = 8192 - len(payload)
+        payload.extend(part[:remaining])
+        if len(part) > remaining:
+            return payload, True
+    return payload, False
 
 
 def get_accounts(request):
@@ -82,6 +96,8 @@ async def forward_loomy(body, accounts, account_id=None):
 
 
 async def _send_loomy(body, account):
+    trace = current_trace.get()
+    started = time.monotonic()
     if body.get('stream') and 'stream_options' not in body:
         body = {**body, 'stream_options': {'include_usage': True}}
     await traffic.observe_request(body)
@@ -89,14 +105,48 @@ async def _send_loomy(body, account):
     try:
         response = await client.send(client.build_request('POST', protocol.API_URL + '/chat/completions',
                                       headers=protocol.model_headers(account['session']), json=body), stream=True)
-    except httpx.HTTPError:
+    except httpx.HTTPError as exc:
         await client.aclose()
+        if trace is not None:
+            trace.emit('loomy_upstream_error', stage='connect', provider='loomy',
+                       account_id=account.get('id') or account.get('uid'), upstream_model=body.get('model'),
+                       error_type=type(exc).__name__, elapsed_ms=round((time.monotonic()-started)*1000))
         raise HTTPException(502, 'Loomy 上游连接失败') from None
     if response.status_code >= 400:
         status = response.status_code
-        await response.aclose()
-        await client.aclose()
+        try:
+            if trace is not None and trace.logger is not None:
+                payload = bytearray()
+                truncated, read_error = False, None
+                try:
+                    payload, truncated = await asyncio.wait_for(_error_body(response), ERROR_LOG_TIMEOUT)
+                except (httpx.HTTPError, asyncio.TimeoutError) as exc:
+                    read_error = type(exc).__name__
+                try:
+                    detail = json.loads(payload)
+                except (ValueError, UnicodeError, RecursionError):
+                    detail = None
+                secrets = (account.get('session'),)
+                info = error_fields(detail, secrets=secrets)
+                upstream_id = response.headers.get('x-request-id') or response.headers.get('request-id')
+                if upstream_id:
+                    info['upstream_request_id'] = safe_text(upstream_id, 128, secrets)
+                trace.emit('loomy_upstream_error', stage='http_response', provider='loomy',
+                           account_id=account.get('id') or account.get('uid'), upstream_model=body.get('model'),
+                           upstream_status=status, gateway_status=status if status in (401,403,429) else 502,
+                           retry_after=safe_text(response.headers.get('retry-after'), 128, secrets),
+                           error_body_truncated=truncated, error_body_parseable=isinstance(detail, dict),
+                           body_read_error=read_error, elapsed_ms=round((time.monotonic()-started)*1000), **info)
+        finally:
+            await response.aclose()
+            await client.aclose()
         raise HTTPException(status if status in (401, 403, 429) else 502, 'Loomy 上游请求失败')
+    if trace is not None:
+        trace.emit('loomy_upstream_response', provider='loomy', account_id=account.get('id') or account.get('uid'),
+                   upstream_model=safe_text(body.get('model'), 256), upstream_status=response.status_code,
+                   upstream_request_id=safe_text(response.headers.get('x-request-id') or response.headers.get('request-id'), 128, (account.get('session'),)),
+                   retry_after=safe_text(response.headers.get('retry-after'), 128, (account.get('session'),)),
+                   elapsed_ms=round((time.monotonic()-started)*1000))
     if body.get('stream', False):
         async def stream():
             try:
@@ -108,7 +158,6 @@ async def _send_loomy(body, account):
         return StreamingResponse(stream(), media_type='text/event-stream')
     try:
         payload = await response.aread()
-        import json
         return JSONResponse(json.loads(payload))
     except (httpx.HTTPError, ValueError):
         raise HTTPException(502, 'Loomy 上游响应无效') from None

@@ -1,0 +1,72 @@
+"""Small, bounded routing events; never record request bodies or credentials."""
+import contextvars
+import logging
+import os
+import re
+import uuid
+
+
+current_trace = contextvars.ContextVar('routing_diagnostics', default=None)
+
+
+class RouteTrace:
+    def __init__(self, logger=None, **fields):
+        self.logger = logger
+        self.fields = {'routing_request_id': uuid.uuid4().hex, 'pid': os.getpid(), **fields}
+
+    def bind(self, **fields):
+        return RouteTrace(self.logger, **{**self.fields, **fields})
+
+    def emit(self, event, **fields):
+        if self.logger is not None:
+            try:
+                self.logger(event, **{**self.fields, **fields})
+            except Exception:
+                logging.getLogger(__name__).warning('Could not write routing diagnostic')
+
+
+def trace_fields():
+    trace = current_trace.get()
+    return trace.fields if trace is not None else {}
+
+
+def session_hash(body, headers):
+    from codebuddy_proxy.session_routing import session_key, SessionRoutingError
+    try:
+        return session_key(body or {}, headers)
+    except SessionRoutingError:
+        return None
+
+
+def safe_text(value, limit=300, secrets=()):
+    if type(value) not in (str, int, float):
+        return None
+    value = str(value)
+    for secret in secrets:
+        if isinstance(secret, str) and secret:
+            value = value.replace(secret, '[redacted]')
+    value = re.sub(r'(?i)\bBearer\s+[^\s,;"\'}]+', 'Bearer [redacted]', value)
+    value = re.sub(r'(?i)((?:access[_-]?token|refresh[_-]?token|api[_-]?key|authorization|password|session|token)["\']?\s*[:=]\s*["\']?)[^\s,"\'};&]+', r'\1[redacted]', value)
+    value = re.sub(r'\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b', '[redacted]', value)
+    return ' '.join(value.split())[:limit]
+
+
+def error_fields(value, secrets=()):
+    if not isinstance(value, dict):
+        return {}
+    for _ in range(3):
+        nested = value.get('error')
+        if not isinstance(nested, dict):
+            break
+        value = nested
+    fields = {}
+    for dest, keys in [('upstream_code', ('code', 'error_code', 'errorCode')),
+                       ('upstream_error_type', ('type', 'error_type')),
+                       ('upstream_reason', ('message', 'msg', 'reason', 'detail', 'error')),
+                       ('upstream_request_id', ('request_id', 'requestId', 'traceId'))]:
+        for key in keys:
+            text = safe_text(value.get(key), secrets=secrets)
+            if text:
+                fields[dest] = text
+                break
+    return fields

@@ -135,21 +135,38 @@ class FailoverState:
         with self.lock:
             state = self.models.get(key)
             if not state or state['initial'] != self.pair(initial) or state['current'] != pair:
-                return
+                return {'state_update_applied': False, 'state_update_reason': 'selection_changed'}
             if outcome == 'success':
                 state['counts'][pair] = 0
-                return
+                return {'state_update_applied': True, 'failures': 0}
             if outcome not in ('quota', 'auth', 'error'):
-                return
+                return {'state_update_applied': False, 'state_update_reason': 'unhandled_outcome'}
             state['counts'][pair] = state['counts'].get(pair, 0) + 1
             if outcome == 'error' and state['counts'][pair] < 5:
-                return
-            state['failed'][pair] = time.time() + (cooldown if cooldown is not None else 3600 if outcome == 'quota' else 300 if outcome == 'auth' else 60)
+                return {'state_update_applied': True, 'failures': state['counts'][pair], 'blocked_until': None}
+            delay = cooldown if cooldown is not None else 3600 if outcome == 'quota' else 300 if outcome == 'auth' else 60
+            state['failed'][pair] = time.time() + delay
             for option in options:
                 candidate = self.pair(option)
                 if candidate not in state['failed']:
                     state['current'] = candidate
                     break
+            return {'state_update_applied': True, 'failures': state['counts'][pair],
+                    'blocked_until': state['failed'][pair],
+                    'effective_cooldown_seconds': delay,
+                    'next_provider': state['current'][0], 'next_account_id': state['current'][1],
+                    'selection_changed': state['current'] != pair}
+
+    def describe(self, root, model):
+        with self.lock:
+            state = self.models.get((str(root), model))
+            if state is None:
+                return {}
+            return {'cooldowns': [{'provider': p, 'account_id': a, 'blocked_until': until,
+                                   'failures': state['counts'].get((p, a), 0)}
+                                  for (p, a), until in sorted(state['failed'].items())[:20]],
+                    'cooldown_count': len(state['failed']), 'cooldowns_truncated': len(state['failed']) > 20,
+                    'failback_policy': 'retain_current'}
 
     def clear(self, root, model):
         with self.lock:

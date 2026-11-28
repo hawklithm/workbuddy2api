@@ -61,6 +61,7 @@ from codebuddy_proxy.process_diagnostics import ProcessDiagnostics
 from codebuddy_proxy.admin_api import create_admin_router
 from codebuddy_proxy.workbuddy_catalog import WorkBuddyCatalog, TTL_SECONDS as MODEL_CATALOG_TTL
 from codebuddy_proxy import traffic
+from codebuddy_proxy.routing_diagnostics import RouteTrace, current_trace, trace_fields, session_hash, error_fields, safe_text
 
 # 尝试导入高级功能模块（可选）
 try:
@@ -281,6 +282,7 @@ class ProxyState:
                 "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                 "event": event,
                 **self.runtime_info,
+                **trace_fields(),
                 **kwargs,
             }
             self.json_logger.info(json.dumps(record, ensure_ascii=False))
@@ -335,6 +337,22 @@ async def pin_account_at_request_entry(request: Request, call_next):
         return await call_next(request)
     finally:
         _request_state.reset(token)
+
+
+@app.middleware('http')
+async def trace_routed_request(request: Request, call_next):
+    if request.method != 'POST' or request.url.path not in (
+        '/v1/chat/completions', '/v1/responses', '/v1/messages',
+        '/trae/v1/chat/completions', '/loomy/v1/chat/completions',
+    ):
+        return await call_next(request)
+    trace = RouteTrace(getattr(proxy_state, 'write_log', None), method=request.method,
+                       path=request.url.path, session_hash=session_hash({}, request.headers))
+    token = current_trace.set(trace)
+    try:
+        return await call_next(request)
+    finally:
+        current_trace.reset(token)
 
 
 async def install_process_asyncio_diagnostics() -> None:
@@ -445,7 +463,7 @@ def get_account_manager():
     return manager
 
 
-app.include_router(create_admin_router(get_account_manager))
+app.include_router(create_admin_router(get_account_manager, event_logger=lambda event, **fields: get_state().write_log(event, **fields)))
 
 
 # ============================================================================
@@ -1172,11 +1190,31 @@ app.include_router(loomy_gateway_router)
 
 
 async def route_model_chat(body, protocol, original=None):
+    state = get_request_state()
+    trace = (current_trace.get() or RouteTrace(getattr(state, 'write_log', None))).bind(
+        public_model=safe_text(body.get('model'), 256), protocol=protocol,
+        session_hash=session_hash(original if isinstance(original, dict) else body, getattr(state, 'inbound_headers', {})))
+    token = current_trace.set(trace)
+    try:
+        return await _route_model_chat(body, protocol, original)
+    except HTTPException as exc:
+        trace.emit('model_route_failed', http_status=exc.status_code,
+                   gateway_reason=safe_text(exc.detail), **error_fields(exc.detail))
+        raise
+    except Exception as exc:
+        trace.emit('model_route_failed', error_type=type(exc).__name__)
+        raise
+    finally:
+        current_trace.reset(token)
+
+
+async def _route_model_chat(body, protocol, original=None):
     """Pin an explicit target or a model-capable provider's default account."""
     from codebuddy_proxy.model_routing import ModelRouting, RoutingError, provider_defaults, add_loomy_default, get_loomy_accounts, list_candidates, automatic_target, failover_state
     from codebuddy_proxy.model_failover import observe_response, error_outcome, preflight_stream, cooldown_seconds, expose_model
     from codebuddy_proxy.session_routing import SessionRouting, SessionRoutingError, session_key
     state = get_request_state()
+    trace = current_trace.get()
     manager = getattr(state, 'account_runtime', None)
     root = getattr(getattr(manager, 'store', None), 'root', None)
     if root is None:
@@ -1187,8 +1225,11 @@ async def route_model_chat(body, protocol, original=None):
         name = body.get('model')
         routing = ModelRouting(root)
         target = routing.read().get(name) if isinstance(name, str) else None
+        configured_target = target
         auto_switch = routing.read_auto_switch().get(name, False) if isinstance(name, str) else False
         auto_assign = routing.read_auto_assign().get(name, False) if isinstance(name, str) else False
+        trace.emit('model_route_config', configured_target=target, auto_switch=auto_switch,
+                   auto_assign=auto_assign, scope='session' if auto_assign else 'model')
     except (RoutingError, MappingError):
         raise HTTPException(503, '模型路由配置损坏') from None
     if auto_assign:
@@ -1203,7 +1244,7 @@ async def route_model_chat(body, protocol, original=None):
             loomy_accounts = get_loomy_accounts(manager)
             if failed and loomy_accounts is not None:
                 known.update(('loomy', item['id']) for item in (await loomy_accounts.snapshot())['accounts'])
-            session_routes = SessionRouting(root, event_logger=getattr(state, 'write_log', None))
+            session_routes = SessionRouting(root, event_logger=trace.emit)
             target = await asyncio.to_thread(session_routes.resolve, session, name, options, bool(failed), known)
         except SessionRoutingError as exc:
             raise HTTPException(409, str(exc)) from None
@@ -1237,13 +1278,17 @@ async def route_model_chat(body, protocol, original=None):
             if options:
                 available = failover_state.available(root, name, initial, options)
                 if not available:
+                    trace.emit('model_route_unavailable', reason='all_candidates_cooling',
+                               candidate_count=len(options), **failover_state.describe(root, name))
                     raise HTTPException(429, '该模型的候选账号均在冷却中，请稍后重试')
                 if not any(o['provider'] == target['provider'] and o['account_id'] == target['account_id'] for o in available):
                     target = {'provider': available[0]['provider'], 'account_id': available[0]['account_id']}
         except HTTPException:
             raise
-        except Exception:
+        except Exception as exc:
             # Keep the configured target when catalogs are unavailable.
+            trace.emit('model_route_catalog_unavailable', error_type=type(exc).__name__,
+                       effective_auto_switch=False, configured_target=initial)
             auto_switch = False
     attempted = set()
     if mappings and not auto_assign and not options:
@@ -1252,6 +1297,10 @@ async def route_model_chat(body, protocol, original=None):
             options = all_candidates.get(name, [])
         except Exception:
             raise HTTPException(503, '无法确认映射模型的账号目录') from None
+    trace.emit('model_route_selected', configured_target=configured_target, initial_target=initial, selected_target=target,
+               auto_switch=auto_switch, auto_assign=auto_assign, candidate_count=len(options),
+               selection_reason='session_binding' if auto_assign else 'retained_failover_target' if target != initial else 'configured_or_default',
+               **(failover_state.describe(root, name) if auto_switch and not auto_assign else {}))
     while True:
         account_id = target['account_id']
         pair = (target['provider'], account_id)
@@ -1263,19 +1312,31 @@ async def route_model_chat(body, protocol, original=None):
             raise HTTPException(409, '所选账号未确认支持该映射模型')
         upstream_model = candidate.get('upstream_model', name) if candidate else name
         upstream_body = {**body, 'model': upstream_model}
+        attempt_trace = trace.bind(provider=target['provider'], account_id=account_id,
+                                   upstream_model=upstream_model, attempt=len(attempted))
+        attempt_trace.emit('model_route_attempt')
         def record_outcome(outcome, cooldown=None):
             try:
                 from codebuddy_proxy.model_mappings import provider_scope
                 scope = provider_scope(target['provider'], candidate.get('backend') if candidate else None)
                 if ModelMappings(root).read().get(scope, {}) != mappings.get(scope, {}):
+                    attempt_trace.emit('model_account_outcome', outcome=outcome,
+                                       state_update_applied=False, state_update_reason='mapping_changed')
                     return
+                details = {}
                 if auto_assign:
                     session_routes.record(name, target, outcome, auto_switch, session=session, cooldown=cooldown)
                 elif auto_switch:
-                    failover_state.record(root, name, initial, target, options, outcome, cooldown=cooldown)
+                    details = failover_state.record(root, name, initial, target, options, outcome, cooldown=cooldown) or {}
+                attempt_trace.emit('model_account_outcome', outcome=outcome, cooldown_seconds=cooldown,
+                                   auto_switch=auto_switch, auto_assign=auto_assign, **details)
+                if details.get('selection_changed'):
+                    attempt_trace.emit('model_failover_changed', outcome=outcome,
+                                       selection_effect='future_attempts', **details)
             except Exception:
                 logging.getLogger(__name__).warning('Failed to record account availability', exc_info=True)
 
+        attempt_token = current_trace.set(attempt_trace)
         try:
             if target['provider'] == 'workbuddy':
                 try:
@@ -1314,11 +1375,15 @@ async def route_model_chat(body, protocol, original=None):
                 outcome = 'auth'
             elif exc.status_code == 429 and outcome == 'error':
                 outcome = 'quota'
+            attempt_trace.emit('model_route_response', stage='http_exception', http_status=exc.status_code,
+                               outcome=outcome, gateway_reason=safe_text(exc.detail), **error_fields(exc.detail))
             if not auto_switch or outcome not in ('quota', 'auth'):
                 if (auto_switch or auto_assign) and (exc.status_code in (401, 403, 429) or exc.status_code >= 500):
                     record_outcome(outcome)
                 raise
             response = JSONResponse({'error': detail}, status_code=exc.status_code, headers=exc.headers)
+        finally:
+            current_trace.reset(attempt_token)
 
         if auto_switch and isinstance(response, StreamingResponse):
             response = await preflight_stream(response, target['provider'])
@@ -1339,7 +1404,11 @@ async def route_model_chat(body, protocol, original=None):
                 outcome = 'quota'
 
         if auto_switch and outcome in ('quota', 'auth'):
-            record_outcome(outcome, cooldown_seconds(response, error, outcome))
+            from codebuddy_proxy.model_failover import cooldown_details
+            cooldown_info = cooldown_details(response, error, outcome)
+            attempt_trace.emit('model_route_retry_decision', outcome=outcome,
+                               http_status=response.status_code, **error_fields(error), **cooldown_info)
+            record_outcome(outcome, cooldown_info['cooldown_seconds'])
             next_target = None
             if auto_assign:
                 try:
@@ -1351,12 +1420,17 @@ async def route_model_chat(body, protocol, original=None):
                 if available:
                     next_target = {'provider': available[0]['provider'], 'account_id': available[0]['account_id']}
             if next_target is not None:
+                attempt_trace.emit('model_route_fallback', next_provider=next_target['provider'],
+                                   next_account_id=next_target['account_id'], outcome=outcome,
+                                   same_request_retry=True)
                 target = next_target
                 continue
+            attempt_trace.emit('model_route_unavailable', reason='no_remaining_candidate', outcome=outcome)
             return response
 
-        if auto_switch or auto_assign:
-            response = observe_response(response, root, name, initial, target, options, recorder=record_outcome)
+        response = observe_response(response, root, name, initial, target, options,
+                                    recorder=record_outcome if auto_switch or auto_assign else lambda outcome: None,
+                                    trace=attempt_trace)
         response = expose_model(response, upstream_model, name)
         if target['provider'] == 'workbuddy':
             return response

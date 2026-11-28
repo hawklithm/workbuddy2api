@@ -9,6 +9,7 @@ from email.utils import parsedate_to_datetime
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from codebuddy_proxy.model_routing import failover_state
+from codebuddy_proxy.routing_diagnostics import error_fields, safe_text
 
 
 def error_outcome(error, provider=None):
@@ -26,10 +27,15 @@ def error_outcome(error, provider=None):
 
 
 def cooldown_seconds(response, error, outcome):
+    return cooldown_details(response, error, outcome)['cooldown_seconds']
+
+
+def cooldown_details(response, error, outcome):
     if outcome != 'quota':
-        return 300 if outcome == 'auth' else 60
+        return {'cooldown_seconds': 300 if outcome == 'auth' else 60, 'cooldown_source': 'default_' + outcome}
     retry_after = response.headers.get('retry-after', '')
     delay = None
+    source = 'retry_after'
     if retry_after:
         try:
             delay = float(retry_after)
@@ -45,11 +51,14 @@ def cooldown_seconds(response, error, outcome):
             try:
                 zone = timezone(timedelta(hours=int(match.group(2))))
                 delay = datetime.strptime(match.group(1), '%Y-%m-%d %H:%M:%S').replace(tzinfo=zone).timestamp() - time.time()
+                source = 'reset_time'
             except ValueError:
                 pass
     if delay is None or not 0 < delay <= 7 * 86400:
-        return 3600
-    return max(1, int(delay))
+        return {'cooldown_seconds': 3600, 'cooldown_source': 'default_quota',
+                'retry_after': safe_text(retry_after, 128)}
+    return {'cooldown_seconds': max(1, int(delay)), 'cooldown_source': source,
+            'retry_after': safe_text(retry_after, 128)}
 
 
 def expose_model(response, upstream, public):
@@ -162,8 +171,11 @@ async def preflight_stream(response, provider):
     return response
 
 
-def observe_response(response, root, model, initial, target, options, recorder=None):
-    def record(outcome):
+def observe_response(response, root, model, initial, target, options, recorder=None, trace=None):
+    def record(outcome, error=None, stage='completed', error_type=None):
+        if trace is not None:
+            trace.emit('model_route_response', outcome=outcome, stage=stage,
+                       http_status=response.status_code, error_type=error_type, **error_fields(error))
         if recorder is not None:
             recorder(outcome)
         else:
@@ -174,6 +186,7 @@ def observe_response(response, root, model, initial, target, options, recorder=N
         if status < 400:
             record('success')
         else:
+            error = None
             try:
                 data = json.loads(response.body)
                 error = data.get('error', data.get('detail', {}))
@@ -183,7 +196,10 @@ def observe_response(response, root, model, initial, target, options, recorder=N
             except (ValueError, TypeError, AttributeError):
                 outcome = 'error'
             if outcome == 'quota' or status in (401, 403, 429) or status >= 500:
-                record(outcome)
+                record(outcome, error=error, stage='http_response')
+            elif trace is not None:
+                trace.emit('model_route_response', outcome=outcome, stage='http_response',
+                           http_status=status, state_update_skipped='non_switchable_status', **error_fields(error))
         return response
 
     original = response.body_iterator
@@ -214,13 +230,18 @@ def observe_response(response, root, model, initial, target, options, recorder=N
                             if outcome != 'quota':
                                 outcome = found
                             if not recorded:
-                                record(outcome)
+                                record(outcome, error=error, stage='sse_error')
                                 recorded = True
                 yield raw
             completed = True
-        except Exception:
+        except Exception as exc:
             if not recorded:
-                record('error')
+                record('error', stage='stream_exception', error_type=type(exc).__name__)
+            raise
+        except BaseException as exc:
+            if trace is not None:
+                trace.emit('model_route_response', outcome='cancelled', stage='stream_cancelled',
+                           error_type=type(exc).__name__)
             raise
         finally:
             if completed and not recorded:
