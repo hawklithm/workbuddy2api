@@ -1,8 +1,9 @@
-"""Sample Windows hardware once and derive per-call registration metadata."""
+"""Sample desktop hardware once and derive per-call registration metadata."""
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field, replace
 import ctypes
+import glob
 import json
 import platform
 import secrets
@@ -13,6 +14,28 @@ import subprocess
 import uuid
 
 from .client_metadata import device_model, os_metadata
+
+# The registration and activation endpoints define os=Windows and reject other
+# platforms, so a POSIX host reports the desktop client's OS identity. Its
+# hardware identifiers (UUID, serial, MAC) are still the real local ones.
+_POSIX_OS_NAME = "windows"
+_POSIX_OS_VERSION = "Windows 11 Pro"
+_POSIX_OS_RELEASE = "10.0.22631"
+
+# sysfs and procfs equivalents of the registry values the Windows path reads.
+_POSIX_DMI_PRODUCT_UUID = "/sys/class/dmi/id/product_uuid"
+_POSIX_MACHINE_ID = "/etc/machine-id"
+_POSIX_DMI_SYS_VENDOR = "/sys/class/dmi/id/sys_vendor"
+_POSIX_CPUINFO = "/proc/cpuinfo"
+
+
+def _read_text(path: str) -> str:
+    """Read a small sysfs/procfs file, returning an empty string when absent."""
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            return handle.read().strip()
+    except OSError:
+        return ""
 
 
 def registry_text(path: str, name: str) -> str:
@@ -28,10 +51,18 @@ def registry_text(path: str, name: str) -> str:
 
 
 def manufacturer() -> str:
+    if platform.system() != "Windows":
+        return _read_text(_POSIX_DMI_SYS_VENDOR)
     return registry_text(r"HARDWARE\DESCRIPTION\System\BIOS", "SystemManufacturer")
 
 
 def cpu_brand() -> str:
+    if platform.system() != "Windows":
+        for line in _read_text(_POSIX_CPUINFO).splitlines():
+            key, _, value = line.partition(":")
+            if key.strip() == "model name":
+                return value.strip()
+        return ""
     return registry_text(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString")
 
 
@@ -89,10 +120,32 @@ def _wmi_uuid() -> str | None:
         return None
 
 
+def _posix_uuid() -> str:
+    """Derive a stable host UUID from DMI, machine-id, then the hostname.
+
+    Mirrors the native SMBIOS contract: the value is a formatted UUID and the
+    all-zero and all-ones sentinels are not identity.
+    """
+    import hashlib
+    for path in (_POSIX_DMI_PRODUCT_UUID, _POSIX_MACHINE_ID):
+        value = _read_text(path)
+        if not value:
+            continue
+        try:
+            parsed = uuid.UUID(value)
+        except ValueError:
+            parsed = uuid.UUID(hashlib.sha256(value.encode("utf-8")).hexdigest()[:32])
+        if parsed.int not in (0, (1 << 128) - 1):
+            return str(parsed).upper()
+    digest = hashlib.sha256(platform.node().encode("utf-8")).hexdigest()
+    return str(uuid.UUID(digest[:32])).upper()
+
+
 def device_uuids() -> tuple[str, str]:
     """Registration UUID may use WMI; localDeviceId keeps DeviceInfo's UUID."""
     if platform.system() != "Windows":
-        raise ValueError("standalone device registration currently supports Windows hardware only")
+        value = _posix_uuid()
+        return value, value
     try:
         local = _smbios_uuid()
     except (OSError, ValueError):
@@ -184,10 +237,20 @@ def _os_disk_number() -> int:
         kernel.CloseHandle(handle)
 
 
+def _posix_disk_serial() -> str:
+    """Return the first non-empty block-device serial, matching the Windows pick."""
+    for path in (sorted(glob.glob("/sys/block/*/device/serial"))
+                 + sorted(glob.glob("/sys/block/*/serial"))):
+        value = _read_text(path)
+        if value:
+            return value
+    return ""
+
+
 def disk_serial() -> str:
     """Enumerate up to ten disks; prefer disk 0, OS disk, then first valid disk."""
     if platform.system() != "Windows":
-        return ""
+        return _posix_disk_serial()
     serials = {index: _disk_serial_from_drive(index) for index in range(_disk_count())}
     if serials.get(0):
         return serials[0]
@@ -221,10 +284,28 @@ def _write_mac_cache(value: str) -> None:
         pass  # Native also continues with the sampled address if caching fails.
 
 
+def _posix_mac_address() -> str:
+    """Pick the first real unicast adapter address, formatted like the native path."""
+    for path in sorted(glob.glob("/sys/class/net/*/address")):
+        value = _read_text(path)
+        parts = value.split(":")
+        if len(parts) != 6 or any(len(part) != 2 for part in parts):
+            continue
+        try:
+            if int(parts[0], 16) & 1:  # multicast and broadcast addresses are not identity
+                continue
+        except ValueError:
+            continue
+        if not any(part.strip("0") for part in parts):
+            continue
+        return "-".join(part.upper() for part in parts)
+    return ""
+
+
 def mac_address() -> str:
     """Native HKCU cache first, then adapters; persist a real sampled address."""
     if platform.system() != "Windows":
-        return ""
+        return _posix_mac_address()
     cached = _read_mac_cache()
     if cached:
         return cached
@@ -374,9 +455,18 @@ class Hardware:
         global _baseline
         with _baseline_lock:
             if _baseline is None:
-                name, version = os_metadata()
                 registration_uuid, local_uuid = device_uuids()
-                _baseline = cls(registration_uuid, disk_serial(), device_model(), manufacturer(), cpu_brand(),
-                                name, version, platform.version() if name == "windows" else platform.release(),
-                                mac_address(), local_uuid)
+                if platform.system() != "Windows":
+                    # The endpoints declare os=Windows, so reporting a POSIX
+                    # kernel beside it reads as a forged client and the
+                    # activation step refuses the device. Only the OS triple is
+                    # replaced; identifiers stay the local ones.
+                    _baseline = cls(registration_uuid, disk_serial(), device_model(), manufacturer(), cpu_brand(),
+                                    _POSIX_OS_NAME, _POSIX_OS_VERSION, _POSIX_OS_RELEASE,
+                                    mac_address(), local_uuid)
+                else:
+                    name, version = os_metadata()
+                    _baseline = cls(registration_uuid, disk_serial(), device_model(), manufacturer(), cpu_brand(),
+                                    name, version, platform.version() if name == "windows" else platform.release(),
+                                    mac_address(), local_uuid)
             return _baseline
