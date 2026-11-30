@@ -37,7 +37,3 @@ codebuddy_proxy = ["models_config.*.json", "admin.html", "default_prompt.md", "t
 dev = [
     "pytest>=7.4.0",
 ]
-
-[tool.uv.sources]
-buddy-agent-auth = { path = "packages/buddy-agent-auth" }
-buddy-agent-checkin = { path = "../dailycheckin-publish" }

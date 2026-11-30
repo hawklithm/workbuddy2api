@@ -32,6 +32,12 @@ jobs:
       - name: Verify protocol adapters and safe tool pairing
         run: |
           python -m pytest -q \
+            test_qoder_provider.py \
+            test_qoder_integration.py \
+            test_qoder_responses_compat.py \
+            test_cooldown_status.py \
+            test_traffic.py \
+            test_usage_history.py \
             test_anthropic_tool_pairing.py \
             test_responses_tool_pairing.py \
             test_responses_context_compat.py \
