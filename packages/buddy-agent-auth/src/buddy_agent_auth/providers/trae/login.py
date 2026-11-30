@@ -34,7 +34,7 @@ import threading
 import time
 import uuid
 import webbrowser
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
@@ -45,7 +45,7 @@ from cryptography.hazmat.primitives import serialization
 
 from .auth import DEFAULT_CLIENT_ID, TraeAuth
 from .client_metadata import client_version, device_model, installed_client, os_metadata
-from .device_hardware import Hardware, manufacturer, cpu_brand
+from .device_hardware import Hardware, manufacturer, cpu_brand, legacy_posix_uuid
 from .login_identity import IdentityStore, atomic_json
 from .aha_device_service import AhaDeviceService
 
@@ -128,6 +128,9 @@ class TraeLoginFlow:
         elif self.identity.registered:
             # Existing installations must keep the hardware that registered them.
             hardware = Hardware.read()
+            legacy_uuid = legacy_posix_uuid()
+            if legacy_uuid and legacy_uuid == self.identity.hardware_uuid and hardware.pc_uuid != legacy_uuid:
+                hardware = replace(hardware, pc_uuid=legacy_uuid, local_device_id=legacy_uuid)
         else:
             hardware = Hardware.allocate()
             atomic_json(profile_path, asdict(hardware))

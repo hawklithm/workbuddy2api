@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass, field, replace
 import ctypes
 import glob
 import json
+import os
 import platform
 import secrets
 import string
@@ -34,7 +35,7 @@ def _read_text(path: str) -> str:
     try:
         with open(path, "r", encoding="utf-8") as handle:
             return handle.read().strip()
-    except OSError:
+    except (OSError, UnicodeError):
         return ""
 
 
@@ -134,11 +135,29 @@ def _posix_uuid() -> str:
         try:
             parsed = uuid.UUID(value)
         except ValueError:
-            parsed = uuid.UUID(hashlib.sha256(value.encode("utf-8")).hexdigest()[:32])
+            continue
         if parsed.int not in (0, (1 << 128) - 1):
             return str(parsed).upper()
     digest = hashlib.sha256(platform.node().encode("utf-8")).hexdigest()
     return str(uuid.UUID(digest[:32])).upper()
+
+
+def legacy_posix_uuid() -> str | None:
+    """Recognize the former hashed-invalid UUID for an already registered device."""
+    if platform.system() == "Windows":
+        return None
+    import hashlib
+    for path in (_POSIX_DMI_PRODUCT_UUID, _POSIX_MACHINE_ID):
+        value = _read_text(path)
+        if not value:
+            continue
+        try:
+            parsed = uuid.UUID(value)
+        except ValueError:
+            return str(uuid.UUID(hashlib.sha256(value.encode("utf-8")).hexdigest()[:32])).upper()
+        if parsed.int not in (0, (1 << 128) - 1):
+            return None
+    return None
 
 
 def device_uuids() -> tuple[str, str]:
@@ -287,14 +306,13 @@ def _write_mac_cache(value: str) -> None:
 def _posix_mac_address() -> str:
     """Pick the first real unicast adapter address, formatted like the native path."""
     for path in sorted(glob.glob("/sys/class/net/*/address")):
+        if not os.path.isdir(os.path.join(os.path.dirname(path), "device")):
+            continue
         value = _read_text(path)
         parts = value.split(":")
-        if len(parts) != 6 or any(len(part) != 2 for part in parts):
+        if len(parts) != 6 or any(len(part) != 2 or any(c not in string.hexdigits for c in part) for part in parts):
             continue
-        try:
-            if int(parts[0], 16) & 1:  # multicast and broadcast addresses are not identity
-                continue
-        except ValueError:
+        if int(parts[0], 16) & 1:  # multicast and broadcast addresses are not identity
             continue
         if not any(part.strip("0") for part in parts):
             continue
