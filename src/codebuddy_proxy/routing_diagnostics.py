@@ -1,5 +1,6 @@
 """Small, bounded routing events; never record request bodies or credentials."""
 import contextvars
+import json
 import logging
 import os
 import re
@@ -54,19 +55,31 @@ def safe_text(value, limit=300, secrets=()):
 def error_fields(value, secrets=()):
     if not isinstance(value, dict):
         return {}
-    for _ in range(3):
-        nested = value.get('error')
-        if not isinstance(nested, dict):
+    fields = {}
+    for _ in range(8):
+        for dest, keys in [('upstream_code', ('code', 'error_code', 'errorCode')),
+                           ('upstream_error_type', ('type', 'error_type')),
+                           ('upstream_reason', ('message', 'msg', 'reason', 'detail', 'error')),
+                           ('upstream_request_id', ('request_id', 'requestId', 'traceId'))]:
+            for key in keys:
+                text = safe_text(value.get(key), secrets=secrets)
+                if text:
+                    fields[dest] = text
+                    break
+        nested = next((value[key] for key in ('error','data','detail') if isinstance(value.get(key),dict)),None)
+        if nested is None:
+            for key in ('message','msg','detail','error'):
+                encoded = value.get(key)
+                if not isinstance(encoded,str) or len(encoded)>8192 or not encoded.lstrip().startswith('{'):
+                    continue
+                try:
+                    decoded = json.loads(encoded)
+                except (ValueError,RecursionError):
+                    continue
+                if isinstance(decoded,dict):
+                    nested = decoded
+                    break
+        if nested is None:
             break
         value = nested
-    fields = {}
-    for dest, keys in [('upstream_code', ('code', 'error_code', 'errorCode')),
-                       ('upstream_error_type', ('type', 'error_type')),
-                       ('upstream_reason', ('message', 'msg', 'reason', 'detail', 'error')),
-                       ('upstream_request_id', ('request_id', 'requestId', 'traceId'))]:
-        for key in keys:
-            text = safe_text(value.get(key), secrets=secrets)
-            if text:
-                fields[dest] = text
-                break
     return fields

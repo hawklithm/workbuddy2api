@@ -88,6 +88,7 @@ def test_responses_text_and_tools_contract(fixed_clock_and_id):
         "created_at": 1710000000,
         "status": "completed",
         "usage": {"input_tokens": 11, "output_tokens": 7, "total_tokens": 18,
+                  "input_tokens_details": {"cached_tokens": 0},
                   "output_tokens_details": {"reasoning_tokens": 0}},
         "output": [{
             "type": "message",

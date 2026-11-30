@@ -40,7 +40,7 @@ def validate_rules(rules):
         if not isinstance(rid, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', rid) or rid in ids:
             raise PolicyError('规则 ID 无效或重复')
         ids.add(rid)
-        if rule['provider'] not in ('workbuddy','trae','loomy') or rule['kind'] not in KINDS or rule['on_exhausted'] not in ('return_error','switch'):
+        if rule['provider'] not in ('workbuddy','trae','loomy','qoder-cn','qoder-global') or rule['kind'] not in KINDS or rule['on_exhausted'] not in ('return_error','switch'):
             raise PolicyError('供应商、业务类型或处理动作无效')
         if type(rule['enabled']) is not bool or type(rule['check_balance']) is not bool:
             raise PolicyError('策略开关必须是布尔值')
@@ -103,6 +103,7 @@ class Failure:
     error_type: str | None = None
     message: str = 'Upstream request failed'
     retry_after: str | None = None
+    request_id: str | None = None
 
     @classmethod
     def build(cls, status, error, headers=None, transport_status=None):
@@ -115,7 +116,7 @@ class Failure:
             logical = 429 if code == '429' or kind in ('rate_limit_error','insufficient_quota') else 401 if kind=='authentication_error' else 503 if kind in ('overloaded_error','server_busy') else 502
         return cls(logical, status if transport_status is None else transport_status, code, kind,
                    fields.get('upstream_reason') or 'Upstream request failed',
-                   safe_text((headers or {}).get('retry-after'),128))
+                   safe_text((headers or {}).get('retry-after'),128),fields.get('upstream_request_id'))
 
     @classmethod
     def from_exception(cls, exc):
@@ -144,6 +145,8 @@ class Failure:
         result = {'message':self.message,'type':self.error_type or 'upstream_error'}
         if self.code is not None:
             result['code'] = self.code
+        if self.request_id is not None:
+            result['request_id'] = self.request_id
         return result
 
     def delay_hint(self):
@@ -171,8 +174,8 @@ def confirmed_kind(provider, failure):
     kind, text = (failure.error_type or '').lower(), failure.message.lower()
     if failure.status == 401 or (provider == 'workbuddy' and failure.code == '11140') or kind == 'authentication_error':
         return 'auth'
-    if ((provider == 'trae' and failure.code == '4008') or kind == 'insufficient_quota'
-            or any(word in text for word in ('余额不足','积分不足','额度耗尽','额度已用完','usage quota exhausted','credits exhausted','insufficient balance'))):
+    if ((provider == 'trae' and failure.code == '4008') or (provider == 'workbuddy' and failure.code == '14018') or kind == 'insufficient_quota'
+            or any(word in text for word in ('余额不足','积分不足','额度耗尽','额度已用完','额度已用尽','usage quota exhausted','credits exhausted','insufficient balance'))):
         return 'quota'
     return None
 
@@ -222,6 +225,14 @@ class PolicyRuntime:
         if gate is not None:
             gate['probe'] = False
 
+    def model_status(self, root, revision):
+        loop = id(asyncio.get_running_loop())
+        now, wall = self.clock(),time.time()
+        return [{'provider':key[3],'account_id':key[4],'upstream_model':key[5],
+                 'blocked_until':wall+gate['until']-now,'failures':0,'reason':gate['rule']['kind'],
+                 'rule_id':gate['rule']['id'],'probing':gate['probe']}
+                for key,gate in tuple(self.gates.items()) if key[:3]==(loop,str(root),revision)]
+
     async def balance(self, key, fetch):
         now = self.clock()
         entry = self.balances.get(key)
@@ -249,6 +260,12 @@ runtime = PolicyRuntime()
 
 
 async def fetch_balance(manager, target):
+    if target['provider'].startswith('qoder-'):
+        from codebuddy_proxy.model_routing import get_qoder_accounts
+        result = await get_qoder_accounts(manager, target['provider'][6:]).operate(target['account_id'], 'credits')
+        if result['status'] not in ('ok', 'partial'):
+            raise ValueError('Qoder balance is unavailable')
+        return {**result, 'partial': result['status'] == 'partial'}
     if target['provider']=='loomy':
         from codebuddy_proxy.model_routing import get_loomy_accounts
         return await get_loomy_accounts(manager).credits(target['account_id'])

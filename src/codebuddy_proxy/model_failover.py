@@ -15,15 +15,38 @@ from codebuddy_proxy.routing_diagnostics import error_fields, safe_text
 def error_outcome(error, provider=None):
     if not isinstance(error, dict):
         return 'error'
-    code = error.get('code')
-    text = ' '.join(str(error.get(key, '')) for key in ('type', 'message')).lower()
+    fields = error_fields(error)
+    code = fields.get('upstream_code')
+    text = ' '.join(fields.get(key,'') for key in ('upstream_error_type','upstream_reason')).lower()
+    if provider in ('qoder-cn', 'qoder-global'):
+        if str(code) == '10605' or 'rate_limit_error' in text:
+            return 'temporary'
+        if 'authentication_error' in text:
+            return 'auth'
     if ((provider == 'trae' and str(code) in ('4008', '1005'))
-            or (provider == 'workbuddy' and str(code) == '6004')
-            or any(word in text for word in ('insufficient_quota', 'quota exceeded', 'credits exhausted', '余额不足', '额度耗尽', '积分不足', '超出频率限制'))):
+            or (provider == 'workbuddy' and str(code) in ('6004','14018'))
+            or any(word in text for word in ('insufficient_quota', 'quota exceeded', 'credits exhausted', '余额不足', '额度耗尽', '额度已用尽', '额度已用完', '积分不足', '超出频率限制'))):
         return 'quota'
     if provider == 'workbuddy' and str(code) == '11140':
         return 'auth'
     return 'error'
+
+
+def no_candidate_response(response, attempted_count, candidate_count, reason):
+    from codebuddy_proxy.provider_policies import Failure
+    failure = Failure.from_response(response)
+    if failure is None:
+        return response
+    upstream = failure.error()
+    error = {**upstream,'message':f'自动切换已尝试 {attempted_count} 个账号，当前没有可用候选。{reason}。最后上游错误：{failure.message}'}
+    headers = {key:value for key,value in response.headers.items() if key!='content-length'}
+    payload = {'error':error,'routing':{'reason':'no_remaining_candidate','attempted_count':attempted_count,
+               'candidate_count':candidate_count,'detail':reason,'upstream_error':upstream}}
+    original = json.loads(response.body)
+    if isinstance(original,dict) and original.get('type') == 'error':
+        payload['type'] = 'error'
+    return JSONResponse(payload,
+                        status_code=response.status_code,headers=headers,background=response.background)
 
 
 def cooldown_seconds(response, error, outcome):
@@ -31,6 +54,12 @@ def cooldown_seconds(response, error, outcome):
 
 
 def cooldown_details(response, error, outcome):
+    if outcome == 'temporary':
+        try:
+            delay = float(response.headers.get('retry-after', 10))
+        except ValueError:
+            delay = 10
+        return {'cooldown_seconds': max(10, min(delay, 86400)), 'cooldown_source': 'temporary_retry_after'}
     if outcome != 'quota':
         return {'cooldown_seconds': 300 if outcome == 'auth' else 60, 'cooldown_source': 'default_' + outcome}
     retry_after = response.headers.get('retry-after', '')
@@ -143,13 +172,13 @@ async def preflight_stream(response, provider, policy_matcher=None, only_policy=
                     from codebuddy_proxy.provider_policies import Failure
                     policy_failure = Failure.build(response.status_code,error,response.headers)
                     rule = policy_matcher(provider,policy_failure)
-                if rule is not None or (not only_policy and outcome in ('quota', 'auth')):
+                if rule is not None or (not only_policy and outcome in ('quota', 'auth', 'temporary')):
                     await iterator.aclose()
                     if rule is not None:
                         return policy_failure.response()
                     retry_after = response.headers.get('retry-after')
                     headers = {'Retry-After': retry_after} if retry_after else None
-                    return JSONResponse({'error': error}, status_code=429 if outcome == 'quota' else 403, headers=headers)
+                    return JSONResponse({'error': error}, status_code=429 if outcome in ('quota', 'temporary') else 403, headers=headers)
                 if error:
                     commit = True
                     break

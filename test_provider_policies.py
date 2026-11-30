@@ -47,6 +47,24 @@ def test_matching_preserves_confirmed_errors_and_supports_precise_overrides():
     assert match_rule(doc,'loomy',Failure.build(429,{'code':'custom','type':'insufficient_quota'}))['id']=='specific'
 
 
+@pytest.mark.parametrize('wrapped',[False,True])
+def test_workbuddy_nested_quota_code_and_request_id_are_preserved(wrapped):
+    from codebuddy_proxy.model_failover import error_outcome
+    from codebuddy_proxy.routing_diagnostics import error_fields
+    raw={'error':{'data':{'code':14018,'msg':'额度已用尽 token=private-secret','requestId':'upstream-14018'}}}
+    source={'type':'upstream_error','code':429,'message':json.dumps(raw,ensure_ascii=False)} if wrapped else raw
+    failure=Failure.build(429,source)
+    assert failure.code=='14018' and failure.request_id=='upstream-14018'
+    assert '额度已用尽' in failure.message and 'private-secret' not in failure.message
+    assert error_outcome(source,'workbuddy')=='quota'
+    assert match_rule(document(provider='workbuddy'),'workbuddy',failure) is None
+    precise=document(provider='workbuddy',match={'business_code':'14018','http_status':429})
+    assert match_rule(precise,'workbuddy',failure)['id']=='loomy-429'
+    assert error_fields({'error':{'message':'{invalid json'}})['upstream_reason']=='{invalid json'
+    oversized={'error':{'message':'{"code":14018,"msg":"'+'x'*9000+'"}'}}
+    assert 'upstream_code' not in error_fields(oversized)
+
+
 @pytest.mark.parametrize('remaining',[100,0,None])
 def test_bounded_retries_balance_unknown_or_zero_never_mean_exhaustion(tmp_path,remaining):
     async def run():

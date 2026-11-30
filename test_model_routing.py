@@ -749,6 +749,45 @@ def test_all_candidates_cool_then_retry_after_expiry(tmp_path, monkeypatch):
     asyncio.run(run())
 
 
+def test_exhausted_candidates_report_switch_attempts_and_real_last_error(tmp_path,monkeypatch):
+    import json
+    from fastapi.responses import JSONResponse
+    import codebuddy_proxy.__main__ as proxy
+    import codebuddy_proxy.model_routing as routing
+    from codebuddy_proxy.session_routing import SessionRouting,session_key
+    lm={'provider':'loomy','account_id':'lm'}
+    trae=[{'provider':'trae','account_id':f'tr{i}'} for i in range(4)]
+    wb=[{'provider':'workbuddy','account_id':f'wb{i}'} for i in range(4)]
+    options=[lm,*trae,*wb];config=ModelRouting(tmp_path)
+    config.set('m',lm);config.set_auto_assign('m',True);config.set_auto_switch('m',True);config.set_switch_order('m',options)
+    sessions=SessionRouting(tmp_path);session=session_key({'session_id':'s'},{})
+    sessions.resolve(session,'m',[lm])
+    for target in [lm,trae[1],wb[1],wb[2]]:sessions.record('m',target,'quota',True)
+    sessions.set_assignment_excluded('m','workbuddy','wb3',True)
+    manager=SimpleNamespace(store=SimpleNamespace(root=tmp_path));calls=[];events=[]
+    async def candidates(*args,**kwargs):return {'m':options},0
+    async def dispatch(body,protocol,original,state,manager,target):
+        calls.append(target)
+        if target['provider']=='trae':error={'code':4008,'type':'rate_limit_error','message':'Your requests have exceeded the quota.'}
+        else:error={'type':'upstream_error','code':429,'message':json.dumps({'error':{'data':{'code':14018,'msg':'额度已用尽','requestId':'real-request'}}})}
+        return JSONResponse({'error':error},status_code=429)
+    monkeypatch.setattr(routing,'list_candidates',candidates);monkeypatch.setattr(proxy,'_dispatch_routed_attempt',dispatch)
+    async def run():
+        token=proxy._request_state.set(SimpleNamespace(account_runtime=manager,inbound_headers={},write_log=lambda event,**fields:events.append({'event':event,**fields})))
+        try:response=await proxy.route_model_chat({'model':'m','session_id':'s'},'openai')
+        finally:proxy._request_state.reset(token)
+        assert response.status_code==429
+        result=json.loads(response.body)
+        assert result['error']['code']=='14018' and result['error']['request_id']=='real-request'
+        assert '已尝试 4 个账号' in result['error']['message'] and '额度已用尽' in result['error']['message']
+        assert result['routing']['attempted_count']==4 and result['routing']['candidate_count']==9
+        assert result['routing']['reason']=='no_remaining_candidate' and result['routing']['upstream_error']['message']=='额度已用尽'
+    asyncio.run(run())
+    assert calls==[trae[0],trae[2],trae[3],wb[0]]
+    unavailable=next(e for e in events if e['event']=='model_route_unavailable')
+    assert unavailable['attempted_count']==4 and unavailable['candidate_count']==9
+
+
 def test_route_does_not_replay_stream_after_content(tmp_path, monkeypatch):
     from fastapi.responses import StreamingResponse, JSONResponse
     import codebuddy_proxy.__main__ as proxy

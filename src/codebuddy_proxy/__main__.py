@@ -427,6 +427,29 @@ app.router.add_event_handler("startup", start_trae_checkin)
 app.router.add_event_handler("shutdown", close_trae_checkin)
 
 
+async def start_qoder_services():
+    if not isinstance(proxy_state, ProxyState) or proxy_state.account_manager is None:
+        return
+    from codebuddy_proxy.model_routing import get_qoder_accounts
+    for region in ('cn', 'global'):
+        accounts = get_qoder_accounts(proxy_state.account_manager, region)
+        accounts.configure_logging(proxy_state.log_checkin)
+        await accounts.start()
+
+
+async def close_qoder_services():
+    if not isinstance(proxy_state, ProxyState) or proxy_state.account_manager is None:
+        return
+    for attr in ('qoder_accounts', 'qoder_global_accounts'):
+        accounts = getattr(proxy_state.account_manager, attr, None)
+        if accounts is not None:
+            await accounts.close()
+
+
+app.router.add_event_handler('startup', start_qoder_services)
+app.router.add_event_handler('shutdown', close_qoder_services)
+
+
 async def close_account_manager() -> None:
     if isinstance(proxy_state, ProxyState) and proxy_state.account_manager is not None:
         trae_accounts = getattr(proxy_state.account_manager, "trae_accounts", None)
@@ -1100,7 +1123,7 @@ async def list_models(refresh: bool = False):
             target = automatic_target(name, candidates)
             chosen = next(option for option in options if option['provider'] == target['provider'] and option['account_id'] == target['account_id'])
             entry = chosen['metadata']
-            if target['provider'] in ('trae', 'loomy'):
+            if target['provider'] in ('trae', 'loomy', 'qoder-cn', 'qoder-global'):
                 entry = model_to_codex_format({'id': name, 'name': entry.get('display_name') or name,
                                                'vendor': target['provider'], 'max_input': entry.get('context_length')})
             else:
@@ -1119,6 +1142,10 @@ async def list_models(refresh: bool = False):
                 exists = manager.has_account(target['account_id'])
             elif target['provider'] == 'trae':
                 exists = trae is not None and any(a['id'] == target['account_id'] for a in trae.snapshot()['accounts'])
+            elif target['provider'].startswith('qoder-'):
+                from codebuddy_proxy.model_routing import get_qoder_accounts
+                accounts = get_qoder_accounts(manager, target['provider'][6:])
+                exists = any(a['id'] == target['account_id'] for a in (await accounts.snapshot())['accounts'])
             else:
                 loomy = get_loomy_accounts(manager)
                 exists = loomy is not None and any(a['id'] == target['account_id'] for a in (await loomy.snapshot())['accounts'])
@@ -1235,6 +1262,13 @@ async def _dispatch_routed_attempt(upstream_body, protocol, original, state, man
             if not any(item['id'] == account_id for item in accounts._records()):
                 raise HTTPException(409, '模型路由指向的 Trae 账号不可用')
         response = await forward_trae(upstream_body, accounts, account_id)
+    elif target['provider'].startswith('qoder-'):
+        from codebuddy_proxy.model_routing import get_qoder_accounts
+        from codebuddy_proxy.qoder_gateway import forward_qoder
+        accounts = get_qoder_accounts(manager, target['provider'][6:])
+        context = SessionContext.from_request(original if isinstance(original, dict) else upstream_body,
+                                              getattr(state, 'inbound_headers', {}), upstream_body)
+        response = await forward_qoder({**upstream_body, 'session_id': context.conversation_id}, accounts, account_id)
     else:
         from codebuddy_proxy.loomy_gateway import forward_loomy
         accounts = get_loomy_accounts(manager)
@@ -1287,6 +1321,12 @@ async def _route_model_chat(body, protocol, original=None):
             loomy_accounts = get_loomy_accounts(manager)
             if failed and loomy_accounts is not None:
                 known.update(('loomy', item['id']) for item in (await loomy_accounts.snapshot())['accounts'])
+            if failed:
+                from codebuddy_proxy.model_routing import get_qoder_accounts
+                for region in ('cn', 'global'):
+                    accounts = get_qoder_accounts(manager, region, create=False)
+                    if accounts is not None:
+                        known.update(('qoder-' + region, item['id']) for item in (await accounts.snapshot())['accounts'])
             session_routes = SessionRouting(root, event_logger=trace.emit)
             target = await asyncio.to_thread(session_routes.resolve, session, name, options, bool(failed), known,
                                              switch_order=switch_priority)
@@ -1440,12 +1480,13 @@ async def _route_model_chat(body, protocol, original=None):
                                http_status=response.status_code, **error_fields(error), **cooldown_info)
             record_outcome(outcome, cooldown_info['cooldown_seconds'])
             next_target = None
+            unavailable_reason = '候选账号已尝试或处于冷却中'
             if auto_assign:
                 try:
                     next_target = await asyncio.to_thread(session_routes.resolve, session, name, options, bool(failed), known, attempted,
                                                           switch_order=switch_priority)
-                except SessionRoutingError:
-                    pass
+                except SessionRoutingError as exc:
+                    unavailable_reason = str(exc)
             else:
                 available = failover_state.available(root, name, initial, options, attempted)
                 if available:
@@ -1456,8 +1497,10 @@ async def _route_model_chat(body, protocol, original=None):
                                    same_request_retry=True)
                 target = next_target
                 continue
-            attempt_trace.emit('model_route_unavailable', reason='no_remaining_candidate', outcome=outcome)
-            return response
+            attempt_trace.emit('model_route_unavailable', reason='no_remaining_candidate', outcome=outcome,
+                               attempted_count=len(attempted),candidate_count=len(options),unavailable_reason=unavailable_reason)
+            from codebuddy_proxy.model_failover import no_candidate_response
+            return no_candidate_response(response,len(attempted),len(options),unavailable_reason)
 
         response = observe_response(response, root, name, initial, target, options,
                                     recorder=record_outcome if auto_switch or auto_assign else lambda outcome: None,
@@ -1804,6 +1847,10 @@ async def _forward_chat_once_impl(body, protocol, original, state):
                     "message": str(error_message)[:1000],
                     "code": upstream_code or upstream_response.status_code,
                 }
+                fields = error_fields(error_json)
+                for source,dest in (('upstream_code','code'),('upstream_error_type','type'),('upstream_reason','message'),('upstream_request_id','request_id')):
+                    if source in fields:
+                        error_info[dest] = fields[source]
                 error_payload = (
                     {"type": "error", "error": error_info}
                     if protocol == "anthropic" else {"error": error_info}

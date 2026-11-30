@@ -14,7 +14,7 @@ from codebuddy_proxy.local_tokens import count_request, count_text
 
 
 class TrafficMeter:
-    def __init__(self, clock=time.time, window=120, history=None):
+    def __init__(self, clock=time.time, window=120, history=None, account_window=300):
         self.clock, self.window = clock, window
         self.started_at = clock()
         self.lock = threading.RLock()
@@ -25,6 +25,25 @@ class TrafficMeter:
         self.sources = {'upstream': 0, 'estimated': 0, 'mixed': 0}
         self.decode_seconds = self.decode_tokens = 0
         self.history = history
+        self.account_window = account_window
+        self.recent_accounts = {}
+        self.account_order = {}
+
+    def prune_accounts(self, now):
+        self.recent_accounts = {key:value for key,value in self.recent_accounts.items()
+                                if value['last_token_at'] >= now-self.account_window}
+        present = {key[:2] for key in self.recent_accounts} | {(a.provider,a.account_id) for a in self.active.values()}
+        self.account_order = {key:None for key in self.account_order if key in present}
+
+    def retain_account(self, activity):
+        if activity.last_token_at is None or not any(activity.counts):
+            return
+        key = (activity.provider,activity.account_id,activity.model,activity.source())
+        previous = self.recent_accounts.get(key,{})
+        self.recent_accounts[key] = {
+            'last_token_at':max(previous.get('last_token_at',0),activity.last_token_at),
+            'last_output_at':max(previous.get('last_output_at') or 0,activity.last_output_at or 0) or None,
+        }
 
     def add(self, second, direction, count):
         cutoff = int(self.clock()) - self.window
@@ -39,7 +58,9 @@ class TrafficMeter:
     def start(self, provider, account_id, model):
         activity = Activity(self, provider, account_id, model)
         with self.lock:
+            self.prune_accounts(self.clock())
             self.active[activity.id] = activity
+            self.account_order.setdefault((activity.provider,activity.account_id),None)
         return activity
 
     def snapshot(self):
@@ -48,29 +69,48 @@ class TrafficMeter:
             second = int(now)
             self.buckets = {s: v for s, v in self.buckets.items() if s >= second - self.window}
             groups = {}
+            def group(provider, account):
+                return groups.setdefault((provider,account),{
+                    'provider':provider,'account_id':account,'requests':0,'models':{},'recent_models':set(),
+                    'started_at':None,'last_output_at':None,'active_last_output_at':None,'last_token_at':None,'sources':set(),
+                })
+            def latest(row, field, value):
+                if value is not None:
+                    row[field] = max(row[field] if row[field] is not None else value,value)
             sources = dict(self.sources)
             for activity in self.active.values():
                 activity.flush(before=second)
                 activity.prune()
                 source = activity.source()
                 sources[source] += 1
-                key = (activity.provider, activity.account_id)
-                row = groups.setdefault(key, {
-                    'provider': activity.provider, 'account_id': activity.account_id,
-                    'requests': 0, 'models': {}, 'started_at': activity.started_at,
-                    'last_output_at': None,
-                    'usage_source': source,
-                })
+                row = group(activity.provider,activity.account_id)
                 row['requests'] += 1
-                if row['usage_source'] != source:
-                    row['usage_source'] = 'mixed'
+                row['sources'].add(source)
                 row['models'][activity.model] = row['models'].get(activity.model, 0) + 1
-                row['started_at'] = min(row['started_at'], activity.started_at)
-                if activity.last_output_at is not None:
-                    row['last_output_at'] = max(row['last_output_at'] or 0, activity.last_output_at)
+                row['recent_models'].add(activity.model)
+                row['started_at'] = min(row['started_at'] if row['started_at'] is not None else activity.started_at, activity.started_at)
+                for field in ('last_token_at','last_output_at'):
+                    latest(row,field,getattr(activity,field))
+                latest(row,'active_last_output_at',activity.last_output_at)
+            self.prune_accounts(now)
+            for (provider,account,model,source),recent in self.recent_accounts.items():
+                row = group(provider,account)
+                row['recent_models'].add(model); row['sources'].add(source)
+                for field in ('last_token_at','last_output_at'):
+                    latest(row,field,recent[field])
+            accounts = []
+            for key in self.account_order:
+                if key not in groups:
+                    continue
+                row = groups[key]
+                provenance = row.pop('sources')
+                row['usage_source'] = next(iter(provenance)) if len(provenance)==1 else 'mixed'
+                row['recent_models'] = sorted(row['recent_models'])
+                accounts.append(row)
             return {
                 'server_time': now, 'started_at': self.started_at, 'pid': os.getpid(),
-                'active_requests': len(self.active), 'accounts': list(groups.values()),
+                'active_requests': len(self.active), 'active_accounts':sum(a['requests']>0 for a in accounts),
+                'account_window_seconds':self.account_window,'accounts':accounts,
                 'completed_requests': self.completed, 'excluded_nontext_parts': self.excluded_nontext_parts,
                 'tokens': dict(zip(('input_tokens', 'output_tokens', 'total_tokens'), self.totals)),
                 'usage_sources': sources, 'tokenizer': 'cl100k_base',
@@ -90,6 +130,7 @@ class Activity:
         self.provider, self.account_id, self.model = provider, account_id or 'unmanaged', str(model or 'auto')
         self.started_at = meter.clock()
         self.last_output_at = None
+        self.last_token_at = None
         self.first_output_at = None
         self.parts = {}
         self.pending_second = None
@@ -122,6 +163,8 @@ class Activity:
     def usage(self, direction, value):
         """Replace the estimated prefix with cumulative reported usage, never add both."""
         self.prune()
+        if value>0 and (self.reported[direction] is None or value>self.reported[direction]):
+            self.last_token_at = self.meter.clock()
         previous = self.counts[direction]
         ledger = self.ledger[direction]
         if previous > 0:
@@ -151,6 +194,8 @@ class Activity:
         with self.meter.lock:
             if self.id in self.meter.active:
                 self.add_local(int(self.meter.clock()), 0, count)
+                if count>0:
+                    self.last_token_at = self.meter.clock()
                 self.meter.excluded_nontext_parts += excluded
 
     def flush(self, before=None):
@@ -166,6 +211,7 @@ class Activity:
             self.pending_second = int(now)
             self.parts.setdefault(key, []).append(text)
             self.last_output_at = now
+            self.last_token_at = now
             if self.first_output_at is None:
                 self.first_output_at = now
 
@@ -226,6 +272,8 @@ class Activity:
         with self.meter.lock:
             self.flush()
             if self.meter.active.pop(self.id, None) is not None:
+                self.meter.retain_account(self)
+                self.meter.prune_accounts(self.meter.clock())
                 completed = True
                 self.tool_names.clear()
                 self.meter.completed += 1
@@ -282,7 +330,7 @@ async def track(provider, account_id, model, call):
         current_activity.reset(token)
     if not isinstance(response, StreamingResponse):
         # WorkBuddy and Trae are measured before aggregation/protocol conversion.
-        if provider == 'loomy' and isinstance(response, JSONResponse):
+        if provider in ('loomy', 'qoder-cn', 'qoder-global') and isinstance(response, JSONResponse):
             try:
                 activity.feed(json.loads(response.body))
             except ValueError:
@@ -303,7 +351,7 @@ async def track(provider, account_id, model, call):
                     break
                 finally:
                     current_activity.reset(token)
-                if provider == 'loomy':
+                if provider in ('loomy', 'qoder-cn', 'qoder-global'):
                     pending += decoder.decode(raw) if isinstance(raw, bytes) else raw
                     lines = pending.split('\n')
                     pending = lines.pop()
@@ -317,7 +365,7 @@ async def track(provider, account_id, model, call):
                     if len(pending) > 1024 * 1024:
                         pending = ''
                 yield raw
-            if provider == 'loomy' and pending.startswith('data:'):
+            if provider in ('loomy', 'qoder-cn', 'qoder-global') and pending.startswith('data:'):
                 try:
                     activity.feed(json.loads(pending[5:] + decoder.decode(b'', final=True)))
                 except ValueError:

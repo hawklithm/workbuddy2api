@@ -54,6 +54,7 @@ build/
 !docs/session-account-routing.md
 !docs/loomy-integration.md
 !docs/proxy-overview.md
+!docs/qoder-provider-integration.md
 
 # VS Code 扩展文件
 *.vsix

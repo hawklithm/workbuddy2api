@@ -101,9 +101,10 @@ class Element {
       this.className = [...classes].join(' ');
     }};
   }
-  append(...nodes) { this.children.push(...nodes); }
-  prepend(node) { this.children.unshift(node); }
-  replaceChildren(...nodes) { this.children = [...nodes]; }
+  append(...nodes) { for(const node of nodes){if(node&&typeof node==='object'){node.remove?.();node.parentNode=this;}this.children.push(node);} }
+  prepend(node) { if(node&&typeof node==='object'){node.remove?.();node.parentNode=this;}this.children.unshift(node); }
+  replaceChildren(...nodes) { for(const node of this.children)if(node&&typeof node==='object')node.parentNode=null;this.children=[];this.append(...nodes); }
+  remove() { if(this.parentNode){this.parentNode.children=this.parentNode.children.filter(n=>n!==this);this.parentNode=null;} }
   showModal() { this.open = true; }
   close() { this.open = false; }
   addEventListener(name, fn) { (this.listeners[name] ||= []).push(fn); }
@@ -152,13 +153,14 @@ function makePageElements() {
     'accounts-tab', 'routing-tab', 'accounts-panel', 'routing-panel', 'routing-refresh', 'routing-status', 'routing-list', 'routing-default-account', 'routing-default-trae',
     'switch-order-popover', 'switch-order-title', 'switch-order-close', 'switch-order-list', 'switch-order-status', 'switch-order-save', 'switch-order-reset',
     'mapping-open', 'mapping-dialog', 'mapping-close', 'mapping-scope', 'mapping-upstream', 'mapping-name', 'mapping-save', 'mapping-status', 'mapping-list',
+    'cooldown-dialog','cooldown-title','cooldown-close','cooldown-refresh','cooldown-status','cooldown-catalog','cooldown-list',
     'policy-open','policy-dialog','policy-close','policy-reload','policy-add','policy-delete','policy-defaults','policy-status','policy-select','policy-fields',
     'policy-id','policy-provider','policy-http','policy-code','policy-type','policy-kind','policy-enabled','policy-balance','policy-retry','policy-respect','policy-interval','policy-max-retries','policy-budget','policy-action','policy-save','policy-preview',
     'policy-test-provider','policy-test-http','policy-test-code','policy-test-type','policy-test-message','policy-test-after','policy-preview-result',
     'overview-tab', 'overview-panel', 'overview-status', 'overview-account-count', 'overview-request-count', 'overview-input-count', 'overview-output-count', 'overview-excluded', 'overview-speed', 'overview-source',
     'overview-live-tab', 'overview-live-panel', 'overview-history-tab', 'overview-history-panel',
     'history-provider', 'history-source', 'history-start', 'history-end', 'history-refresh', 'history-status', 'history-coverage',
-    'history-input', 'history-output', 'history-cache', 'history-total', 'history-empty', 'history-chart', 'history-records', 'history-accounts', 'history-models', 'history-sources',
+    'history-input', 'history-output', 'history-cache', 'history-total', 'history-empty', 'history-chart', 'history-records', 'history-accounts', 'history-models', 'history-sources','history-merge-note','history-cache-status',
     'overview-chart', 'overview-chart-grid', 'overview-chart-axis', 'overview-chart-path', 'overview-chart-input', 'overview-chart-max', 'overview-chart-input-max', 'overview-chart-input-zero', 'overview-chart-start', 'overview-chart-end', 'overview-accounts'
   ];
   const elements = Object.fromEntries(ids.map((id) => [id, new Element(
@@ -314,6 +316,49 @@ function startPage(document, window, fetch, clock = Date) {
 }
 
 async function flush() { await new Promise((resolve) => setImmediate(resolve)); }
+
+async function verifyCooldownDetails() {
+  const elements=makePageElements(),document=makeDocument(elements),timers=makeTimers(),{window}=makeWindow(timers);
+  let fail=false,pending=null,late=false,calls=0,ready=false;
+  const snapshot=model=>({model,server_time:1000,catalog_at:999,catalog_failed:0,accounts:[{
+    provider:'loomy',account_id:'lm',label:'<img src=x onerror=alert(1)>',backend:'loomy',upstream_model:'vendor',status:ready?'ready':'excluded',
+    can_attempt:ready,cooling:!ready,probing:false,excluded:!ready,exclusion_active:!ready,
+    sources:[{source:'session',enabled:true,active:!ready,blocked_until:ready?999:1060,remaining_seconds:ready?0:60,failures:5,reason:'errors'}]
+  }]});
+  async function fetch(url,opts={}) {
+    if(url.includes('/model-routing/cooldowns?')) {
+      calls++; assert.equal(opts.method,'GET');assert.equal(opts.headers.get('X-Account-Manager'),null);
+      if(late){late=false;return new Promise(resolve=>pending=resolve);}
+      if(fail)return jsonResponse({detail:'local state unavailable'},false,500);
+      return jsonResponse(snapshot(url.includes('model=n')?'n':'m'));
+    }
+    if(url.endsWith('/model-routing'))return jsonResponse({models:{m:[],n:[]},routes:{}});
+    if(url.endsWith('/accounts'))return jsonResponse(snapshotFixture([]));
+    if(url.endsWith('/settings'))return jsonResponse(settingsFixture());
+    return jsonResponse({});
+  }
+  startPage(document,window,fetch);await flushMany();await elements['routing-tab'].dispatch('click');await flushMany();
+  const button=model=>walk(elements['routing-list']).find(n=>n.getAttribute('aria-label')===`${model} 账号冷却详情`);
+  const polling=()=>[...timers.timeouts.entries()].filter(([,row])=>row.fn.name==='loadCooldowns');
+  await button('m').dispatch('click');await flushMany();
+  assert.equal(elements['cooldown-dialog'].open,true);assert.equal(calls,1);
+  assert.match(walk(elements['cooldown-list']).map(n=>n.textContent).join(' '),/已排除/);
+  assert.ok(walk(elements['cooldown-list']).some(n=>n.textContent.includes('<img src=x')),'account label must stay plain text');
+  assert.equal(walk(elements['cooldown-list']).some(n=>n.tagName==='IMG'),false);
+  ready=true;const [id,row]=polling()[0];timers.timeouts.delete(id);await row.fn();
+  assert.match(walk(elements['cooldown-list']).map(n=>n.textContent).join(' '),/可尝试/);
+  fail=true;await elements['cooldown-refresh'].dispatch('click');
+  assert.match(elements['cooldown-status'].textContent,/上次状态/);assert.equal(elements['cooldown-list'].children.length,1);
+  fail=false;document.hidden=true;await document.dispatch('visibilitychange');assert.equal(polling().length,0);
+  document.hidden=false;await document.dispatch('visibilitychange');await flushMany();assert.equal(polling().length,1);
+  late=true;const oldRequest=elements['cooldown-refresh'].dispatch('click');await flushMany();
+  await elements['cooldown-close'].dispatch('click');assert.equal(polling().length,0);
+  await button('n').dispatch('click');await flushMany();pending(jsonResponse(snapshot('m')));await oldRequest;
+  assert.match(elements['cooldown-title'].textContent,/^n ·/,'late response cannot replace a different model');
+  elements['language-select'].value='en';await elements['language-select'].dispatch('change');
+  assert.match(elements['cooldown-title'].textContent,/Account cooldowns/);
+  await elements['cooldown-dialog'].dispatch('cancel');assert.equal(elements['cooldown-dialog'].open,false);assert.equal(polling().length,0);
+}
 
 async function verifyProviderPolicies() {
   const elements=makePageElements(), document=makeDocument(elements), {window}=makeWindow(makeTimers());
@@ -1532,6 +1577,30 @@ async function verifyModelMappingControls() {
   assert.equal(elements['mapping-dialog'].open, false);
 }
 
+async function verifyRecentOverviewRows() {
+  const elements=makePageElements(),document=makeDocument(elements),timers=makeTimers(),{window}=makeWindow(timers);
+  let rows=[{provider:'trae',account_id:'one',requests:1,models:{m:1},recent_models:['m'],started_at:100,last_token_at:100,last_output_at:100,active_last_output_at:100,usage_source:'upstream'}];
+  async function fetch(url) {
+    if(url.endsWith('/overview'))return jsonResponse({pid:42,server_time:110,active_requests:rows.reduce((n,r)=>n+r.requests,0),active_accounts:rows.filter(r=>r.requests>0).length,excluded_nontext_parts:0,tokens:{input_tokens:3,output_tokens:1},usage_sources:{upstream:1,estimated:0,mixed:0},average_output_tps:null,series:[],accounts:rows});
+    if(url.endsWith('/accounts'))return jsonResponse(snapshotFixture([]));
+    if(url.endsWith('/settings'))return jsonResponse(settingsFixture());return jsonResponse({});
+  }
+  startPage(document,window,fetch);await flushMany();await elements['overview-tab'].dispatch('click');await flushMany();
+  const original=elements['overview-accounts'].children[0];
+  const poll=async()=>{const timer=[...timers.timeouts.values()].filter(t=>t.delay===1000).at(-1);await timer.fn();await flushMany();};
+  rows=[{...rows[0],requests:0,models:{},recent_models:['m','constructor'],started_at:null,active_last_output_at:null}];await poll();
+  assert.equal(elements['overview-accounts'].children[0],original,'idle account must retain the same DOM row');
+  assert.equal(elements['overview-account-count'].textContent,0);
+  assert.ok(walk(original).some(n=>n.textContent==='暂无进行中请求'));
+  assert.ok(walk(original).some(n=>n.textContent==='近期有用量'));
+  assert.ok(walk(original).some(n=>n.textContent==='m · constructor'));
+  rows=[{...rows[0],requests:1,models:{m:1},started_at:110,active_last_output_at:null}];await poll();
+  assert.equal(elements['overview-accounts'].children[0],original);
+  assert.ok(walk(original).some(n=>n.textContent==='等待输出'),'past output must not mark a new request as receiving');
+  rows=[];await poll();await poll();
+  assert.equal(elements['overview-accounts'].children.length,1,'empty placeholder must not accumulate on every refresh');
+}
+
 async function verifyOverviewPolling() {
   const elements = makePageElements(), document = makeDocument(elements), timers = makeTimers(), {window} = makeWindow(timers);
   let reads = 0, pending = null;
@@ -1614,6 +1683,32 @@ async function verifySwitchOrderPopover() {
   fail=false;await elements['switch-order-reset'].dispatch('click');assert.deepEqual(keys(),['lm','a','b']);
   await elements['switch-order-save'].dispatch('click');await flushMany();assert.deepEqual(writes.at(-1).order,[]);
   await elements['accounts-tab'].dispatch('click');assert.equal(elements['switch-order-popover'].hidden,true);
+}
+
+async function verifyAllHistorySources() {
+  const elements=makePageElements(),document=makeDocument(elements),timers=makeTimers(),{window}=makeWindow(timers);const urls=[];
+  const totals=n=>({input_tokens:n,output_tokens:0,cache_write_tokens:0,total_tokens:n,records:1,estimated_records:0,incomplete_records:0});
+  const sources=[{id:'proxy-trae',provider:'trae',kind:'proxy',status:'ok',coverage_start:'2026-11-20',coverage_end:'2026-11-20',range_tokens:200},
+    {id:'.workbuddy',provider:'workbuddy',kind:'client',status:'ok',coverage_start:'2026-11-19',coverage_end:'2026-11-20',range_tokens:100}];
+  async function fetch(url) {
+    if(url.includes('/overview/history?')){
+      urls.push(url);const q=new URL(url,'http://localhost').searchParams,source=q.get('source')||'all',provider=q.get('provider');
+      const all=source==='all',amount=provider||!all?200:300;
+      return jsonResponse({start:'2026-11-19',end:'2026-11-20',source,sources,included_sources:provider?['proxy-trae']:sources.map(s=>s.id),potential_overlap:all&&!provider,cache_hit:true,cache_ttl_seconds:30,cache_expires_at:9999,totals:totals(amount),series:[],models:[],accounts:[{provider:'trae',account_id:'unknown',...totals(amount)}]});
+    }
+    if(url.endsWith('/accounts'))return jsonResponse(snapshotFixture([]));if(url.endsWith('/settings'))return jsonResponse(settingsFixture());return jsonResponse({});
+  }
+  startPage(document,window,fetch);await flushMany();await elements['overview-tab'].dispatch('click');await elements['overview-history-tab'].dispatch('click');await flushMany();
+  assert.equal(elements['history-source'].children[0].value,'all');assert.equal(elements['history-source'].value,'all');
+  assert.equal(elements['history-total'].textContent,'300');assert.equal(elements['history-merge-note'].hidden,false);
+  assert.match(elements['history-coverage'].textContent,/合并 2/);assert.match(elements['history-cache-status'].textContent,/30 秒/);
+  await elements['history-refresh'].dispatch('click');await flushMany();assert.ok(urls.at(-1).includes('refresh=true'));
+  elements['history-provider'].value='trae';await elements['history-provider'].dispatch('change');await flushMany();
+  assert.equal(elements['history-total'].textContent,'200');assert.equal(elements['history-source'].value,'all');assert.equal(elements['history-source'].children.length,2);
+  elements['history-source'].value='proxy-trae';await elements['history-source'].dispatch('change');await flushMany();
+  assert.equal(elements['history-merge-note'].hidden,true);assert.ok(urls.at(-1).includes('source=proxy-trae'));
+  elements['language-select'].value='en';await elements['language-select'].dispatch('change');
+  assert.equal(elements['history-source'].children[0].textContent,'All sources');assert.match(elements['history-status'].textContent,/Updated/);
 }
 
 async function verifyHistoryOverview() {
@@ -1772,6 +1867,51 @@ async function verifyLoomyStatusFeedback() {
   assert.equal(first().find(node => node.textContent === '查询每日积分状态').disabled, false);
 }
 
+async function verifyQoderProviderControls() {
+  const elements = makePageElements(), document = makeDocument(elements), {window} = makeWindow(makeTimers());
+  document.body = new Element('body');
+  let credits = null, checkin = null, active = null;
+  const settings = {auto_checkin_enabled:false, keepalive_enabled:true}, calls = [];
+  async function fetch(url) {
+    if (url.endsWith('/accounts')) return jsonResponse(snapshotFixture([]));
+    if (url.endsWith('/settings')) return jsonResponse(settingsFixture());
+    return jsonResponse({});
+  }
+  fetch.qoder = async (url, options = {}) => {
+    calls.push({url, method:options.method || 'GET'});
+    if (url.endsWith('/qoder/accounts')) return jsonResponse({accounts:[],settings});
+    if (url.endsWith('/qoder-global/accounts')) return jsonResponse({accounts:[{id:'qg',uid:'u',nickname:'Qoder provider',credits,checkin}],settings,active_account_id:active,logs:[{timestamp:1,operation:'checkin',status:'unavailable',message:'当前无每日活动'}]});
+    if (url.endsWith('/credits')) {
+      credits = {status:'ok',remaining:100,total:700,used:600,checked_at:Date.now()/1000,buckets:[{kind:'addOnQuota',remaining:100,total:700}]};
+      return jsonResponse(credits);
+    }
+    if (url.endsWith('/checkin-status')) {
+      checkin = {status:'unavailable',message:'当前无每日活动',checked_at:Date.now()/1000,next_available_at:Date.now()/1000+3600};
+      return jsonResponse(checkin);
+    }
+    if (url.endsWith('/models')) return jsonResponse({data:[{id:'qfmodel',display_name:'Qoder model'}],source:'live'});
+    assert.equal(options.headers.get('X-Account-Manager'),'1');
+    if (url.endsWith('/settings')) Object.assign(settings,JSON.parse(options.body));
+    if (url.endsWith('/active')) active='qg';
+    return jsonResponse({ok:true});
+  };
+  startPage(document,window,fetch); await flushMany(15);
+  const nodes = () => walk(elements['qoder-list']);
+  assert.ok(nodes().some(n=>n.textContent.includes('剩余 100 / 总计 700')));
+  assert.ok(nodes().some(n=>n.textContent==='当前无每日活动'));
+  const automatic = nodes().find(n=>n.tagName==='LABEL' && walk(n).some(c=>c.textContent.includes('自动签到')));
+  const checkbox = walk(automatic).find(n=>n.tagName==='INPUT');
+  checkbox.checked=true; await checkbox.dispatch('change'); assert.equal(settings.auto_checkin_enabled,true);
+  await nodes().find(n=>n.textContent==='设为默认').dispatch('click'); await flushMany();
+  assert.equal(active,'qg');
+  await nodes().find(n=>n.textContent==='查看模型').dispatch('click'); await flushMany();
+  assert.ok(nodes().some(n=>n.textContent==='Qoder model (qfmodel)'));
+  await nodes().filter(n=>n.textContent==='运行记录')[1].dispatch('click');
+  assert.ok(walk(document.body).some(n=>n.tagName==='DIALOG' && n.open));
+  assert.ok(walk(document.body).some(n=>n.textContent.includes('当前无每日活动')));
+  assert.ok(!calls.some(c=>c.method==='POST' && c.url.endsWith('/checkin')));
+}
+
 async function verifyQoderGlobalControls() {
   const elements = makePageElements(), document = makeDocument(elements), {window, popup} = makeWindow(makeTimers());
   const calls = [];
@@ -1846,13 +1986,17 @@ async function verifyCatTravelControls() {
 
 (async () => {
   await verifyOverviewPolling();
+  await verifyRecentOverviewRows();
+  await verifyAllHistorySources();
   await verifySwitchOrderPopover();
   await verifyProviderPolicies();
+  await verifyCooldownDetails();
   await verifyHistoryOverview();
   await verifyModelMappingControls();
   await verifyLoomyLoginDialog();
   await verifyLoomyStatusFeedback();
   await verifyQoderGlobalControls();
+  await verifyQoderProviderControls();
   await verifyCatTravelControls();
   await verifyModelRoutingTab();
   await verifyUnifiedAddDialog();

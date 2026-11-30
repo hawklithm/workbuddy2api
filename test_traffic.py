@@ -55,6 +55,59 @@ def test_same_account_concurrency_and_no_usage_dependency(meter):
     assert 'requests_without_usage' not in meter.snapshot()
 
 
+def test_account_retention_is_five_minutes_from_last_token_not_completion_or_poll():
+    now=[1000.0];value=traffic.TrafficMeter(clock=lambda:now[0])
+    a=value.start('loomy','one','m');a.request(5,0)
+    now[0]=1002;a.feed({'choices':[{'delta':{'content':'hello'}}]})
+    now[0]=1005;a.finish()
+    data=value.snapshot();assert data['active_requests']==data['active_accounts']==0
+    assert data['accounts'][0]['requests']==0 and data['accounts'][0]['last_token_at']==1002
+    assert data['accounts'][0]['recent_models']==['m'] and data['accounts'][0]['models']=={}
+    now[0]=1302;assert len(value.snapshot()['accounts'])==1
+    now[0]=1302.1;assert value.snapshot()['accounts']==[]
+    assert len(value.snapshot()['series'])==120 and value.recent_accounts=={} and value.account_order=={}
+
+
+def test_account_continuity_order_provider_identity_and_metadata_only():
+    now=[1000.0];value=traffic.TrafficMeter(clock=lambda:now[0])
+    a=value.start('trae','same','old');a.request(3,0);a.finish()
+    b=value.start('loomy','same','other');b.request(4,0);b.finish()
+    now[0]=1100;c=value.start('trae','same','new');c.request(5,0)
+    data=value.snapshot()
+    assert [(r['provider'],r['account_id']) for r in data['accounts']]==[('trae','same'),('loomy','same')]
+    assert data['active_accounts']==1 and data['active_requests']==1
+    assert data['accounts'][0]['recent_models']==['new','old']
+    assert data['accounts'][0]['models']=={'new':1}
+    c.finish();now[0]=1301;data=value.snapshot()
+    assert len(data['accounts'])==1 and data['accounts'][0]['recent_models']==['new']
+    assert all(set(record)=={'last_token_at','last_output_at'} for record in value.recent_accounts.values())
+
+
+def test_usage_heartbeats_zero_correction_and_long_wait_do_not_extend_retention():
+    now=[1000.0];value=traffic.TrafficMeter(clock=lambda:now[0])
+    a=value.start('trae','one','m');a.feed({'usage':{'input_tokens':5,'output_tokens':2}})
+    now[0]=1200;a.feed({'usage':{'input_tokens':5,'output_tokens':2}});a.finish()
+    assert value.snapshot()['accounts'][0]['last_token_at']==1000
+    now[0]=1301;assert value.snapshot()['accounts']==[]
+    zero=value.start('trae','zero','m');zero.request(10,0)
+    zero.feed({'usage':{'input_tokens':0,'output_tokens':0}});zero.finish()
+    assert value.snapshot()['accounts']==[]
+    pending=value.start('loomy','pending','m')
+    now[0]=2000;assert value.snapshot()['accounts'][0]['requests']==1
+    pending.finish();assert value.snapshot()['accounts']==[]
+    old=value.start('trae','old','m');old.request(10,0)
+    now[0]=2400;assert value.snapshot()['accounts'][0]['requests']==1
+    old.finish();assert value.snapshot()['accounts']==[]
+
+
+def test_positive_usage_growth_renews_account_window():
+    now=[1000.0];value=traffic.TrafficMeter(clock=lambda:now[0])
+    a=value.start('trae','one','m');a.feed({'usage':{'input_tokens':5,'output_tokens':2}})
+    now[0]=1200;a.feed({'usage':{'input_tokens':5,'output_tokens':4}});a.finish()
+    now[0]=1400;assert value.snapshot()['accounts'][0]['last_token_at']==1200
+    now[0]=1501;assert value.snapshot()['accounts']==[]
+
+
 @pytest.mark.parametrize('provider', ['trae', 'loomy', 'workbuddy'])
 def test_stream_lifecycle_cross_task_and_cancel(meter, provider):
     closed = []

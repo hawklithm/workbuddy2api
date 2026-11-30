@@ -20,7 +20,7 @@ def validate_switch_order(model, order):
     seen = set()
     for target in order:
         if (not isinstance(target, dict) or set(target) != {'provider', 'account_id'}
-                or target.get('provider') not in ('workbuddy', 'trae', 'loomy')
+                or target.get('provider') not in ('workbuddy', 'trae', 'loomy', 'qoder-cn', 'qoder-global')
                 or not isinstance(target.get('account_id'), str)
                 or not 0 < len(target['account_id']) <= 256):
             raise RoutingError('模型切换顺序无效')
@@ -52,7 +52,7 @@ class ModelRouting:
                 routes = value['routes']
                 for model, target in routes.items():
                     if (not isinstance(model, str) or not model.strip() or not isinstance(target, dict)
-                            or target.get('provider') not in ('workbuddy', 'trae', 'loomy')
+                            or target.get('provider') not in ('workbuddy', 'trae', 'loomy', 'qoder-cn', 'qoder-global')
                             or not isinstance(target.get('account_id'), str) or not target['account_id']):
                         raise ValueError()
                 return routes
@@ -171,12 +171,13 @@ class FailoverState:
         with self.lock:
             state = self.models.get(key)
             if state is None or state['initial'] != initial_pair:
-                state = {'initial': initial_pair, 'current': initial_pair, 'failed': {}, 'counts': {}}
+                state = {'initial': initial_pair, 'current': initial_pair, 'failed': {}, 'counts': {}, 'reasons':{}}
                 self.models[key] = state
             now = time.time()
             for pair, until in state['failed'].items():
                 if until <= now:
                     state['counts'].pop(pair, None)
+                    state.get('reasons',{}).pop(pair,None)
             state['failed'] = {pair: until for pair, until in state['failed'].items() if until > now}
             if state['current'] not in eligible:
                 state['current'] = initial_pair if initial_pair in eligible else next(
@@ -198,6 +199,7 @@ class FailoverState:
             if outcome not in ('quota', 'auth', 'error', 'temporary'):
                 return {'state_update_applied': False, 'state_update_reason': 'unhandled_outcome'}
             state['counts'][pair] = state['counts'].get(pair, 0) + 1
+            state.setdefault('reasons',{})[pair] = 'errors' if outcome=='error' else outcome
             if outcome == 'error' and state['counts'][pair] < 5:
                 return {'state_update_applied': True, 'failures': state['counts'][pair], 'blocked_until': None}
             delay = cooldown if cooldown is not None else 3600 if outcome == 'quota' else 300 if outcome == 'auth' else 10 if outcome == 'temporary' else 60
@@ -228,6 +230,15 @@ class FailoverState:
         with self.lock:
             self.models.pop((str(root), model), None)
 
+    def model_status(self, root, model):
+        with self.lock:
+            state = self.models.get((str(root),model))
+            if state is None:
+                return []
+            return [{'provider':p,'account_id':a,'blocked_until':state['failed'].get((p,a),0),
+                     'failures':state['counts'].get((p,a),0),'reason':state.get('reasons',{}).get((p,a))}
+                    for p,a in state['failed'].keys() | state['counts'].keys()]
+
     def invalidate_accounts(self, root, models, pairs):
         with self.lock:
             for model in models:
@@ -237,6 +248,7 @@ class FailoverState:
                 for pair in pairs:
                     state['failed'].pop(pair, None)
                     state['counts'].pop(pair, None)
+                    state.get('reasons',{}).pop(pair,None)
 
     def available(self, root, model, initial, options, attempted=()):
         self.choose(root, model, initial, options)
@@ -266,7 +278,28 @@ async def add_loomy_default(manager, defaults):
     accounts = (await loomy.snapshot())['accounts'] if loomy is not None else []
     if len(accounts) == 1:
         defaults['loomy'] = accounts[0]['id']
+    for region in ('cn', 'global'):
+        qoder = get_qoder_accounts(manager, region, create=False)
+        if qoder is not None:
+            snapshot = await qoder.snapshot()
+            records = snapshot['accounts']
+            if records:
+                defaults['qoder-' + region] = snapshot.get('active_account_id') or records[0]['id']
     return defaults
+
+
+def get_qoder_accounts(manager, region, create=True):
+    attr = 'qoder_accounts' if region == 'cn' else 'qoder_global_accounts'
+    accounts = getattr(manager, attr, None)
+    if accounts is None and (create or (Path(manager.store.root) / ('qoder-' + region) / 'accounts.json').exists()):
+        from codebuddy_proxy.qoder_accounts import QoderAccounts
+        from contextlib import nullcontext
+        with getattr(manager, '_lock', nullcontext()):
+            accounts = getattr(manager, attr, None)
+            if accounts is None:
+                accounts = QoderAccounts(manager.store.root, region)
+                setattr(manager, attr, accounts)
+    return accounts
 
 
 def provider_defaults(manager, pinned_client=None):
@@ -313,7 +346,18 @@ async def list_candidates(app, manager, refresh=False, defaults=None, include_me
         from codebuddy_proxy.loomy_gateway import routing_models_for_account
         result = await routing_models_for_account(loomy, record['id'], refresh)
         return record, 'loomy', result.get('data', []), 'live'
-    results = await asyncio.gather(*(wb(r) for r in work), *(tr(r) for r in trae_records), *(lm(r) for r in loomy_records), return_exceptions=True)
+    qoder_calls = []
+    for region in ('cn', 'global'):
+        accounts = get_qoder_accounts(manager, region, create=False)
+        if accounts is None:
+            continue
+        records = (await accounts.snapshot())['accounts']
+        async def qd(record, accounts=accounts, region=region):
+            from codebuddy_proxy.qoder_gateway import models_for_account
+            result = await models_for_account(accounts, record['id'], refresh)
+            return record, 'qoder-' + region, result['data'], 'live'
+        qoder_calls.extend(qd(r) for r in records if defaults is None or r['id'] == defaults.get('qoder-' + region))
+    results = await asyncio.gather(*(wb(r) for r in work), *(tr(r) for r in trae_records), *(lm(r) for r in loomy_records), *qoder_calls, return_exceptions=True)
     models, failed = {}, 0
     for result in results:
         if isinstance(result, BaseException) or result is None:
@@ -332,7 +376,7 @@ async def list_candidates(app, manager, refresh=False, defaults=None, include_me
             options = models.setdefault(model, [])
             target = {'provider': provider, 'account_id': record['id'],
                       'label': record.get('nickname') or record.get('uid') or provider,
-                      'backend': record.get('backend') if provider == 'workbuddy' else 'trae-cn' if provider == 'trae' else 'loomy',
+                      'backend': record.get('backend') if provider == 'workbuddy' else 'trae-cn' if provider == 'trae' else provider,
                       'source': source}
             if model != upstream:
                 target['upstream_model'] = upstream
@@ -348,7 +392,7 @@ async def list_candidates(app, manager, refresh=False, defaults=None, include_me
 def automatic_target(model, candidates):
     """Prefer WorkBuddy only when its default account actually offers the model."""
     options = candidates.get(model, [])
-    for provider in ('workbuddy', 'trae', 'loomy'):
+    for provider in ('workbuddy', 'trae', 'loomy', 'qoder-cn', 'qoder-global'):
         option = next((item for item in options if item['provider'] == provider), None)
         if option is not None:
             return {'provider': provider, 'account_id': option['account_id']}

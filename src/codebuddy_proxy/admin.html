@@ -151,8 +151,21 @@
     }
     .routing-list { display: grid; gap: 10px; }
     .routing-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, 1fr); align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
-    .routing-model-row { grid-template-columns: minmax(0, 1fr) minmax(180px, 1fr) auto auto; }
-    .switch-control { display: flex; align-items: center; gap: 4px; }
+    .routing-model-row { grid-template-columns: minmax(0, 1fr) minmax(160px, 1fr) auto auto auto; }
+    .routing-model-row > strong { min-width: 0; overflow-wrap: anywhere; }
+    #cooldown-dialog .modal-heading > div { min-width: 0; overflow-wrap: anywhere; }
+    .routing-row-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
+    .assignment-counts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--muted); }
+    .cooldown-list { display: grid; gap: 12px; margin-top: 14px; }
+    .cooldown-account { border: 1px solid var(--line); border-radius: 12px; padding: 14px; min-width: 0; }
+    .cooldown-account-head { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+    .cooldown-account p { margin: 6px 0 0; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+    .cooldown-account strong { overflow-wrap: anywhere; }
+    .cooldown-badge { border-radius: 8px; padding: 4px 8px; font-size: 12px; color: var(--muted); background: var(--surface-soft); }
+    .cooldown-badge[data-state="cooling"], .cooldown-badge[data-state="retrying"] { color: var(--danger); background: var(--danger-soft); }
+    .cooldown-badge[data-state="ready"] { color: var(--success); background: var(--success-soft); }
+    .routing-switch-control { display: flex; align-items: center; gap: 4px; }
+    .routing-switch-control label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
     .order-open { border: 0; padding: 4px; background: transparent; color: var(--accent); cursor: pointer; }
     .switch-order-popover { position: fixed; z-index: 40; width: min(420px, calc(100vw - 24px)); max-height: min(560px, calc(100dvh - 24px)); overflow-y: auto; padding: 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
     .switch-order-popover h3 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
@@ -350,22 +363,24 @@
           <path id="overview-chart-path" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linejoin="round"/>
           <path id="overview-chart-input" fill="none" stroke="var(--upload)" stroke-width="2.5" stroke-linejoin="round"/>
         </svg>
-        <h3 data-i18n="overview.accountsTitle">当前请求账号</h3>
-        <p class="section-note" data-i18n="overview.activityNote">进行中的请求不等于已确认扣费；“最近有输出”包括正文、思考或工具调用。无请求的账号不列出。</p>
+        <h3 data-i18n="overview.accountsTitle">近期活动账号 · 最近 5 分钟</h3>
+        <p class="section-note" data-i18n="overview.activityNote">展示正在请求或最近 5 分钟有 token 活动的账号。请求结束后保留至活动窗口到期；上方请求数仅统计进行中的请求。本地估算不等于已确认扣费。</p>
         <div id="overview-accounts" class="routing-list" style="margin-top:12px"></div>
         <p class="footer-note" data-i18n="overview.scope">仅统计当前代理进程启动后的流量；重启清零，不含绕过本代理的调用。切走此页或隐藏窗口时暂停刷新。</p>
         </div>
         <div id="overview-history-panel" hidden>
-          <p class="section-note" data-i18n="history.note">每个来源单独统计，避免客户端、BuddySwitch 和本代理的重复调用被累加。历史记录不等于官方账单；缺失记录不代表零消耗。首次扫描可能需要一些时间，之后缓存并每分钟刷新。</p>
+          <p class="section-note" data-i18n="history.note">支持全部来源合并或单来源查看。全部来源按可读取记录相加，跨来源可能重复；这些记录不是官方账单。汇总缓存 30 秒，外部文件每 60 秒检查一次，手动查询立即检查。</p>
           <div class="history-controls">
-            <label><span data-i18n="history.provider">供应商</span><select id="history-provider"><option value="" data-i18n="history.allProviders">全部供应商</option><option value="workbuddy">WorkBuddy CN</option><option value="workbuddy-global">WorkBuddy Global</option><option value="codebuddy">CodeBuddy CLI</option><option value="trae">Trae</option><option value="loomy">Loomy</option></select></label>
-            <label class="history-source-control"><span data-i18n="history.source">数据来源</span><select id="history-source" aria-label="数据来源" data-i18n-aria-label="history.source"></select></label>
+            <label><span data-i18n="history.provider">供应商</span><select id="history-provider"><option value="" data-i18n="history.allProviders">全部供应商</option><option value="workbuddy">WorkBuddy CN</option><option value="workbuddy-global">WorkBuddy Global</option><option value="codebuddy">CodeBuddy CLI</option><option value="trae">Trae</option><option value="loomy">Loomy</option><option value="qoder-cn">Qoder CN</option><option value="qoder-global">Qoder Global</option></select></label>
+            <label class="history-source-control"><span data-i18n="history.source">数据来源</span><select id="history-source" aria-label="数据来源" data-i18n-aria-label="history.source"><option value="all" data-i18n="history.allSources">全部来源</option></select></label>
             <label><span data-i18n="history.start">开始日期</span><input id="history-start" type="date"></label>
             <label><span data-i18n="history.end">结束日期</span><input id="history-end" type="date"></label>
             <button id="history-refresh" class="button small" type="button" data-i18n="history.refresh">查询历史</button>
           </div>
           <p id="history-status" class="section-note" role="status" aria-live="polite"></p>
           <p id="history-coverage" class="section-note"></p>
+          <p id="history-merge-note" class="section-note" hidden></p>
+          <p id="history-cache-status" class="section-note" hidden></p>
           <div class="overview-metrics">
             <div class="overview-metric"><span data-i18n="history.input">输入 token</span><strong id="history-input">—</strong></div>
             <div class="overview-metric"><span data-i18n="history.output">输出 token</span><strong id="history-output">—</strong></div>
@@ -468,13 +483,24 @@
         <div id="routing-list" class="routing-list"></div>
       </section>
     </div>
+    <dialog id="cooldown-dialog" class="mapping-dialog policy-dialog" aria-labelledby="cooldown-title" aria-describedby="cooldown-description">
+      <div class="modal-card">
+        <div class="modal-heading"><div><h2 id="cooldown-title"></h2>
+          <p id="cooldown-description" class="section-note" data-i18n="cooldown.description">按账号和模型展示实际路由状态，每秒刷新本地记录，不查询上游余额。可尝试只表示没有生效中的冷却或排除，不保证上游额度可用。</p></div>
+          <button id="cooldown-close" class="modal-close" type="button" aria-label="关闭" data-i18n-aria-label="unified.close">×</button></div>
+        <button id="cooldown-refresh" class="button small" type="button" data-i18n="cooldown.refresh">刷新状态</button>
+        <p id="cooldown-status" class="settings-status" role="status" aria-live="polite"></p>
+        <p id="cooldown-catalog" class="section-note"></p>
+        <div id="cooldown-list" class="cooldown-list"></div>
+      </div>
+    </dialog>
     <dialog id="mapping-dialog" class="mapping-dialog" aria-labelledby="mapping-title" aria-describedby="mapping-description">
       <div class="modal-card">
         <div class="modal-heading"><div><h2 id="mapping-title" data-i18n="mapping.title">厂商模型名称映射</h2>
           <p id="mapping-description" class="section-note" data-i18n="mapping.description">按厂商将原始模型 ID 映射为统一名称；未配置时使用原始 ID。</p></div>
           <button id="mapping-close" class="modal-close" type="button" aria-label="关闭" data-i18n-aria-label="unified.close">×</button></div>
         <div class="mapping-form">
-          <div class="routing-row"><label for="mapping-scope" data-i18n="mapping.provider">厂商</label><select id="mapping-scope" autofocus><option value="workbuddy-domestic" data-i18n="unified.cn">WorkBuddy 国内</option><option value="workbuddy-global">WorkBuddy Global</option><option value="trae">Trae CN</option><option value="loomy">Loomy</option></select></div>
+          <div class="routing-row"><label for="mapping-scope" data-i18n="mapping.provider">厂商</label><select id="mapping-scope" autofocus><option value="workbuddy-domestic" data-i18n="unified.cn">WorkBuddy 国内</option><option value="workbuddy-global">WorkBuddy Global</option><option value="trae">Trae CN</option><option value="loomy">Loomy</option><option value="qoder-cn">Qoder CN</option><option value="qoder-global">Qoder Global</option></select></div>
           <div class="routing-row"><label for="mapping-upstream" data-i18n="mapping.upstream">原始模型 ID</label><input id="mapping-upstream" maxlength="256" autocomplete="off"></div>
           <div class="routing-row"><label for="mapping-name" data-i18n="mapping.name">映射名称</label><input id="mapping-name" maxlength="256" autocomplete="off"></div>
           <button id="mapping-save" class="button small primary" type="button" data-i18n="mapping.save">保存映射</button>
@@ -494,7 +520,7 @@
         <fieldset id="policy-fields" class="policy-grid">
           <legend data-i18n="policy.rule">规则设置</legend>
           <label><span data-i18n="policy.id">规则 ID</span><input id="policy-id" maxlength="64" autocomplete="off"></label>
-          <label><span data-i18n="policy.provider">供应商</span><select id="policy-provider"><option value="loomy">Loomy</option><option value="workbuddy">WorkBuddy</option><option value="trae">Trae</option></select></label>
+          <label><span data-i18n="policy.provider">供应商</span><select id="policy-provider"><option value="loomy">Loomy</option><option value="workbuddy">WorkBuddy</option><option value="trae">Trae</option><option value="qoder-cn">Qoder CN</option><option value="qoder-global">Qoder Global</option></select></label>
           <label><span data-i18n="policy.http">HTTP 状态码（可选）</span><input id="policy-http" type="number" min="400" max="599" placeholder="429"></label>
           <label><span data-i18n="policy.code">业务码（可选，精确匹配）</span><input id="policy-code" maxlength="128" autocomplete="off"></label>
           <label><span data-i18n="policy.type">错误类型（可选，精确匹配）</span><input id="policy-type" maxlength="128" autocomplete="off" placeholder="rate_limit_error"></label>
@@ -512,7 +538,7 @@
         <button id="policy-save" class="button small primary" type="button" data-i18n="policy.save">保存全部规则</button>
         <div class="policy-preview"><h3 data-i18n="policy.preview">离线预览</h3><p class="section-note" data-i18n="policy.previewNote">使用当前草稿，不查询余额、不发送模型请求。流式 HTTP 200 的错误会根据业务码或类型换算为错误状态码后匹配。</p>
           <div class="policy-grid">
-            <label><span data-i18n="policy.provider">供应商</span><select id="policy-test-provider"><option value="loomy">Loomy</option><option value="workbuddy">WorkBuddy</option><option value="trae">Trae</option></select></label>
+            <label><span data-i18n="policy.provider">供应商</span><select id="policy-test-provider"><option value="loomy">Loomy</option><option value="workbuddy">WorkBuddy</option><option value="trae">Trae</option><option value="qoder-cn">Qoder CN</option><option value="qoder-global">Qoder Global</option></select></label>
             <label><span data-i18n="policy.testHttp">原始 HTTP 状态码</span><input id="policy-test-http" type="number" min="100" max="599" value="429"></label>
             <label><span data-i18n="policy.code">业务码（可选，精确匹配）</span><input id="policy-test-code" maxlength="128" value="429"></label>
             <label><span data-i18n="policy.type">错误类型（可选，精确匹配）</span><input id="policy-test-type" maxlength="128" value="rate_limit_error"></label>
@@ -579,7 +605,10 @@
           "history.views": "总览视图",
           "history.live": "实时总览",
           "history.heading": "历史总览",
-          "history.note": "每个来源单独统计，避免客户端、BuddySwitch 和本代理的重复调用被累加。历史记录不等于官方账单；缺失记录不代表零消耗。首次扫描可能需要一些时间，之后缓存并每分钟刷新。",
+          "history.note": "支持全部来源合并或单来源查看；这些记录不是官方账单，缺失不代表用量为零。全部来源按可读取记录相加，跨来源可能重复。汇总缓存 30 秒，外部文件每 60 秒检查一次，手动查询立即检查。",
+          "history.allSources": "全部来源", "history.merged": "全部来源 · 合并 {count} 个可读取来源 · {coverage}",
+          "history.overlap": "多个来源可能记录同一请求；当前按来源相加，未进行跨来源去重，不能视为去重后的账单。",
+          "history.cache": "{state} · 汇总缓存 {seconds} 秒 · 有效至 {time}", "history.cacheHit": "使用缓存", "history.cacheFresh": "已重新计算",
           "history.provider": "供应商",
           "history.allProviders": "全部供应商",
           "history.source": "数据来源",
@@ -643,13 +672,14 @@
           "overview.upload": "上行 · 消息与工具定义（右轴）",
           "overview.download": "下行 · 回复、思考与工具调用（左轴）",
           "overview.excluded": "含 {count} 个非文本输入块，本地估算不覆盖这些内容；上游回报的用量优先。",
-          "overview.accountsTitle": "当前请求账号",
-          "overview.activityNote": "进行中的请求不等于已确认扣费；“最近有输出”包括正文、思考或工具调用。无请求的账号不列出。",
+          "overview.accountsTitle": "近期活动账号 · 最近 5 分钟",
+          "overview.activityNote": "展示正在请求或最近 5 分钟有 token 活动的账号。请求结束后保留至活动窗口到期；上方请求数仅统计进行中的请求。本地估算不等于已确认扣费。",
           "overview.scope": "仅统计当前代理进程启动后的流量；重启清零，不含绕过本代理的调用。切走此页或隐藏窗口时暂停刷新。",
           "overview.loading": "正在读取…",
           "overview.live": "每秒更新",
           "overview.failed": "刷新失败，正在重试；当前数据可能过期。",
-          "overview.empty": "当前没有进行中的模型请求。",
+          "overview.empty": "当前没有进行中的请求，最近 5 分钟也没有 token 活动。",
+          "overview.idle": "暂无进行中请求", "overview.recentAccount": "近期有用量", "overview.lastActivity": "最近 token 活动：{seconds} 秒前",
           "overview.receiving": "最近有输出",
           "overview.waiting": "等待输出",
           "overview.active": "请求进行中",
@@ -687,6 +717,18 @@
           "routing.orderDown": "下移 {account}",
           "routing.orderEmpty": "暂未取得此模型的候选账号，请刷新模型列表。",
           "routing.autoAssign": "按会话自动分配",
+          "qoder.auto": "自动签到（10:05 / 21:00）",
+          "qoder.keepalive": "令牌保活",
+          "qoder.logs": "运行记录",
+          "qoder.noLogs": "暂无运行记录",
+          "qoder.credits": "积分：剩余 {remaining} / 总计 {total}，已用 {used}",
+          "qoder.creditsUnknown": "积分尚未查询",
+          "qoder.plan": "套餐",
+          "qoder.addon": "加量包",
+          "qoder.queried": "查询于",
+          "qoder.next": "下个签到窗口",
+          "qoder.default": "默认账号",
+          "qoder.setDefault": "设为默认",
           "routing.chooseAccounts": "选择分配账号",
           "routing.hideAccounts": "收起分配账号",
           "routing.assignmentEmpty": "暂无已确认支持该模型的账号，请刷新模型列表。",
@@ -709,6 +751,17 @@
           "policy.basis.custom_rule": "自定义规则", "policy.basis.confirmed_builtin": "明确的内置业务判断", "policy.basis.legacy_default": "默认异常逻辑",
           "policy.previewResult": "判断来源：{basis}\n命中规则：{rule}\n业务含义：{kind}\n匹配状态码：{status}（原始 {transport}）\n检查余额：{balance}\n重试：{retry}\n耗尽动作：{action}\nRetry-After：{after}",
           "policy.retrySummary": "每 {interval} 秒，最多额外 {count} 次，累计等待不超过 {budget} 秒", "policy.yes": "是", "policy.no": "否", "policy.legacy": "沿用默认逻辑", "policy.none": "无",
+          "cooldown.details": "详情", "cooldown.open": "{model} 账号冷却详情", "cooldown.title": "{model} · 账号冷却详情",
+          "cooldown.description": "按账号和模型展示实际路由状态，每秒刷新本地记录，不查询上游余额。可尝试只表示没有生效中的冷却或排除，不保证上游额度可用。",
+          "cooldown.refresh": "刷新状态", "cooldown.loading": "正在读取账号冷却状态…", "cooldown.failed": "刷新失败，展示的是上次状态，将自动重试：{reason}",
+          "cooldown.summary": "{total} 个账号 · {ready} 个可尝试 · {cooling} 个冷却或重试中 · {excluded} 个被排除 · 更新于 {time}",
+          "cooldown.catalog": "模型名单来自 {time} 的刷新，{failed} 个来源未成功。名单有变化时请在模型页刷新模型。",
+          "cooldown.noCatalog": "尚未读取模型名单；请在模型页刷新模型，以确认账号是否提供此模型。", "cooldown.empty": "没有关联账号或该模型的历史路由状态。",
+          "cooldown.status.ready": "可尝试", "cooldown.status.cooling": "冷却中", "cooldown.status.retrying": "重试或恢复探测中", "cooldown.status.excluded": "已排除", "cooldown.status.unconfirmed": "未确认提供此模型", "cooldown.status.unavailable": "账号已不可用",
+          "cooldown.source.session": "会话分配", "cooldown.source.model": "模型故障切换", "cooldown.source.policy": "供应商异常策略",
+          "cooldown.reason.quota": "额度或周期用量受限", "cooldown.reason.quota_window": "周期额度受限", "cooldown.reason.auth": "认证异常", "cooldown.reason.errors": "连续异常", "cooldown.reason.temporary": "临时异常", "cooldown.reason.rate_limit": "临时限流", "cooldown.reason.busy": "上游繁忙", "cooldown.reason.error": "上游异常", "cooldown.reason.unknown": "未记录原因",
+          "cooldown.until": "冷却至 {time} · 剩余 {seconds} 秒", "cooldown.expired": "最近冷却至 {time}（已到期）", "cooldown.inactive": "当前路由模式不采用此记录", "cooldown.failures": "连续失败 {count} 次", "cooldown.rule": "规则 {id}",
+          "cooldown.excluded": "已从该模型的会话分配中排除。", "cooldown.exclusionInactive": "保存有排除设置；当前未启用会话自动分配，此设置不参与本次判断。", "cooldown.clear": "没有生效中的冷却记录。", "cooldown.upstreamModel": "上游模型：{model}",
           "mapping.title": "厂商模型名称映射",
           "mapping.description": "按厂商将原始模型 ID 映射为统一名称；未配置时使用原始 ID。",
           "mapping.provider": "厂商",
@@ -1014,7 +1067,10 @@
           "history.views": "Overview views",
           "history.live": "Live overview",
           "history.heading": "Usage history",
-          "history.note": "Each source is counted separately because client, BuddySwitch and proxy records can overlap. These records are not an official bill; missing records do not mean zero usage. The first scan may take a while. Results are cached and refreshed every minute.",
+          "history.note": "View all sources together or a single source. These records are not an official bill; missing records do not mean zero usage. All sources adds readable records and may include duplicates across sources. Aggregates cache for 30s; external files are checked every 60s. A manual query checks immediately.",
+          "history.allSources": "All sources", "history.merged": "All sources · {count} readable sources combined · {coverage}",
+          "history.overlap": "Multiple sources may record the same request. Values are added across sources without cross-source deduplication and are not a deduplicated bill.",
+          "history.cache": "{state} · {seconds}s aggregate cache · Valid until {time}", "history.cacheHit": "Cached result", "history.cacheFresh": "Recalculated",
           "history.provider": "Provider",
           "history.allProviders": "All providers",
           "history.source": "Data source",
@@ -1078,13 +1134,14 @@
           "overview.upload": "Upload · messages and tools (right axis)",
           "overview.download": "Download · replies, reasoning and tool calls (left axis)",
           "overview.excluded": "Contains {count} non-text input parts not covered by local estimates; reported upstream usage takes priority.",
-          "overview.accountsTitle": "Accounts with in-flight requests",
-          "overview.activityNote": "An in-flight request does not confirm billing. Recent output includes text, reasoning and tool calls. Idle accounts are omitted.",
+          "overview.accountsTitle": "Recent accounts · Last 5 minutes",
+          "overview.activityNote": "Shows in-flight accounts and accounts with token activity in the last 5 minutes. Finished requests remain until their activity window expires. The request counter includes in-flight requests only. Local estimates do not confirm billing.",
           "overview.scope": "Current proxy process only, since startup. Restart resets statistics; calls bypassing this proxy are excluded. Refresh pauses when this tab or window is hidden.",
           "overview.loading": "Loading…",
           "overview.live": "Updated every second",
           "overview.failed": "Refresh failed; retrying. Displayed data may be stale.",
-          "overview.empty": "No model requests are currently in flight.",
+          "overview.empty": "No in-flight requests or token activity in the last 5 minutes.",
+          "overview.idle": "No in-flight requests", "overview.recentAccount": "Recent usage", "overview.lastActivity": "Last token activity: {seconds}s ago",
           "overview.receiving": "Recent output",
           "overview.waiting": "Waiting for output",
           "overview.active": "Request in progress",
@@ -1122,6 +1179,18 @@
           "routing.orderDown": "Move {account} down",
           "routing.orderEmpty": "No model candidates available. Refresh the model list.",
           "routing.autoAssign": "Assign by session",
+          "qoder.auto": "Automatic check-in (10:05 / 21:00 UTC+8)",
+          "qoder.keepalive": "Token keepalive",
+          "qoder.logs": "Activity log",
+          "qoder.noLogs": "No activity yet",
+          "qoder.credits": "Credits: {remaining} remaining / {total} total, {used} used",
+          "qoder.creditsUnknown": "Credits not queried",
+          "qoder.plan": "Plan",
+          "qoder.addon": "Add-on",
+          "qoder.queried": "Queried at",
+          "qoder.next": "Next check-in window",
+          "qoder.default": "Default account",
+          "qoder.setDefault": "Set as default",
           "routing.chooseAccounts": "Choose accounts",
           "routing.hideAccounts": "Hide accounts",
           "routing.assignmentEmpty": "No accounts are confirmed to offer this model. Refresh the model list.",
@@ -1144,6 +1213,17 @@
           "policy.basis.custom_rule": "Custom rule", "policy.basis.confirmed_builtin": "Confirmed built-in classification", "policy.basis.legacy_default": "Existing error handling",
           "policy.previewResult": "Source: {basis}\nMatched rule: {rule}\nMeaning: {kind}\nMatching status: {status} (original {transport})\nCheck balance: {balance}\nRetry: {retry}\nExhausted action: {action}\nRetry-After: {after}",
           "policy.retrySummary": "Every {interval}s, up to {count} extra retries, total wait at most {budget}s", "policy.yes": "Yes", "policy.no": "No", "policy.legacy": "Existing handling", "policy.none": "None",
+          "cooldown.details": "Details", "cooldown.open": "{model} account cooldown details", "cooldown.title": "{model} · Account cooldowns",
+          "cooldown.description": "Shows actual account/model routing state. Refreshes local records every second without checking upstream balances. Ready to try means no effective cooldown or exclusion; it does not confirm available upstream quota.",
+          "cooldown.refresh": "Refresh status", "cooldown.loading": "Loading account cooldowns…", "cooldown.failed": "Refresh failed. Showing the last snapshot and retrying: {reason}",
+          "cooldown.summary": "{total} accounts · {ready} ready to try · {cooling} cooling or retrying · {excluded} excluded · Updated {time}",
+          "cooldown.catalog": "Model list last refreshed {time}; {failed} sources failed. Refresh models on the model page when the list changes.",
+          "cooldown.noCatalog": "No model list snapshot. Refresh models on the model page to confirm which accounts offer this model.", "cooldown.empty": "No linked accounts or historical routing state for this model.",
+          "cooldown.status.ready": "Ready to try", "cooldown.status.cooling": "Cooling", "cooldown.status.retrying": "Retry or recovery probe", "cooldown.status.excluded": "Excluded", "cooldown.status.unconfirmed": "Model not confirmed", "cooldown.status.unavailable": "Account unavailable",
+          "cooldown.source.session": "Session routing", "cooldown.source.model": "Model failover", "cooldown.source.policy": "Provider error policy",
+          "cooldown.reason.quota": "Quota or usage window limited", "cooldown.reason.quota_window": "Quota window limited", "cooldown.reason.auth": "Authentication error", "cooldown.reason.errors": "Consecutive errors", "cooldown.reason.temporary": "Temporary error", "cooldown.reason.rate_limit": "Temporary rate limit", "cooldown.reason.busy": "Upstream busy", "cooldown.reason.error": "Upstream error", "cooldown.reason.unknown": "No reason recorded",
+          "cooldown.until": "Until {time} · {seconds}s remaining", "cooldown.expired": "Last cooldown ended {time}", "cooldown.inactive": "Not used in the current routing mode", "cooldown.failures": "{count} consecutive failures", "cooldown.rule": "Rule {id}",
+          "cooldown.excluded": "Excluded from this model's session allocation.", "cooldown.exclusionInactive": "An exclusion is saved, but session allocation is off, so it does not apply.", "cooldown.clear": "No effective cooldown recorded.", "cooldown.upstreamModel": "Upstream model: {model}",
           "mapping.title": "Provider model name mappings",
           "mapping.description": "Map each provider's original model IDs to shared names. Unmapped models use their original IDs.",
           "mapping.provider": "Provider",
@@ -1706,10 +1786,13 @@
         renderAccounts();
         renderTrae();
         renderLoomy();
+        void refreshQoder();
         if (routingView.loaded) renderRouting();
+        renderCooldowns();
         renderPolicyFeedback();
         if (overviewData) renderOverview(overviewData);
         if (historyData) renderHistory(historyData);
+        if (historyStatusKey) historyElement('status').textContent = t(historyStatusKey);
         if (traeStatusKey) traeStatus.textContent = t(traeStatusKey);
         if (traeMessageKey) traeMessage.textContent = t(traeMessageKey);
         if (state.loginRun && state.loginRun.popup && !state.loginRun.authUrl) showInitialPopup(state.loginRun.popup);
@@ -2134,7 +2217,7 @@
         panel.className = "model-panel";
         const button = makeButton(t(view.data ? "credits.refresh" : "credits.query"), "button small", async () => {
           view.loading = true; view.error = null;
-          if (provider === "workbuddy") renderAccounts(); else if (provider === "trae") renderTrae(); else renderLoomy();
+          if (provider === "workbuddy") renderAccounts(); else if (provider === "trae") renderTrae(); else if (provider.startsWith("qoder-")) void refreshQoder(); else renderLoomy();
           try {
             const prefix = provider === "workbuddy" ? "/accounts" : provider === "trae" ? "/trae/accounts" : "/loomy/accounts";
             const data = await request(`${prefix}/${encodeURIComponent(account.id)}/credits`);
@@ -2145,7 +2228,7 @@
             view.error = error && error.code === "unknown_balance" ? "credits.unknown" : error && error.code === "upstream_rejected" ? "credits.rejected" : "credits.error";
           } finally {
             view.loading = false;
-            if (provider === "workbuddy") renderAccounts(); else if (provider === "trae") renderTrae(); else renderLoomy();
+            if (provider === "workbuddy") renderAccounts(); else if (provider === "trae") renderTrae(); else if (provider.startsWith("qoder-")) void refreshQoder(); else renderLoomy();
           }
         });
         button.disabled = view.loading;
@@ -2185,7 +2268,7 @@
           if (view.open && !view.items && !view.loading) void loadProviderModels(provider, account, false);
           else if (provider === "workbuddy") renderAccounts();
           else if (provider === "trae") renderTrae();
-          else renderLoomy();
+          else if (provider.startsWith("qoder-")) void refreshQoder(); else renderLoomy();
         });
         toggle.setAttribute("aria-expanded", String(view.open));
         heading.append(toggle);
@@ -2223,14 +2306,14 @@
         const sequence = ++view.sequence;
         view.loading = true;
         view.error = false;
-        if (provider === "workbuddy") renderAccounts(); else if (provider === "trae") renderTrae(); else renderLoomy();
+        if (provider === "workbuddy") renderAccounts(); else if (provider === "trae") renderTrae(); else if (provider.startsWith("qoder-")) void refreshQoder(); else renderLoomy();
         try {
           const query = refresh ? "?refresh=true" : "";
           const result = provider === "workbuddy"
             ? await request(`/accounts/${encodeURIComponent(account.id)}/models${query}`)
             : provider === "trae"
               ? await request(`/trae/v1/models${query}`, {root: true, headers: {"X-Trae-Account-Id": account.id}})
-              : await request('/loomy/v1/models', {root: true, headers: {"X-Loomy-Account-Id": account.id}});
+              : provider.startsWith('qoder-') ? await request(`${provider === 'qoder-cn' ? '/qoder' : '/qoder-global'}/accounts/${encodeURIComponent(account.id)}/models${query}`) : await request('/loomy/v1/models', {root: true, headers: {"X-Loomy-Account-Id": account.id}});
           if (view.sequence !== sequence) return;
           const items = provider === "workbuddy" ? result && result.models : result && result.data;
           if (!Array.isArray(items)) throw new Error("invalid model list");
@@ -2242,7 +2325,7 @@
         } finally {
           if (view.sequence === sequence) {
             view.loading = false;
-            if (provider === "workbuddy") renderAccounts(); else if (provider === "trae") renderTrae(); else renderLoomy();
+            if (provider === "workbuddy") renderAccounts(); else if (provider === "trae") renderTrae(); else if (provider.startsWith("qoder-")) void refreshQoder(); else renderLoomy();
           }
         }
       }
@@ -2985,21 +3068,79 @@
       let qoderJob = null;
       let qoderJobBase = null;
       let qoderPopup = null;
+      let qoderAccounts = [];
+      const qoderMetricsAt = new Map();
+      function providerLabel(provider, backend) {
+        return ({'qoder-cn':'Qoder CN','qoder-global':'Qoder Global',loomy:'Loomy',trae:'Trae CN'})[provider]
+          || (backend === 'global' ? 'WorkBuddy Global' : 'WorkBuddy CN');
+      }
       async function refreshQoder() {
         try {
           const results = await Promise.allSettled(['cn', 'global'].map(region => request(`${region === 'cn' ? '/qoder' : '/qoder-global'}/accounts`)));
           qoderList.replaceChildren();
+          qoderAccounts = [];
           for (const [index, result] of results.entries()) {
             if (result.status === 'rejected') { qoderStatus.textContent = result.reason.message; continue; }
             const region = index === 0 ? 'cn' : 'global';
             const label = region === 'cn' ? 'Qoder CN' : 'Qoder Global';
+            const prefix = region === 'cn' ? '/qoder' : '/qoder-global';
+            const settings = result.value.settings || {};
+            const toolbar = document.createElement('div'); toolbar.className = 'checkin-actions';
+            toolbar.append(makeText('strong', '', label));
+            for (const [key, title] of [['auto_checkin_enabled', 'qoder.auto'], ['keepalive_enabled', 'qoder.keepalive']]) {
+              const wrapper = document.createElement('label');
+              const input = document.createElement('input'); input.type = 'checkbox'; input.checked = settings[key] === true;
+              input.addEventListener('change', async () => {
+                input.disabled = true;
+                try { await request(`${prefix}/settings`, {method:'PATCH', write:true, body:{[key]:input.checked}}); }
+                catch (error) { qoderStatus.textContent = error.message; input.checked = !input.checked; }
+                finally { input.disabled = false; }
+              });
+              wrapper.append(input, makeText('span', '', t(title))); toolbar.append(wrapper);
+            }
+            toolbar.append(makeButton(t('qoder.logs'), 'button small', () => {
+              const dialog = document.createElement('dialog'); dialog.className = 'mapping-dialog policy-dialog';
+              const content = document.createElement('div'); content.className = 'modal-card';
+              const title = makeText('h3', '', `${label} · ${t('qoder.logs')}`);
+              const close = makeButton(t('unified.close'), 'button small', () => { dialog.close(); dialog.remove(); });
+              content.append(title, close); dialog.append(content);
+              const entries = (result.value.logs || []).slice().reverse();
+              if (!entries.length) content.append(makeText('p', '', t('qoder.noLogs')));
+              for (const entry of entries) content.append(makeText('p', '', `${new Date(entry.timestamp * 1000).toLocaleString()} · ${entry.operation} · ${entry.status} · ${entry.message || ''}${entry.http_status ? ` · HTTP ${entry.http_status}` : ''}${entry.code ? ` · ${entry.code}` : ''}`));
+              dialog.addEventListener('close', () => dialog.remove(), {once:true});
+              document.body.append(dialog); dialog.showModal();
+            }));
+            qoderList.append(toolbar);
+            const stale = result.value.accounts.filter(a => [a.checkin, a.credits].some(v => !v?.checked_at || Date.now() / 1000 - v.checked_at > 60));
+            if (stale.length && Date.now() - (qoderMetricsAt.get(region) || 0) > 60000) {
+              qoderMetricsAt.set(region, Date.now());
+              void (async () => {
+                try {
+                  for (const account of stale) {
+                    const base = `${prefix}/accounts/${encodeURIComponent(account.id)}`;
+                    await request(`${base}/checkin-status`);
+                    await request(`${base}/credits`);
+                  }
+                } catch (error) { qoderStatus.textContent = error.message; }
+                finally { await refreshQoder(); }
+              })();
+            }
             for (const account of result.value.accounts) {
+            qoderAccounts.push({...account, provider:`qoder-${region}`});
             const card = document.createElement('div'); card.className = 'account-card';
             const info = document.createElement('div');
             const name = document.createElement('div'); name.className = 'account-name-line';
             name.append(makeText('strong', 'account-name', account.nickname || label), makeText('span', 'pill global', label));
             info.append(name, makeText('div', 'account-meta', t('account.uid', {uid: account.uid})),
               makeText('div', 'account-meta', account.checkin?.message || t('checkin.unknown')));
+            const credits = account.credits;
+            info.append(makeText('div', 'account-meta', credits && ['ok','partial'].includes(credits.status)
+              ? t('qoder.credits', {remaining:credits.remaining, total:credits.total, used:credits.used}) + (credits.status === 'partial' ? ` · ${t('credits.partial')}` : '')
+              : credits?.message || t('qoder.creditsUnknown')));
+            for (const bucket of credits?.buckets || []) info.append(makeText('div', 'account-meta', `${t(bucket.kind === 'userQuota' ? 'qoder.plan' : 'qoder.addon')} · ${bucket.remaining} / ${bucket.total} credits`));
+            if (account.checkin?.checked_at) info.append(makeText('div', 'account-meta', `${t('qoder.queried')} ${new Date(account.checkin.checked_at * 1000).toLocaleString()}`));
+            if (account.checkin?.next_available_at) info.append(makeText('div', 'account-meta', `${t('qoder.next')} ${new Date(account.checkin.next_available_at * 1000).toLocaleString()}`));
+            if (account.keepalive) info.append(makeText('div', 'account-meta', `${t('qoder.keepalive')}: ${account.keepalive.message}`));
             const actions = document.createElement('div'); actions.className = 'checkin-actions';
             const base = `${region === 'cn' ? '/qoder' : '/qoder-global'}/accounts/${encodeURIComponent(account.id)}`;
             const operation = async (path, options = {}) => {
@@ -3008,9 +3149,12 @@
             };
             actions.append(makeButton(t('button.checkinQuery'), 'button small', () => operation(`${base}/checkin-status`)),
               makeButton(t('button.checkin'), 'button small primary', () => operation(`${base}/checkin`, {method:'POST', write:true})),
+              makeButton(t('credits.query'), 'button small', () => operation(`${base}/credits`)),
+              makeButton(t('qoder.keepalive'), 'button small', () => operation(`${base}/keepalive`, {method:'POST', write:true})),
+              makeButton(t(result.value.active_account_id === account.id ? 'qoder.default' : 'qoder.setDefault'), 'button small', () => operation(`${base}/active`, {method:'POST', write:true})),
               makeButton(t('button.relogin'), 'button small', () => startQoderLogin(account.id, region)),
               makeButton(t('button.delete'), 'button small', () => { if (window.confirm(t('trae.deleteConfirm').replace('Trae CN', label))) operation(base, {method:'DELETE', write:true}); }));
-            card.append(info, actions); qoderList.append(card);
+            card.append(info, actions, renderProviderModels(`qoder-${region}`, account)); qoderList.append(card);
             }
           }
         } catch (error) { qoderStatus.textContent = error.message; }
@@ -3215,7 +3359,7 @@
           const key = orderKey(item);
           const option = options.find(option => orderKey(option) === key);
           const row = document.createElement('li'); row.className = 'switch-order-item'; row.draggable = true; row.dataset.accountKey = key;
-          const provider = item.provider === 'loomy' ? 'Loomy' : item.provider === 'trae' ? 'Trae CN' : option?.backend === 'global' ? 'WorkBuddy Global' : 'WorkBuddy CN';
+          const provider = providerLabel(item.provider, option?.backend);
           const label = `${provider} · ${option?.label || item.account_id.slice(0,12)}`;
           const info = document.createElement('div'); info.className = 'order-name'; info.append(makeText('span','',label));
           const note = !option ? 'routing.orderUnavailable' : excluded.some(entry => orderKey(entry) === key) ? 'routing.orderExcluded' : routingView.routes[orderEditor.model] && orderKey(routingView.routes[orderEditor.model]) === key ? 'routing.orderPinned' : null;
@@ -3332,7 +3476,7 @@
           for (const option of options) {
             const item = document.createElement('option');
             item.value = JSON.stringify([option.provider, option.account_id]);
-            item.textContent = `${option.provider === 'loomy' ? 'Loomy' : option.provider === 'trae' ? 'Trae CN' : option.backend === 'global' ? 'WorkBuddy Global' : 'WorkBuddy CN'} · ${option.label}${option.upstream_model ? ` · ${option.upstream_model}` : ''}`;
+            item.textContent = `${providerLabel(option.provider, option.backend)} · ${option.label}${option.upstream_model ? ` · ${option.upstream_model}` : ''}`;
             if (selected && selected.provider === option.provider && selected.account_id === option.account_id) found = true;
             select.append(item);
           }
@@ -3371,7 +3515,7 @@
             } catch (_) { renderRouting(); routingStatus.textContent = t('routing.failed'); }
           });
           autoLabel.append(autoToggle, makeText('span', '', t('routing.autoSwitch')));
-          const switchControl = document.createElement('div'); switchControl.className = 'switch-control'; switchControl.append(autoLabel);
+          const switchControl = document.createElement('div'); switchControl.className = 'routing-switch-control'; switchControl.append(autoLabel);
           if (autoToggle.checked) {
             autoToggle.setAttribute('aria-haspopup','dialog'); autoToggle.setAttribute('aria-controls','switch-order-popover'); autoToggle.setAttribute('aria-expanded','false');
             autoLabel.addEventListener('mouseenter', () => openSwitchOrder(name,switchControl,autoToggle));
@@ -3397,13 +3541,14 @@
             } catch (_) { renderRouting(); routingStatus.textContent = t('routing.failed'); }
           });
           assignLabel.append(assignToggle, makeText('span', '', t('routing.autoAssign'))); row.append(assignLabel); routingList.append(row);
+          const rowActions = document.createElement('div'); rowActions.className = 'routing-row-actions'; row.append(rowActions);
           if (routingView.autoAssign[name]) {
             const choose = makeButton(t(routingView.expanded === name ? 'routing.hideAccounts' : 'routing.chooseAccounts'), 'button small', () => {
               routingView.expanded = routingView.expanded === name ? null : name;
               renderRouting();
             });
             choose.setAttribute('aria-expanded', routingView.expanded === name ? 'true' : 'false');
-            row.append(choose);
+            rowActions.append(choose);
             if (routingView.expanded === name) {
               const accounts = document.createElement('div'); accounts.className = 'assignment-accounts';
               accounts.append(makeText('p', '', t('routing.assignmentHelp')));
@@ -3413,7 +3558,7 @@
                 const label = document.createElement('label');
                 const toggle = document.createElement('input'); toggle.type = 'checkbox';
                 toggle.checked = !excluded.some(item => item.provider === option.provider && item.account_id === option.account_id);
-                const provider = option.provider === 'loomy' ? 'Loomy' : option.provider === 'trae' ? 'Trae CN' : option.backend === 'global' ? 'WorkBuddy Global' : 'WorkBuddy CN';
+                const provider = providerLabel(option.provider, option.backend);
                 toggle.setAttribute('aria-label', `${name} ${provider} ${option.label}`);
                 toggle.addEventListener('change', async () => {
                   toggle.disabled = true;
@@ -3431,11 +3576,14 @@
               row.append(accounts);
             }
             const counts = routingView.bindingCounts[name] || [];
+            const countList = document.createElement('div'); countList.className = 'assignment-counts'; row.append(countList);
             for (const option of options) {
               const count = counts.find(item => item.provider === option.provider && item.account_id === option.account_id)?.count || 0;
-              row.append(makeText('small', '', `${option.label} · ${t('routing.bindingCount', {count})}`));
+              countList.append(makeText('small', '', `${option.label} · ${t('routing.bindingCount', {count})}`));
             }
           }
+          const details = makeButton(t('cooldown.details'),'button small',() => openCooldowns(name));
+          details.setAttribute('aria-label',t('cooldown.open',{model:name})); details.setAttribute('aria-haspopup','dialog'); details.setAttribute('aria-controls','cooldown-dialog'); rowActions.append(details);
         }
       }
       async function loadRouting(refresh = false) {
@@ -3552,6 +3700,76 @@
         finally { policyBusy(false); }
       });
       for (const name of ['test-provider','test-http','test-code','test-type','test-message','test-after']) policyElement(name).addEventListener('input', () => { policyState.preview = null; renderPolicyFeedback(); });
+      const cooldownElement = name => document.getElementById(`cooldown-${name}`);
+      const cooldownView = {model:null,data:null,error:null,loading:false,timer:null,controller:null,generation:0};
+      function stopCooldowns() {
+        cooldownView.generation++; window.clearTimeout(cooldownView.timer); cooldownView.timer = null;
+        cooldownView.controller?.abort(); cooldownView.controller = null; cooldownView.loading = false;
+      }
+      function closeCooldowns() { stopCooldowns(); cooldownView.model = null; cooldownElement('dialog').close(); }
+      function openCooldowns(model) {
+        closeSwitchOrder(); stopCooldowns(); cooldownView.model = model; cooldownView.data = null; cooldownView.error = null;
+        cooldownElement('dialog').showModal(); renderCooldowns(); void loadCooldowns();
+      }
+      function renderCooldowns() {
+        if (!cooldownView.model) return;
+        const data = cooldownView.data, list = cooldownElement('list'); list.replaceChildren();
+        const stamp = value => new Date(value*1000).toLocaleString(state.language,{hour12:false});
+        cooldownElement('title').textContent = t('cooldown.title',{model:cooldownView.model});
+        cooldownElement('refresh').disabled = cooldownView.loading;
+        cooldownElement('status').className = `settings-status${cooldownView.error ? ' error' : ''}`;
+        cooldownElement('status').textContent = cooldownView.error ? t('cooldown.failed',{reason:cooldownView.error}) : data ? t('cooldown.summary',{
+          total:data.accounts.length,ready:data.accounts.filter(a=>a.can_attempt).length,cooling:data.accounts.filter(a=>a.cooling || a.probing).length,excluded:data.accounts.filter(a=>a.exclusion_active).length,time:stamp(data.server_time)
+        }) : t('cooldown.loading');
+        cooldownElement('catalog').textContent = data?.catalog_at ? t('cooldown.catalog',{time:stamp(data.catalog_at),failed:data.catalog_failed || 0}) : t('cooldown.noCatalog');
+        if (!data) return;
+        if (!data.accounts.length) list.append(makeText('p','section-note',t('cooldown.empty')));
+        for (const account of data.accounts) {
+          const card = document.createElement('article'); card.className = 'cooldown-account';
+          const head = document.createElement('div'); head.className = 'cooldown-account-head';
+          const provider = account.provider==='workbuddy' ? account.backend==='global' ? 'WorkBuddy Global' : 'WorkBuddy CN' : account.provider==='trae' ? 'Trae CN' : 'Loomy';
+          head.append(makeText('strong','',`${provider} · ${account.label}`));
+          const badge = makeText('span','cooldown-badge',t(`cooldown.status.${account.status}`)); badge.setAttribute('data-state',account.status); head.append(badge); card.append(head);
+          card.append(makeText('p','section-note',account.account_id));
+          if (account.upstream_model!==data.model) card.append(makeText('p','section-note',t('cooldown.upstreamModel',{model:account.upstream_model})));
+          if (account.excluded) card.append(makeText('p','',t(account.exclusion_active ? 'cooldown.excluded' : 'cooldown.exclusionInactive')));
+          if (!account.cooling && !account.probing) card.append(makeText('p','section-note',t('cooldown.clear')));
+          for (const source of account.sources) {
+            const parts = [t(`cooldown.source.${source.source}`),t(`cooldown.reason.${source.reason || 'unknown'}`)];
+            if (source.rule_id) parts.push(t('cooldown.rule',{id:source.rule_id}));
+            if (source.failures) parts.push(t('cooldown.failures',{count:source.failures}));
+            if (source.blocked_until) parts.push(t(source.remaining_seconds>0 ? 'cooldown.until' : 'cooldown.expired',{time:stamp(source.blocked_until),seconds:source.remaining_seconds}));
+            if (source.probing) parts.push(t('cooldown.status.retrying'));
+            if (!source.enabled) parts.push(t('cooldown.inactive'));
+            card.append(makeText('p','section-note',parts.join(' · ')));
+          }
+          list.append(card);
+        }
+      }
+      async function loadCooldowns() {
+        if (!cooldownView.model || cooldownView.loading || document.hidden || !cooldownElement('dialog').open) return;
+        window.clearTimeout(cooldownView.timer); cooldownView.timer = null;
+        const generation = cooldownView.generation, model = cooldownView.model;
+        const controller = new AbortController(); cooldownView.controller = controller; cooldownView.loading = true; renderCooldowns();
+        try {
+          const data = await request(`/model-routing/cooldowns?model=${encodeURIComponent(model)}`,{signal:controller.signal});
+          if (generation!==cooldownView.generation) return;
+          if (!data || data.model!==model || !Array.isArray(data.accounts)) throw new Error(t('routing.failed'));
+          cooldownView.data = data; cooldownView.error = null;
+        } catch (error) { if (generation===cooldownView.generation && error.name!=='AbortError') cooldownView.error = error.message || t('routing.failed'); }
+        finally {
+          if (generation===cooldownView.generation) {
+            cooldownView.loading = false; cooldownView.controller = null; renderCooldowns();
+            if (cooldownElement('dialog').open && !document.hidden) cooldownView.timer = window.setTimeout(loadCooldowns,1000);
+          }
+        }
+      }
+      cooldownElement('close').addEventListener('click',closeCooldowns);
+      cooldownElement('refresh').addEventListener('click',loadCooldowns);
+      cooldownElement('dialog').addEventListener('close',() => { stopCooldowns(); cooldownView.model = null; });
+      cooldownElement('dialog').addEventListener('cancel',event => { event.preventDefault(); closeCooldowns(); });
+      cooldownElement('dialog').addEventListener('click',event => { if (event.target===cooldownElement('dialog')) closeCooldowns(); });
+      document.addEventListener('visibilitychange',() => { if (document.hidden) stopCooldowns(); else if (cooldownView.model) void loadCooldowns(); });
       const mappingDialog = document.getElementById('mapping-dialog');
       document.getElementById('mapping-open').addEventListener('click', () => mappingDialog.showModal());
       document.getElementById('mapping-close').addEventListener('click', () => mappingDialog.close());
@@ -3574,28 +3792,37 @@
         void saveMapping(scope, upstream, name);
       });
       let currentTab = 'accounts', overviewTimer = null, overviewController = null, overviewGeneration = 0, overviewData = null;
-      let overviewView = 'live', historyData = null;
+      let overviewView = 'live', historyData = null, historyStatusKey = null;
       const historyElement = (name) => document.getElementById(`history-${name}`);
+      function setHistoryStatus(key) { historyStatusKey = key; historyElement('status').textContent = t(key); }
       const localDate = (date) => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
       const historyToday = new Date(), historyMonth = new Date(historyToday);
       historyMonth.setDate(historyMonth.getDate() - 29);
       historyElement('start').value = localDate(historyMonth); historyElement('end').value = localDate(historyToday);
       function historySourceName(source) {
-        const provider = {'workbuddy':'WorkBuddy CN','workbuddy-global':'WorkBuddy Global','codebuddy':'CodeBuddy CLI','trae':'Trae','loomy':'Loomy'}[source.provider] || source.provider;
+        const provider = {'workbuddy':'WorkBuddy CN','workbuddy-global':'WorkBuddy Global','codebuddy':'CodeBuddy CLI','trae':'Trae','loomy':'Loomy','qoder-cn':'Qoder CN','qoder-global':'Qoder Global'}[source.provider] || source.provider;
         return `${provider} · ${t(`history.${source.kind}`)}`;
       }
       function renderHistory(data) {
         const format = value => Number(value || 0).toLocaleString(state.language);
         const provider = historyElement('provider').value;
         const select = historyElement('source'); select.replaceChildren();
+        const allOption = document.createElement('option'); allOption.value = 'all'; allOption.textContent = t('history.allSources'); select.append(allOption);
         for (const source of data.sources.filter(source => !provider || source.provider === provider)) {
           const option = document.createElement('option'); option.value = source.id; option.textContent = historySourceName(source); select.append(option);
         }
         select.value = data.source || '';
         const selected = data.sources.find(source => source.id === data.source);
         const coverage = source => source.coverage_start ? t('history.coverage', {start:source.coverage_start, end:source.coverage_end}) : t('history.noCoverage');
-        historyElement('coverage').textContent = selected ? `${historySourceName(selected)} · ${coverage(selected)}` : t('history.noCoverage');
-        for (const [id, field] of [['input','input_tokens'],['output','output_tokens'],['cache','cache_write_tokens'],['total','total_tokens']]) historyElement(id).textContent = selected && selected.status !== 'error' && selected.status !== 'missing' && selected.status !== 'unavailable' ? format(data.totals[field]) : '—';
+        const all = data.source==='all';
+        const combined = data.sources.filter(source => (!provider || source.provider===provider) && (data.included_sources ? data.included_sources.includes(source.id) : ['ok','partial'].includes(source.status)));
+        const starts = combined.map(s=>s.coverage_start).filter(Boolean).sort(), ends = combined.map(s=>s.coverage_end).filter(Boolean).sort();
+        historyElement('coverage').textContent = all ? t('history.merged',{count:combined.length,coverage:coverage({coverage_start:starts[0],coverage_end:ends.at(-1)})}) : selected ? `${historySourceName(selected)} · ${coverage(selected)}` : t('history.noCoverage');
+        for (const [id, field] of [['input','input_tokens'],['output','output_tokens'],['cache','cache_write_tokens'],['total','total_tokens']]) historyElement(id).textContent = all || selected && ['ok','partial'].includes(selected.status) ? format(data.totals[field]) : '—';
+        historyElement('merge-note').hidden = !data.potential_overlap;
+        historyElement('merge-note').textContent = t('history.overlap');
+        historyElement('cache-status').hidden = !data.cache_expires_at;
+        historyElement('cache-status').textContent = data.cache_expires_at ? t('history.cache',{state:t(data.cache_hit ? 'history.cacheHit' : 'history.cacheFresh'),seconds:data.cache_ttl_seconds,time:new Date(data.cache_expires_at*1000).toLocaleTimeString(state.language,{hour12:false})}) : '';
         historyElement('records').textContent = t('history.records', {records:format(data.totals.records),estimated:format(data.totals.estimated_records),incomplete:format(data.totals.incomplete_records)});
         if (selected?.id.startsWith('buddy-workbuddy') && !data.totals.records) historyElement('records').textContent = t('history.recordsUnknown');
         const total = row => row.input_tokens + row.output_tokens + row.cache_write_tokens;
@@ -3623,16 +3850,19 @@
           }
         });
         chart.append(svgNode('text', {x:60,y:198}, data.start),svgNode('text', {x:790,y:198,'text-anchor':'end'}, data.end));
-        const accountLabel = id => {
+        const accountLabel = row => {
+          const id = row.account_id;
           if (id === 'unknown' || id === 'unmanaged') return t('history.unknown');
-          const account = selected?.kind === 'proxy' ? [...state.accounts, ...(traeAccounts || []), ...(loomyAccounts || [])].find(a => a.id === id) : null;
+          const collection = row.provider?.startsWith('qoder-') ? qoderAccounts.filter(a => a.provider === row.provider) : row.provider==='trae' ? traeAccounts || [] : row.provider==='loomy' ? loomyAccounts || [] : state.accounts;
+          const account = selected?.kind === 'proxy' || all ? collection.find(a => a.id === id) : null;
           return account?.nickname || account?.phone || account?.uid || id;
         };
         for (const [id, rows, field] of [['accounts',data.accounts,'account_id'],['models',data.models,'model']]) {
           const list = historyElement(id); list.replaceChildren();
           for (const row of [...rows].sort((a,b) => total(b)-total(a)).slice(0,20)) {
             const line = document.createElement('div'); line.className = 'history-row';
-            line.append(makeText('span','',field === 'account_id' ? accountLabel(row[field]) : row[field] === 'unknown' ? t('history.unknown') : row[field]),makeText('strong','',format(total(row)))); list.append(line);
+            const providerLabel = row.provider ? ({workbuddy:'WorkBuddy CN','workbuddy-global':'WorkBuddy Global',trae:'Trae',loomy:'Loomy','qoder-cn':'Qoder CN','qoder-global':'Qoder Global',codebuddy:'CodeBuddy CLI'}[row.provider] || row.provider)+' · ' : '';
+            line.append(makeText('span','',field === 'account_id' ? (all ? providerLabel : '')+accountLabel(row) : row[field] === 'unknown' ? t('history.unknown') : row[field]),makeText('strong','',format(total(row)))); list.append(line);
           }
         }
         const sources = historyElement('sources'); sources.replaceChildren();
@@ -3645,22 +3875,21 @@
           card.append(info,makeText('span','section-note',t(`history.status.${source.status}`))); sources.append(card);
         }
       }
-      async function refreshHistory() {
+      async function refreshHistory(refresh = false) {
         if (currentTab !== 'overview' || overviewView !== 'history' || document.visibilityState === 'hidden') return;
         const start = historyElement('start').value, end = historyElement('end').value;
-        const status = historyElement('status');
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end) || start > end || (new Date(end)-new Date(start))/86400000 > 365) { status.textContent = t('history.invalidDates'); return; }
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end) || start > end || (new Date(end)-new Date(start))/86400000 > 365) { setHistoryStatus('history.invalidDates'); return; }
         const generation = overviewGeneration;
         const controller = new AbortController(); overviewController = controller;
         const deadline = window.setTimeout(() => controller.abort(), 120000);
-        const query = `?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&source=${encodeURIComponent(historyElement('source').value)}&provider=${encodeURIComponent(historyElement('provider').value)}`;
-        status.textContent = t('history.loading');
+        const query = `?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&source=${encodeURIComponent(historyElement('source').value)}&provider=${encodeURIComponent(historyElement('provider').value)}${refresh ? '&refresh=true' : ''}`;
+        setHistoryStatus('history.loading');
         try {
           const data = await request(`/overview/history${query}`, {signal:controller.signal});
           if (!data || !Array.isArray(data.sources) || !Array.isArray(data.series) || !data.totals) throw new Error('invalid history');
           if (generation !== overviewGeneration) return;
-          historyData = data; renderHistory(data); status.textContent = t('history.loaded');
-        } catch (_) { if (generation === overviewGeneration) status.textContent = t('history.failed'); }
+          historyData = data; renderHistory(data); setHistoryStatus('history.loaded');
+        } catch (_) { if (generation === overviewGeneration) setHistoryStatus('history.failed'); }
         finally {
           window.clearTimeout(deadline);
           if (generation === overviewGeneration) { overviewController = null; overviewTimer = window.setTimeout(refreshHistory, 60000); }
@@ -3679,11 +3908,13 @@
       }
       document.getElementById('overview-live-tab').addEventListener('click', () => selectOverviewView('live'));
       document.getElementById('overview-history-tab').addEventListener('click', () => selectOverviewView('history'));
-      historyElement('refresh').addEventListener('click', () => { stopOverview(); void refreshHistory(); });
+      historyElement('refresh').addEventListener('click', () => { stopOverview(); void refreshHistory(true); });
       historyElement('source').addEventListener('change', () => { stopOverview(); void refreshHistory(); });
       historyElement('provider').addEventListener('change', () => { historyElement('source').value = ''; stopOverview(); void refreshHistory(); });
+      const overviewAccountRows = new Map();
+      let overviewAccountPid = null;
       function renderOverview(data) {
-        document.getElementById('overview-account-count').textContent = data.accounts.length;
+        document.getElementById('overview-account-count').textContent = data.active_accounts ?? data.accounts.filter(a=>a.requests>0).length;
         document.getElementById('overview-request-count').textContent = data.active_requests;
         document.getElementById('overview-input-count').textContent = data.tokens.input_tokens.toLocaleString();
         document.getElementById('overview-output-count').textContent = data.tokens.output_tokens.toLocaleString();
@@ -3709,22 +3940,39 @@
         const stamp = value => new Date(value * 1000).toLocaleTimeString(state.language, {hour12:false});
         document.getElementById('overview-chart-start').textContent = series.length ? stamp(series[0].timestamp) : '';
         document.getElementById('overview-chart-end').textContent = series.length ? stamp(series[series.length - 1].timestamp) : '';
-        const list = document.getElementById('overview-accounts'); list.replaceChildren();
+        const list = document.getElementById('overview-accounts');
+        if (overviewAccountPid!==data.pid) { list.replaceChildren(); overviewAccountRows.clear(); overviewAccountPid = data.pid; }
+        const present = new Set(data.accounts.map(a=>JSON.stringify([a.provider,a.account_id])));
+        for (const [key,entry] of overviewAccountRows) if (!present.has(key)) { entry.row.remove(); overviewAccountRows.delete(key); }
+        if (data.accounts.length && !overviewAccountRows.size) list.replaceChildren();
+        const put = (node,text) => { if (node.textContent!==String(text)) node.textContent = String(text); };
         for (const account of data.accounts) {
-          const source = account.provider.startsWith('workbuddy') ? state.accounts : account.provider === 'trae' ? (traeAccounts || []) : (loomyAccounts || []);
+          const source = account.provider.startsWith('qoder-') ? qoderAccounts.filter(a => a.provider === account.provider) : account.provider.startsWith('workbuddy') ? state.accounts : account.provider === 'trae' ? (traeAccounts || []) : (loomyAccounts || []);
           const record = source.find(item => item.id === account.account_id || item.uid === account.account_id);
           const label = record && (record.nickname || record.phone || record.uid) || (account.account_id === 'unmanaged' ? t('overview.unmanaged') : account.account_id.slice(0, 12));
           const provider = account.provider.startsWith('workbuddy') ? (account.provider === 'workbuddy-global' || record && record.backend === 'global' ? 'WorkBuddy Global' : 'WorkBuddy CN') : account.provider === 'trae' ? 'Trae CN' : 'Loomy';
-          const row = document.createElement('div'); row.className = 'overview-account';
-          const info = document.createElement('div'); info.append(makeText('strong', '', `${provider} · ${label}`));
-          info.append(makeText('p', '', Object.entries(account.models).map(([model, count]) => `${model} × ${count}`).join(' · ')));
-          info.append(makeText('p', '', t('overview.requests', {count:account.requests, seconds:Math.max(0, Math.floor(data.server_time - account.started_at))})));
-          info.append(makeText('p', '', t('overview.accountSource', {source:t(`overview.source.${account.usage_source}`)})));
-          const recent = account.last_output_at !== null && data.server_time - account.last_output_at < 3;
-          row.append(info, makeText('span', recent ? 'overview-live' : 'section-note', t(recent ? 'overview.receiving' : account.last_output_at === null ? 'overview.waiting' : 'overview.active')));
-          list.append(row);
+          const key = JSON.stringify([account.provider,account.account_id]);
+          let entry = overviewAccountRows.get(key);
+          if (!entry) {
+            const row = document.createElement('div'); row.className = 'overview-account';
+            const info = document.createElement('div'); entry = {row};
+            for (const name of ['name','models','requests','activity','source']) { entry[name] = makeText(name==='name'?'strong':'p','',''); info.append(entry[name]); }
+            entry.badge = makeText('span','',''); row.append(info,entry.badge); list.append(row); overviewAccountRows.set(key,entry);
+          }
+          put(entry.name,`${provider} · ${label}`);
+          put(entry.models,(account.recent_models || Object.keys(account.models)).map(model=>Object.hasOwn(account.models,model) && account.models[model] ? `${model} × ${account.models[model]}` : model).join(' · '));
+          const active = account.requests>0;
+          put(entry.requests,active ? t('overview.requests',{count:account.requests,seconds:Math.max(0,Math.floor(data.server_time-account.started_at))}) : t('overview.idle'));
+          const lastToken = account.last_token_at ?? account.last_output_at;
+          entry.activity.hidden = lastToken===null || lastToken===undefined;
+          if (!entry.activity.hidden) put(entry.activity,t('overview.lastActivity',{seconds:Math.max(0,Math.floor(data.server_time-lastToken))}));
+          put(entry.source,t('overview.accountSource',{source:t(`overview.source.${account.usage_source}`)}));
+          const lastOutput = account.active_last_output_at!==undefined ? account.active_last_output_at : account.last_output_at;
+          const recent = active && lastOutput!==null && data.server_time-lastOutput<3;
+          entry.badge.className = recent ? 'overview-live' : 'section-note';
+          put(entry.badge,t(!active ? 'overview.recentAccount' : recent ? 'overview.receiving' : lastOutput===null ? 'overview.waiting' : 'overview.active'));
         }
-        if (!data.accounts.length) list.append(makeText('p', 'empty', t('overview.empty')));
+        if (!data.accounts.length && !list.children.length) list.append(makeText('p', 'empty', t('overview.empty')));
       }
       function stopOverview() {
         overviewGeneration += 1;

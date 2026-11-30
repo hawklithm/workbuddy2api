@@ -169,6 +169,20 @@ def test_json_logger_adds_correlation_and_logging_failure_is_harmless():
     assert fields['upstream_code'] == '7' and 'secret-token' not in str(fields) and 'private' not in str(fields)
 
 
+def test_exhausted_candidates_preserve_anthropic_error_envelope_and_headers():
+    from codebuddy_proxy.model_failover import no_candidate_response
+    from starlette.background import BackgroundTask
+    background=BackgroundTask(lambda:None)
+    response=JSONResponse({'type':'error','error':{'data':{'code':14018,'msg':'额度已用尽'}}},status_code=429,
+                          headers={'Retry-After':'30'},background=background)
+    result=no_candidate_response(response,2,5,'允许使用的账号均在冷却中')
+    data=json.loads(result.body)
+    assert result.status_code==429 and data['type']=='error' and data['error']['code']=='14018'
+    assert '已尝试 2 个账号' in data['error']['message']
+    assert result.headers['retry-after']=='30' and result.background is background
+    assert int(result.headers['content-length'])==len(result.body)
+
+
 def test_http_middleware_links_client_summary_to_completed_stream(tmp_path, monkeypatch):
     from types import MethodType
     import codebuddy_proxy.__main__ as proxy

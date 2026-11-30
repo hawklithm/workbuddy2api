@@ -107,7 +107,9 @@ def test_admin_routes_require_write_marker_and_never_expose_verifier(tmp_path):
         assert 'verifier' not in job
         assert client.post(f"/admin/api/qoder/logins/{job['id']}/poll").status_code == 403
         assert client.delete(f"/admin/api/qoder/logins/{job['id']}", headers={'X-Account-Manager': '1'}).json()['status'] == 'cancelled'
-        assert client.get('/admin/api/qoder/accounts').json() == {'accounts': []}
+        snapshot = client.get('/admin/api/qoder/accounts').json()
+        assert snapshot['accounts'] == []
+        assert snapshot['settings'] == {'auto_checkin_enabled': False, 'keepalive_enabled': True}
         global_job = client.post('/admin/api/qoder-global/logins', json={}, headers={'X-Account-Manager': '1'}).json()
         assert urlparse(global_job['auth_url']).hostname == 'qoder.com'
         assert client.post(f"/admin/api/qoder/logins/{global_job['id']}/poll", headers={'X-Account-Manager': '1'}).status_code == 404

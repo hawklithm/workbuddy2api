@@ -21,7 +21,7 @@ def session_key(body, headers):
              or text(body.get('session_id')) or text(metadata.get('session_id'))
              or text(metadata.get('sessionId'))
              or next((headers[key] for key in SESSION_HEADERS if headers.get(key)), '')
-             or text(body.get('conversation_id')))
+             or text(body.get('conversation_id')) or text(body.get('prompt_cache_key')))
     if not value or len(value) > 512:
         raise SessionRoutingError('自动分配需要客户端提供稳定的 session ID（例如 X-Session-Id 请求头）')
     return hashlib.sha256(('session-routing-v1|' + value).encode()).hexdigest()
@@ -133,6 +133,19 @@ class SessionRouting:
                 self.log_event('session_account_outcome', session_hash=session, model=model,
                                provider=provider, account_id=account, outcome=outcome,
                                failures=failures, blocked_until=until or None, reason=reason)
+        finally:
+            db.close()
+
+    def model_status(self, model):
+        if not self.path.exists():
+            return [], []
+        db = sqlite3.connect(self.path.resolve().as_uri()+'?mode=ro',uri=True,timeout=10)
+        try:
+            db.execute('BEGIN')
+            rows = [{'provider':p,'account_id':a,'failures':f,'blocked_until':u,'reason':r}
+                    for p,a,f,u,r in db.execute('SELECT provider,account,failures,blocked_until,reason FROM availability WHERE model=?',(model,))]
+            excluded = list(db.execute('SELECT provider,account FROM assignment_exclusions WHERE model=?',(model,)))
+            return rows, excluded
         finally:
             db.close()
 

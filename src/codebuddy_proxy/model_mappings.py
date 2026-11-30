@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from buddy_agent_auth.providers.codebuddy.account_store import _atomic_json, _root_lock
 
-SCOPES = ('workbuddy-domestic', 'workbuddy-global', 'trae', 'loomy')
+SCOPES = ('workbuddy-domestic', 'workbuddy-global', 'trae', 'loomy', 'qoder-cn', 'qoder-global')
 
 
 class MappingError(ValueError):

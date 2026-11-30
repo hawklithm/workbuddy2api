@@ -375,7 +375,8 @@ class ResponsesStreamConverter:
                 "type": "response.created",
                 "response": {
                     "id": self.response_id,
-                    "object": "realtime.response",
+                    "object": "response",
+                    "model": self.model,
                     "status": "in_progress",
                     "created_at": self.created_at,
                 },
@@ -384,7 +385,8 @@ class ResponsesStreamConverter:
                 "type": "response.in_progress",
                 "response": {
                     "id": self.response_id,
-                    "object": "realtime.response",
+                    "object": "response",
+                    "model": self.model,
                     "status": "in_progress",
                 },
             }))
@@ -436,7 +438,7 @@ class ResponsesStreamConverter:
                     self.content_part_added = True
                     events.append(("response.content_part.added", {
                         "type": "response.content_part.added",
-                        "part": {"type": "text", "text": ""},
+                        "part": {"type": "output_text", "text": "", "annotations": []},
                     }))
 
                 # 发出文本delta
@@ -541,7 +543,7 @@ class ResponsesStreamConverter:
             }))
             events.append(("response.content_part.done", {
                 "type": "response.content_part.done",
-                "part": {"type": "text", "text": self.text},
+                "part": {"type": "output_text", "text": self.text, "annotations": []},
             }))
 
         # 关闭消息item
@@ -552,7 +554,7 @@ class ResponsesStreamConverter:
                     "id": self.response_id + "_msg",
                     "type": "message",
                     "role": "assistant",
-                    "content": [{"type": "text", "text": self.text}] if self.text else [],
+                    "content": [{"type": "output_text", "text": self.text, "annotations": []}] if self.text else [],
                 },
             }))
 
@@ -585,7 +587,7 @@ class ResponsesStreamConverter:
                 "id": self.response_id + "_msg",
                 "type": "message",
                 "role": "assistant",
-                "content": [{"type": "text", "text": self.text}] if self.text else [],
+                "content": [{"type": "output_text", "text": self.text, "annotations": []}] if self.text else [],
             })
         for index, call in sorted(self.function_calls.items()):
             output_items.append({
@@ -608,15 +610,19 @@ class ResponsesStreamConverter:
             usage_out["input_tokens"] = self.usage.get("prompt_tokens", 0)
             usage_out["output_tokens"] = self.usage.get("completion_tokens", 0)
             usage_out["total_tokens"] = self.usage.get("total_tokens", 0)
+            usage_out["input_tokens_details"]["cached_tokens"] = (self.usage.get("prompt_tokens_details") or {}).get("cached_tokens", 0)
             usage_out["output_tokens_details"]["reasoning_tokens"] = reasoning_tokens(self.usage)
 
-        # 发出completed
-        events.append(("response.completed", {
-            "type": "response.completed",
+        incomplete_reason = {"length": "max_output_tokens", "content_filter": "content_filter"}.get(self.finish_reason)
+        terminal_event = "response.incomplete" if incomplete_reason else "response.completed"
+        events.append((terminal_event, {
+            "type": terminal_event,
             "response": {
                 "id": self.response_id,
-                "object": "realtime.response",
-                "status": "completed",
+                "object": "response",
+                "model": self.model,
+                "status": "incomplete" if incomplete_reason else "completed",
+                **({"incomplete_details": {"reason": incomplete_reason}} if incomplete_reason else {}),
                 "created_at": self.created_at,
                 "output": output_items,
                 "usage": usage_out,

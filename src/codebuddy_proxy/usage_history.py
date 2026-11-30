@@ -1,5 +1,6 @@
 """Durable proxy counts and read-only imports of local client usage records."""
 import datetime as dt
+import copy
 from contextlib import contextmanager
 import functools
 import json
@@ -96,6 +97,11 @@ class UsageHistory:
         self.lock = threading.RLock()
         self.updated_at = 0
         self.imports = []
+        self.clock = time.monotonic
+        self.query_ttl = 30
+        self.scan_ttl = 60
+        self.scanned_at = None
+        self.query_cache = {}
 
     @contextmanager
     def connect(self):
@@ -114,9 +120,12 @@ class UsageHistory:
     def record(self, activity):
         # No prompt, response, credential or client session title is persisted.
         with self.connect() as db:
-            db.execute('INSERT OR IGNORE INTO requests VALUES (?,?,?,?,?,?,?,?)', (
+            inserted = db.execute('INSERT OR IGNORE INTO requests VALUES (?,?,?,?,?,?,?,?)', (
                 activity.id, day_of(activity.started_at), activity.provider, activity.account_id,
-                activity.model, *activity.counts, activity.source()))
+                activity.model, *activity.counts, activity.source())).rowcount
+        if inserted:
+            with self.lock:
+                self.query_cache.clear()
 
     def cached(self, path, parse):
         stat = path.stat()
@@ -311,14 +320,23 @@ class UsageHistory:
                         self.clients('.codebuddy', 'codebuddy'), self.buddy_daily(), self.buddy_daily(True),
                         self.trae_gateway(), self.trae_client()]
         self.updated_at = time.time()
+        self.scanned_at = self.clock()
+        self.query_cache.clear()
 
-    def snapshot(self, start, end, source=None, provider=None):
+    def snapshot(self, start, end, source=None, provider=None, refresh=False):
         if not valid_day(start) or not valid_day(end) or start > end:
             raise ValueError('invalid date range')
         if (dt.date.fromisoformat(end) - dt.date.fromisoformat(start)).days > 365:
             raise ValueError('date range exceeds 366 days')
         with self.lock:
-            if time.time() - self.updated_at >= 60:
+            key = (start,end,source or 'all',provider or None)
+            now = self.clock()
+            scan_due = not self.updated_at or self.scanned_at is None or now-self.scanned_at>=self.scan_ttl
+            self.query_cache = {k:v for k,v in self.query_cache.items() if now-v['at']<self.query_ttl}
+            cached = self.query_cache.get(key)
+            if not refresh and not scan_due and cached is not None:
+                return {**copy.deepcopy(cached['payload']),'cache_hit':True}
+            if refresh or scan_due:
                 self.refresh()
             sources = []
             with self.connect() as db:
@@ -335,19 +353,18 @@ class UsageHistory:
                     'range_tokens': sum(r['input_tokens'] + r['output_tokens'] + r['cache_write_tokens'] for r in item['rows'] if start <= r['day'] <= end),
                     'available_tokens': sum(r['input_tokens'] + r['output_tokens'] + r['cache_write_tokens'] for r in item['rows'])})
             choices = [m for m in metadata if (not provider or m['provider'] == provider)]
-            # Never sum client and proxy ledgers: their requests may overlap.
-            selected = next((m['id'] for m in choices if m['id'] == source), None) if source else next(
-                (m['id'] for m in sorted(choices, key=lambda m: (m['range_tokens'], m['available_tokens']), reverse=True) if m['available_tokens']), choices[0]['id'] if choices else None)
+            selected = 'all' if not source or source=='all' else next((m['id'] for m in choices if m['id']==source),None)
+            included = [m['id'] for m in choices if (selected=='all' or m['id']==selected) and m['status'] in ('ok','partial')]
             groups, accounts, models = {}, {}, {}
             totals = dict.fromkeys(FIELDS, 0)
             for item in sources:
-                if item['id'] != selected:
+                if item['id'] not in included:
                     continue
                 for row in item['rows']:
                     if not start <= row['day'] <= end:
                         continue
                     for dest in (totals, groups.setdefault(row['day'], dict.fromkeys(FIELDS, 0)),
-                                 accounts.setdefault(row['account_id'], dict.fromkeys(FIELDS, 0)),
+                                 accounts.setdefault((item['provider'],row['account_id']), dict.fromkeys(FIELDS, 0)),
                                  models.setdefault(row['model'], dict.fromkeys(FIELDS, 0))):
                         for field in FIELDS:
                             dest[field] += row[field]
@@ -357,9 +374,16 @@ class UsageHistory:
                 day = cursor.isoformat()
                 series.append(dict(day=day, **groups.get(day, dict.fromkeys(FIELDS, 0))))
                 cursor += dt.timedelta(days=1)
-            return dict(start=start, end=end, source=selected, sources=metadata, totals=totals, series=series,
-                        accounts=[dict(account_id=k, **v) for k, v in accounts.items()],
-                        models=[dict(model=k, **v) for k, v in models.items()], updated_at=self.updated_at)
+            generated = time.time()
+            result = dict(start=start, end=end, source=selected, sources=metadata, included_sources=included,
+                          potential_overlap=selected=='all' and sum(m['range_tokens']>0 for m in choices if m['id'] in included)>1,
+                          totals=totals, series=series,accounts=[dict(provider=k[0],account_id=k[1], **v) for k, v in accounts.items()],
+                          models=[dict(model=k, **v) for k, v in models.items()], updated_at=self.updated_at,
+                          generated_at=generated,cache_expires_at=generated+self.query_ttl,cache_ttl_seconds=self.query_ttl,cache_hit=False)
+            self.query_cache[key] = {'at':self.clock(),'payload':copy.deepcopy(result)}
+            while len(self.query_cache)>16:
+                self.query_cache.pop(next(iter(self.query_cache)))
+            return result
 
 
 def find_usage(value, depth=0):

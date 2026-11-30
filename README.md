@@ -1,6 +1,6 @@
 # WorkBuddy2API
 
-> A local proxy exposing WorkBuddy and Trae CN models through OpenAI, Anthropic, and Responses compatible APIs.
+> A local proxy exposing WorkBuddy, Trae CN, Loomy, and Qoder CN/Global models through OpenAI, Anthropic, and Responses compatible APIs.
 
 > **中文版文档见 [README_zh.md](README_zh.md).**
 
@@ -11,6 +11,8 @@ For unexplained Windows process exits, use the [independent process monitor](doc
 The experimental Trae CN OpenAI endpoints are `GET /trae/v1/models` and `POST /trae/v1/chat/completions`. They use linked Trae accounts; if multiple accounts exist, use the `X-Trae-Account-Id` header for the standalone Trae endpoints or configure per-model routing for the unified endpoints. Account IDs are available as `accounts[].id` from the local `GET /admin/api/trae/accounts` endpoint. Model lists are cached per account for six hours; `GET /trae/v1/models?refresh=true` forces a refresh. The response's `source` and `stale` fields identify upstream data and fallbacks; the static fallback can be outdated and does not prove account access. Supply a Trae model name and `messages` for chat. Streaming and non-streaming responses are supported; Trae Responses and Anthropic APIs are not yet supported. Basic text generation was tested against a real account; tool calls have only been tested offline. Trae usage is separate from WorkBuddy account selection.
 
 The account management page can query remaining WorkBuddy and Trae CN credits per account on demand, including package details. Unreadable balances and failed queries are not treated as zero.
+
+Qoder CN and Global accounts support persistent credit/check-in status, manual claims, token keepalive, and an independent automatic check-in setting (off by default). Their models participate in unified routing, model-name mappings, account cooldowns, and token statistics. Global model discovery, text generation, token refresh, and a two-turn Responses tool call were tested with a real account; no daily reward was available to validate an actual claim, and CN has only offline coverage. See [Qoder provider integration](docs/qoder-provider-integration.md) for API details, scheduling, and activation requirements.
 
 Use the Model routing tab to select a provider and account for each model offered by the account catalogs. Configured routes apply to `/v1/chat/completions`, `/v1/responses`, and `/v1/messages`; unconfigured models use a default account whose catalog offers the requested model, preferring WorkBuddy when both providers offer it. Missing model catalogs or route targets return an error; per-model automatic switching is off by default.
 

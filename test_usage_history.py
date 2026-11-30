@@ -181,3 +181,65 @@ def test_native_usage_arrays_count_messages_without_nested_double_counting():
     result = find_usage([{'model':'m', 'usage': {'inputTokens': 2, 'outputTokens': 1}},
                          {'usage': {'inputTokens': 5, 'outputTokens': 0}, 'message': {'usage': {'inputTokens': 3, 'outputTokens': 0}}}])
     assert sum(values[0] + values[1] for _, values in result) == 6
+
+
+def test_all_sources_merge_date_provider_and_account_namespaces(history):
+    day=dt.datetime(2026,11,20,12).timestamp()
+    for provider,amount in [('trae',10),('loomy',20)]:
+        activity=SimpleNamespace(id=provider,provider=provider,account_id='same',model='m',started_at=day,counts=[amount,1],source=lambda:'upstream')
+        history.record(activity)
+    write_json(history.buddy/'trae/api_gateway_logs.json',[{'ts':int(day*1000),'promptTokens':30,'completionTokens':2,'model':'m'}])
+    result=history.snapshot('2026-11-20','2026-11-20','all')
+    assert result['source']=='all' and result['totals']['total_tokens']==64 and result['totals']['records']==3
+    assert result['potential_overlap']
+    same=[r for r in result['accounts'] if r['account_id']=='same']
+    assert {(r['provider'],r['input_tokens']) for r in same}=={('trae',10),('loomy',20)}
+    assert result['models'][0]['input_tokens']==60
+    assert result['series'][0]['input_tokens']==60
+    assert history.snapshot('2026-11-20','2026-11-20',None,'trae')['totals']['total_tokens']==43
+    assert history.snapshot('2026-11-20','2026-11-20','proxy-trae')['totals']['total_tokens']==11
+    assert history.snapshot('2026-11-21','2026-11-21','all')['totals']['total_tokens']==0
+    assert history.snapshot('2026-11-20','2026-11-20','not-a-source')['source'] is None
+
+
+def test_aggregate_cache_ttl_forced_refresh_and_insert_invalidation(history,monkeypatch):
+    now=[100.0];history.clock=lambda:now[0]
+    first=history.snapshot('2026-11-20','2026-11-20','all')
+    assert not first['cache_hit'] and first['cache_ttl_seconds']==30
+    first['totals']['input_tokens']=999
+    assert history.snapshot('2026-11-20','2026-11-20','all')['totals']['input_tokens']==0
+    original_refresh=history.refresh;scans=[]
+    def refresh():scans.append(1);original_refresh()
+    monkeypatch.setattr(history,'refresh',refresh)
+    now[0]=129.9;assert history.snapshot('2026-11-20','2026-11-20','all')['cache_hit']
+    now[0]=130.1;assert not history.snapshot('2026-11-20','2026-11-20','all')['cache_hit'] and scans==[]
+    now[0]=161;assert not history.snapshot('2026-11-20','2026-11-20','all')['cache_hit'] and len(scans)==1
+    assert not history.snapshot('2026-11-20','2026-11-20','all',refresh=True)['cache_hit'] and len(scans)==2
+    activity=SimpleNamespace(id='new',provider='loomy',account_id='a',model='m',started_at=dt.datetime(2026,11,20,12).timestamp(),counts=[9,1],source=lambda:'upstream')
+    history.record(activity)
+    result=history.snapshot('2026-11-20','2026-11-20','all')
+    assert not result['cache_hit'] and result['totals']['total_tokens']==10
+
+
+def test_cache_keys_isolate_filters_and_concurrent_misses_share_scan(history,monkeypatch):
+    original=history.refresh;scans=[]
+    def refresh():scans.append(1);original()
+    monkeypatch.setattr(history,'refresh',refresh)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results=list(pool.map(lambda _:history.snapshot('2026-11-20','2026-11-20','all'),range(4)))
+    assert len(scans)==1 and sum(r['cache_hit'] for r in results)==3
+    assert not history.snapshot('2026-11-20','2026-11-20','all','trae')['cache_hit']
+    assert not history.snapshot('2026-11-21','2026-11-21','all')['cache_hit']
+    for day in range(1,22):history.snapshot(f'2026-11-{day:02d}',f'2026-11-{day:02d}','all')
+    assert len(history.query_cache)<=16
+
+
+def test_manual_refresh_bypasses_external_scan_and_query_ttls(history):
+    path=history.home/'.workbuddy/projects/p/one.jsonl';path.parent.mkdir(parents=True)
+    row={'timestamp':'2026-11-20T12:00:00+08:00','usage':{'input_tokens':9,'output_tokens':1}}
+    path.write_text(json.dumps(row)+'\n',encoding='utf-8')
+    assert history.snapshot('2026-11-20','2026-11-20','all')['totals']['total_tokens']==10
+    with path.open('a',encoding='utf-8') as stream:stream.write(json.dumps(row)+'\n')
+    assert history.snapshot('2026-11-20','2026-11-20','all')['totals']['total_tokens']==10
+    refreshed=history.snapshot('2026-11-20','2026-11-20','all',refresh=True)
+    assert refreshed['totals']['total_tokens']==20 and not refreshed['cache_hit']
