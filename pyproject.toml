@@ -1,6 +1,6 @@
 [project]
 name = "workbuddy2api"
-version = "2.0.8"
+version = "2.0.9.dev1"
 description = "Local OpenAI/Responses/Anthropic compatible proxy for CodeBuddy"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -8,9 +8,11 @@ dependencies = [
     "fastapi>=0.104.0",
     "uvicorn>=0.24.0",
     "httpx[socks]>=0.25.0",
+    "cryptography>=41.0",
     "requests>=2.31.0",
-    "buddy-agent-auth>=0.1.1,<0.2",
-    "buddy-agent-checkin[workbuddy]>=0.1.2,<0.2",
+    "buddy-agent-auth>=0.1.2,<0.2",
+    "buddy-agent-checkin[workbuddy]>=0.1.3,<0.2",
+    "tiktoken>=0.12,<1",
 ]
 
 [project.optional-dependencies]
@@ -29,13 +31,9 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-codebuddy_proxy = ["models_config.*.json", "admin.html", "default_prompt.md"]
+codebuddy_proxy = ["models_config.*.json", "admin.html", "default_prompt.md", "tokenizer_data/*.gz", "tokenizer_data/*.txt"]
 
 [dependency-groups]
 dev = [
     "pytest>=7.4.0",
 ]
-
-[tool.uv.sources]
-buddy-agent-auth = { path = "../trae2api/dist/buddy_agent_auth-0.1.1-py3-none-any.whl" }
-buddy-agent-checkin = { path = "../trae2api/dist/buddy_agent_checkin-0.1.2-py3-none-any.whl" }

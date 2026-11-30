@@ -17,6 +17,7 @@
       --accent: #4868e8;
       --accent-hover: #3654cd;
       --accent-soft: #edf1ff;
+      --upload: #a9570b;
       --danger: #bd3844;
       --danger-soft: #fff0f1;
       --success: #13764e;
@@ -36,6 +37,7 @@
         --accent: #91a5ff;
         --accent-hover: #b2bfff;
         --accent-soft: #293456;
+        --upload: #f4bc73;
         --danger: #ff9aa3;
         --danger-soft: #40252e;
         --success: #7ad7aa;
@@ -84,14 +86,96 @@
     .modal-card { width: min(100%, 480px); padding: 24px; border: 1px solid var(--line); border-radius: 20px; background: var(--surface); box-shadow: var(--shadow); }
     .modal-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
     .modal-close { border: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: 26px; line-height: 1; }
+    .mapping-dialog { width: min(720px, calc(100% - 32px)); max-height: calc(100dvh - 32px); padding: 0; border: 0; border-radius: 20px; color: var(--text); background: var(--surface); }
+    .mapping-dialog::backdrop { background: rgb(10 16 32 / 55%); }
+    .policy-dialog { width: min(880px, calc(100% - 32px)); }
+    .policy-dialog .toolbar { flex-wrap: wrap; }
+    .policy-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 16px 0; min-width: 0; padding: 0; border: 0; }
+    .policy-grid label { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 13px; }
+    .policy-grid input, .policy-grid select, #policy-select { width: 100%; min-width: 0; min-height: 38px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); background: var(--surface); font: inherit; }
+    .policy-grid label.policy-check { flex-direction: row; align-items: center; }
+    .policy-check input { width: 18px; min-height: 18px; flex-shrink: 0; }
+    .policy-preview { border-top: 1px solid var(--line); margin-top: 20px; padding-top: 16px; }
+    #policy-preview-result { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+    @media (max-width: 540px) { .policy-grid { grid-template-columns: minmax(0, 1fr); } }
+    .mapping-dialog .modal-card { width: 100%; max-height: calc(100dvh - 32px); overflow-y: auto; }
+    .mapping-form { display: grid; gap: 10px; margin-top: 20px; }
+    .mapping-dialog .routing-row { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+    .mapping-dialog .routing-row input { width: 100%; min-width: 0; min-height: 38px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); background: var(--surface); font: inherit; }
+    .mapping-dialog .routing-row span { overflow-wrap: anywhere; }
+    #mapping-list .routing-row { grid-template-columns: minmax(0, 1fr) auto; }
+    .routing-toolbar { flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end; max-width: 100%; min-width: 0; }
+    .routing-toolbar .button { white-space: normal; }
+    .loomy-dialog { max-width: 440px; padding: 28px; }
+    .loomy-dialog-badge { display: inline-flex; margin-bottom: 14px; padding: 5px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 750; letter-spacing: .04em; }
+    .loomy-form { display: grid; gap: 18px; margin-top: 24px; }
+    .loomy-field { display: grid; gap: 8px; color: var(--text); font-size: 13px; font-weight: 700; }
+    .loomy-field input { width: 100%; min-width: 0; height: 46px; padding: 0 13px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft); color: var(--text); font: inherit; font-weight: 500; }
+    .loomy-field input:focus-visible { border-color: var(--accent); outline: 3px solid color-mix(in srgb, var(--accent) 30%, transparent); outline-offset: 1px; }
+    .loomy-code-row { display: flex; gap: 9px; }
+    .loomy-code-row input { flex: 1; }
+    .loomy-code-row .button { flex: 0 0 auto; }
+    .loomy-submit { width: 100%; min-height: 46px; }
+    .loomy-status { min-height: 18px; margin: -4px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+    .loomy-status.error { color: var(--danger); }
     .provider-options { display: grid; gap: 10px; margin-top: 22px; }
     .provider-option { display: grid; gap: 4px; width: 100%; padding: 15px 16px; text-align: left; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-soft); color: var(--text); cursor: pointer; font-weight: 700; }
     .provider-option:hover, .provider-option:focus-visible { border-color: var(--accent); outline-color: var(--accent); }
     .provider-option small { color: var(--muted); font-size: 12px; font-weight: 400; }
     .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+    .overview-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 20px 0; }
+    .overview-metric { padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-soft); }
+    .overview-metric span { display: block; color: var(--muted); font-size: 12px; }
+    .overview-metric strong { display: block; margin-top: 8px; font-size: 26px; font-variant-numeric: tabular-nums; }
+    .overview-chart { width: 100%; height: auto; margin: 12px 0; color: var(--muted); }
+    .overview-chart text { fill: currentColor; font-size: 12px; }
+    .overview-legend { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 12px; font-size: 12px; }
+    .overview-legend span::before { display: inline-block; width: 18px; height: 3px; margin-right: 7px; vertical-align: middle; background: currentColor; content: ''; }
+    .overview-upload { color: var(--upload); }
+    .overview-download { color: var(--accent); }
+    .overview-account { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; }
+    .overview-account p { margin: 5px 0 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+    .overview-live { color: var(--success); font-size: 12px; }
+    .history-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 18px 0; }
+    .history-controls label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; color: var(--muted); font-size: 12px; min-width: 120px; max-width: 100%; }
+    .history-controls input, .history-controls select { width: 100%; min-width: 0; min-height: 36px; padding: 7px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; }
+    .history-controls .history-source-control { flex: 1 1 240px; min-width: 0; }
+    #overview-history-panel .overview-metric strong { font-size: clamp(16px, 2.2vw, 24px); overflow-wrap: anywhere; }
+    .history-breakdowns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+    .history-row { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+    .history-row span { overflow-wrap: anywhere; min-width: 0; }
+    .history-row strong { white-space: nowrap; }
+    @media (max-width: 600px) {
+      .history-breakdowns, #overview-history-panel .overview-metrics { grid-template-columns: 1fr; }
+      #overview-history-panel .overview-metric strong { font-size: 24px; }
+    }
     .routing-list { display: grid; gap: 10px; }
     .routing-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, 1fr); align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
-    .routing-model-row { grid-template-columns: minmax(0, 1fr) minmax(180px, 1fr) auto auto; }
+    .routing-model-row { grid-template-columns: minmax(0, 1fr) minmax(160px, 1fr) auto auto auto; }
+    .routing-model-row > strong { min-width: 0; overflow-wrap: anywhere; }
+    #cooldown-dialog .modal-heading > div { min-width: 0; overflow-wrap: anywhere; }
+    .routing-row-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
+    .assignment-counts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--muted); }
+    .cooldown-list { display: grid; gap: 12px; margin-top: 14px; }
+    .cooldown-account { border: 1px solid var(--line); border-radius: 12px; padding: 14px; min-width: 0; }
+    .cooldown-account-head { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+    .cooldown-account p { margin: 6px 0 0; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+    .cooldown-account strong { overflow-wrap: anywhere; }
+    .cooldown-badge { border-radius: 8px; padding: 4px 8px; font-size: 12px; color: var(--muted); background: var(--surface-soft); }
+    .cooldown-badge[data-state="cooling"], .cooldown-badge[data-state="retrying"] { color: var(--danger); background: var(--danger-soft); }
+    .cooldown-badge[data-state="ready"] { color: var(--success); background: var(--success-soft); }
+    .routing-switch-control { display: flex; align-items: center; gap: 4px; }
+    .routing-switch-control label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+    .order-open { border: 0; padding: 4px; background: transparent; color: var(--accent); cursor: pointer; }
+    .switch-order-popover { position: fixed; z-index: 40; width: min(420px, calc(100vw - 24px)); max-height: min(560px, calc(100dvh - 24px)); overflow-y: auto; padding: 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+    .switch-order-popover h3 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+    .switch-order-popover .panel-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px; margin-bottom: 10px; }
+    .switch-order-list { display: grid; gap: 8px; padding: 0; margin: 14px 0; list-style: none; }
+    .switch-order-item { display: flex; align-items: center; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft); cursor: grab; }
+    .switch-order-item.dragging { opacity: .45; }
+    .switch-order-item .order-name { flex: 1; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
+    .switch-order-item .order-rank { color: var(--muted); font-size: 12px; }
+    .switch-order-item button { padding: 3px 6px; }
     .assignment-accounts { grid-column: 1 / -1; display: grid; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; }
     @media (max-width: 640px) { .routing-model-row { grid-template-columns: minmax(0, 1fr); } }
     .routing-row select { width: 100%; min-height: 38px; padding: 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); }
@@ -218,6 +302,8 @@
       .account-actions { justify-items: start; }
       .progress-top { align-items: flex-start; }
       .settings-row { align-items: flex-start; }
+      .mapping-dialog .routing-row { grid-template-columns: minmax(0, 1fr); }
+      .overview-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
   </style>
 </head>
@@ -241,11 +327,79 @@
     <div id="notice" class="notice" role="status" aria-live="polite"></div>
 
     <nav class="tabs" aria-label="管理页面">
+      <button id="overview-tab" class="button" type="button" data-i18n="tabs.overview">总览</button>
       <button id="accounts-tab" class="button primary" type="button" data-i18n="tabs.accounts">账号管理</button>
       <button id="routing-tab" class="button" type="button" data-i18n="tabs.routing">模型路由</button>
     </nav>
 
     <div class="layout">
+      <section id="overview-panel" class="panel" aria-labelledby="overview-heading" hidden>
+        <div class="panel-heading"><div><h2 id="overview-heading" data-i18n="overview.heading">代理实时总览</h2>
+          <p class="section-note" data-i18n="overview.description">每秒刷新账号活动与 token 用量，优先使用上游回报，缺失字段由本地分词估算。</p></div>
+          <span id="overview-status" class="section-note" role="status" aria-live="polite"></span></div>
+        <div class="toolbar" style="margin-top:16px" role="group" aria-label="总览视图" data-i18n-aria-label="history.views">
+          <button id="overview-live-tab" class="button small primary" type="button" aria-pressed="true" data-i18n="history.live">实时总览</button>
+          <button id="overview-history-tab" class="button small" type="button" aria-pressed="false" data-i18n="history.heading">历史总览</button>
+        </div>
+        <div id="overview-live-panel">
+        <div class="overview-metrics">
+          <div class="overview-metric"><span data-i18n="overview.activeAccounts">请求中的账号</span><strong id="overview-account-count">—</strong></div>
+          <div class="overview-metric"><span data-i18n="overview.activeRequests">进行中的请求</span><strong id="overview-request-count">—</strong></div>
+          <div class="overview-metric"><span data-i18n="overview.inputTotal">累计上行 token</span><strong id="overview-input-count">—</strong></div>
+          <div class="overview-metric"><span data-i18n="overview.outputTotal">累计下行 token</span><strong id="overview-output-count">—</strong></div>
+        </div>
+        <h3 data-i18n="overview.chartTitle">Token 速率 · 上游优先</h3>
+        <p class="section-note" data-i18n="overview.chartNote">优先使用聊天响应中的 usage，缺失字段用 cl100k_base 本地估算。流式期间暂估，收到累计用量后按已收到文本的分布校准曲线；秒级分布仍为估算。非流式回复在整包到达时计入。</p>
+        <p id="overview-speed" class="section-note"></p>
+        <p id="overview-source" class="section-note"></p>
+        <div class="overview-legend"><span class="overview-upload" data-i18n="overview.upload">上行 · 消息与工具定义（右轴）</span><span class="overview-download" data-i18n="overview.download">下行 · 回复、思考与工具调用（左轴）</span></div>
+        <p id="overview-excluded" class="section-note" hidden></p>
+        <svg id="overview-chart" class="overview-chart" viewBox="0 0 800 200" role="img" aria-label="最近两分钟本地估算的上行与下行 token 速率" data-i18n-aria-label="overview.chartAria">
+          <line id="overview-chart-grid" x1="52" y1="22" x2="784" y2="22" stroke="var(--line)" stroke-dasharray="4 4"/>
+          <line id="overview-chart-axis" x1="52" y1="166" x2="784" y2="166" stroke="var(--line)"/>
+          <text id="overview-chart-max" class="overview-download" x="4" y="26">0</text><text class="overview-download" x="28" y="170">0</text>
+          <text id="overview-chart-input-max" class="overview-upload" x="798" y="26" text-anchor="end">0</text><text id="overview-chart-input-zero" class="overview-upload" x="798" y="170" text-anchor="end">0</text>
+          <text id="overview-chart-start" x="52" y="192"></text><text id="overview-chart-end" x="784" y="192" text-anchor="end"></text>
+          <path id="overview-chart-path" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linejoin="round"/>
+          <path id="overview-chart-input" fill="none" stroke="var(--upload)" stroke-width="2.5" stroke-linejoin="round"/>
+        </svg>
+        <h3 data-i18n="overview.accountsTitle">近期活动账号 · 最近 5 分钟</h3>
+        <p class="section-note" data-i18n="overview.activityNote">展示正在请求或最近 5 分钟有 token 活动的账号。请求结束后保留至活动窗口到期；上方请求数仅统计进行中的请求。本地估算不等于已确认扣费。</p>
+        <div id="overview-accounts" class="routing-list" style="margin-top:12px"></div>
+        <p class="footer-note" data-i18n="overview.scope">仅统计当前代理进程启动后的流量；重启清零，不含绕过本代理的调用。切走此页或隐藏窗口时暂停刷新。</p>
+        </div>
+        <div id="overview-history-panel" hidden>
+          <p class="section-note" data-i18n="history.note">支持全部来源合并或单来源查看。全部来源按可读取记录相加，跨来源可能重复；这些记录不是官方账单。汇总缓存 30 秒，外部文件每 60 秒检查一次，手动查询立即检查。</p>
+          <div class="history-controls">
+            <label><span data-i18n="history.provider">供应商</span><select id="history-provider"><option value="" data-i18n="history.allProviders">全部供应商</option><option value="workbuddy">WorkBuddy CN</option><option value="workbuddy-global">WorkBuddy Global</option><option value="codebuddy">CodeBuddy CLI</option><option value="trae">Trae</option><option value="loomy">Loomy</option><option value="qoder-cn">Qoder CN</option><option value="qoder-global">Qoder Global</option></select></label>
+            <label class="history-source-control"><span data-i18n="history.source">数据来源</span><select id="history-source" aria-label="数据来源" data-i18n-aria-label="history.source"><option value="all" data-i18n="history.allSources">全部来源</option></select></label>
+            <label><span data-i18n="history.start">开始日期</span><input id="history-start" type="date"></label>
+            <label><span data-i18n="history.end">结束日期</span><input id="history-end" type="date"></label>
+            <button id="history-refresh" class="button small" type="button" data-i18n="history.refresh">查询历史</button>
+          </div>
+          <p id="history-status" class="section-note" role="status" aria-live="polite"></p>
+          <p id="history-coverage" class="section-note"></p>
+          <p id="history-merge-note" class="section-note" hidden></p>
+          <p id="history-cache-status" class="section-note" hidden></p>
+          <div class="overview-metrics">
+            <div class="overview-metric"><span data-i18n="history.input">输入 token</span><strong id="history-input">—</strong></div>
+            <div class="overview-metric"><span data-i18n="history.output">输出 token</span><strong id="history-output">—</strong></div>
+            <div class="overview-metric"><span data-i18n="history.cacheWrite">缓存创建 token（另计）</span><strong id="history-cache">—</strong></div>
+            <div class="overview-metric"><span data-i18n="history.total">总 token</span><strong id="history-total">—</strong></div>
+          </div>
+          <h3 data-i18n="history.chart">每日 token 消耗</h3>
+          <div class="overview-legend"><span class="overview-upload" data-i18n="history.input">输入 token</span><span class="overview-download" data-i18n="history.output">输出 token</span><span style="color:var(--muted)" data-i18n="history.cacheWrite">缓存创建 token（另计）</span></div>
+          <p id="history-empty" class="section-note" data-i18n="history.empty" hidden>此来源在所选日期没有可读取的用量记录。</p>
+          <svg id="history-chart" class="overview-chart" viewBox="0 0 800 210" role="img" aria-label="每日 token 消耗" data-i18n-aria-label="history.chart"></svg>
+          <p id="history-records" class="section-note"></p>
+          <div class="history-breakdowns">
+            <div><h3 data-i18n="history.accounts">按账号 · 前 20</h3><div id="history-accounts"></div></div>
+            <div><h3 data-i18n="history.models">按模型 · 前 20</h3><div id="history-models"></div></div>
+          </div>
+          <h3 data-i18n="history.sources">历史来源与覆盖范围</h3>
+          <div id="history-sources" class="routing-list"></div>
+        </div>
+      </section>
       <section id="accounts-panel" class="panel" aria-labelledby="accounts-heading">
         <div class="panel-heading">
           <div><h2 id="accounts-heading" data-i18n="unified.heading">已关联账号</h2>
@@ -273,9 +427,15 @@
           <a id="trae-login-link" class="auth-link" target="_blank" rel="noopener noreferrer" hidden data-i18n="trae.openLogin">打开登录页</a>
           <button id="trae-cancel" class="button small" type="button" hidden data-i18n="trae.cancelLogin">取消登录</button>
         </div>
+        <div class="trae-login-feedback"><span id="qoder-login-status" role="status" aria-live="polite"></span>
+          <a id="qoder-login-link" class="auth-link" target="_blank" rel="noopener noreferrer" hidden data-i18n="trae.openLogin">打开登录页</a>
+          <button id="qoder-cancel" class="button small" type="button" hidden data-i18n="trae.cancelLogin">取消登录</button>
+        </div>
         <div class="unified-account-list" aria-live="polite">
           <div id="account-list" class="account-list"></div>
           <div id="trae-list" class="account-list"></div>
+          <div id="qoder-list" class="account-list"></div>
+          <div id="loomy-list" class="account-list"></div>
         </div>
         <div class="account-section">
         <div class="settings-row">
@@ -314,13 +474,80 @@
       <section id="routing-panel" class="panel" aria-labelledby="routing-heading" hidden>
         <div class="panel-heading"><div><h2 id="routing-heading" data-i18n="routing.heading">模型路由</h2>
           <p class="section-note" data-i18n="routing.description">为模型指定账号；未设置时根据模型清单选择供应商的默认账号。</p></div>
-          <button id="routing-refresh" class="button small" type="button" data-i18n="routing.refresh">刷新模型</button></div>
+          <div class="toolbar routing-toolbar"><button id="mapping-open" class="button small" type="button" aria-haspopup="dialog" aria-controls="mapping-dialog" data-i18n="mapping.title">厂商模型名称映射</button>
+            <button id="policy-open" class="button small" type="button" aria-haspopup="dialog" aria-controls="policy-dialog" data-i18n="policy.title">供应商异常策略</button>
+            <button id="routing-refresh" class="button small" type="button" data-i18n="routing.refresh">刷新模型</button></div></div>
         <div class="routing-row"><label for="routing-default-account" data-i18n="routing.defaultAccount">WorkBuddy 默认账号</label><select id="routing-default-account"></select></div>
         <div class="routing-row"><label for="routing-default-trae" data-i18n="routing.defaultTrae">Trae CN 默认账号</label><select id="routing-default-trae"></select></div>
         <p id="routing-status" class="settings-status" role="status" aria-live="polite"></p>
         <div id="routing-list" class="routing-list"></div>
       </section>
     </div>
+    <dialog id="cooldown-dialog" class="mapping-dialog policy-dialog" aria-labelledby="cooldown-title" aria-describedby="cooldown-description">
+      <div class="modal-card">
+        <div class="modal-heading"><div><h2 id="cooldown-title"></h2>
+          <p id="cooldown-description" class="section-note" data-i18n="cooldown.description">按账号和模型展示实际路由状态，每秒刷新本地记录，不查询上游余额。可尝试只表示没有生效中的冷却或排除，不保证上游额度可用。</p></div>
+          <button id="cooldown-close" class="modal-close" type="button" aria-label="关闭" data-i18n-aria-label="unified.close">×</button></div>
+        <button id="cooldown-refresh" class="button small" type="button" data-i18n="cooldown.refresh">刷新状态</button>
+        <p id="cooldown-status" class="settings-status" role="status" aria-live="polite"></p>
+        <p id="cooldown-catalog" class="section-note"></p>
+        <div id="cooldown-list" class="cooldown-list"></div>
+      </div>
+    </dialog>
+    <dialog id="mapping-dialog" class="mapping-dialog" aria-labelledby="mapping-title" aria-describedby="mapping-description">
+      <div class="modal-card">
+        <div class="modal-heading"><div><h2 id="mapping-title" data-i18n="mapping.title">厂商模型名称映射</h2>
+          <p id="mapping-description" class="section-note" data-i18n="mapping.description">按厂商将原始模型 ID 映射为统一名称；未配置时使用原始 ID。</p></div>
+          <button id="mapping-close" class="modal-close" type="button" aria-label="关闭" data-i18n-aria-label="unified.close">×</button></div>
+        <div class="mapping-form">
+          <div class="routing-row"><label for="mapping-scope" data-i18n="mapping.provider">厂商</label><select id="mapping-scope" autofocus><option value="workbuddy-domestic" data-i18n="unified.cn">WorkBuddy 国内</option><option value="workbuddy-global">WorkBuddy Global</option><option value="trae">Trae CN</option><option value="loomy">Loomy</option><option value="qoder-cn">Qoder CN</option><option value="qoder-global">Qoder Global</option></select></div>
+          <div class="routing-row"><label for="mapping-upstream" data-i18n="mapping.upstream">原始模型 ID</label><input id="mapping-upstream" maxlength="256" autocomplete="off"></div>
+          <div class="routing-row"><label for="mapping-name" data-i18n="mapping.name">映射名称</label><input id="mapping-name" maxlength="256" autocomplete="off"></div>
+          <button id="mapping-save" class="button small primary" type="button" data-i18n="mapping.save">保存映射</button>
+        </div>
+        <p id="mapping-status" class="settings-status" role="status" aria-live="polite"></p>
+        <div id="mapping-list" class="routing-list"></div>
+      </div>
+    </dialog>
+    <dialog id="policy-dialog" class="mapping-dialog policy-dialog" aria-labelledby="policy-title" aria-describedby="policy-description">
+      <div class="modal-card">
+        <div class="modal-heading"><div><h2 id="policy-title" data-i18n="policy.title">供应商异常策略</h2>
+          <p id="policy-description" class="section-note" data-i18n="policy.description">先匹配精确业务码或错误类型，再保护明确的额度与认证错误，最后匹配 HTTP 状态码。同级按规则顺序匹配；空条件忽略，多个条件需同时满足。</p></div>
+          <button id="policy-close" class="modal-close" type="button" aria-label="关闭" data-i18n-aria-label="unified.close">×</button></div>
+        <div class="toolbar"><button id="policy-reload" class="button small" type="button" data-i18n="policy.reload">重新加载</button><button id="policy-add" class="button small" type="button" data-i18n="policy.add">新增规则</button><button id="policy-delete" class="button small" type="button" data-i18n="policy.delete">删除规则</button><button id="policy-defaults" class="button small" type="button" data-i18n="policy.defaults">恢复默认草稿</button></div>
+        <p id="policy-status" class="settings-status" role="status" aria-live="polite"></p>
+        <label for="policy-select" data-i18n="policy.rules">规则（修改后需保存全部规则）</label><select id="policy-select"></select>
+        <fieldset id="policy-fields" class="policy-grid">
+          <legend data-i18n="policy.rule">规则设置</legend>
+          <label><span data-i18n="policy.id">规则 ID</span><input id="policy-id" maxlength="64" autocomplete="off"></label>
+          <label><span data-i18n="policy.provider">供应商</span><select id="policy-provider"><option value="loomy">Loomy</option><option value="workbuddy">WorkBuddy</option><option value="trae">Trae</option><option value="qoder-cn">Qoder CN</option><option value="qoder-global">Qoder Global</option></select></label>
+          <label><span data-i18n="policy.http">HTTP 状态码（可选）</span><input id="policy-http" type="number" min="400" max="599" placeholder="429"></label>
+          <label><span data-i18n="policy.code">业务码（可选，精确匹配）</span><input id="policy-code" maxlength="128" autocomplete="off"></label>
+          <label><span data-i18n="policy.type">错误类型（可选，精确匹配）</span><input id="policy-type" maxlength="128" autocomplete="off" placeholder="rate_limit_error"></label>
+          <label><span data-i18n="policy.kind">业务含义</span><select id="policy-kind"><option value="rate_limit" data-i18n="policy.kind.rate_limit">临时限流</option><option value="busy" data-i18n="policy.kind.busy">服务繁忙</option><option value="quota" data-i18n="policy.kind.quota">额度耗尽</option><option value="quota_window" data-i18n="policy.kind.quota_window">周期额度受限</option><option value="auth" data-i18n="policy.kind.auth">认证异常</option><option value="error" data-i18n="policy.kind.error">其他异常</option></select></label>
+          <label class="policy-check"><input id="policy-enabled" type="checkbox"><span data-i18n="policy.enabled">启用规则</span></label>
+          <label class="policy-check"><input id="policy-balance" type="checkbox"><span data-i18n="policy.balance">检查真实余额</span></label>
+          <label class="policy-check"><input id="policy-retry" type="checkbox"><span data-i18n="policy.retry">允许重试当前账号</span></label>
+          <label class="policy-check"><input id="policy-respect" type="checkbox"><span data-i18n="policy.respect">遵守 Retry-After</span></label>
+          <label><span data-i18n="policy.interval">重试间隔（秒）</span><input id="policy-interval" type="number" min="0.1" max="300" step="0.1"></label>
+          <label><span data-i18n="policy.maxRetries">最多额外重试次数</span><input id="policy-max-retries" type="number" min="0" max="10" step="1"></label>
+          <label><span data-i18n="policy.budget">累计等待上限（秒）</span><input id="policy-budget" type="number" min="0" max="300" step="0.1"></label>
+          <label><span data-i18n="policy.exhausted">重试耗尽后</span><select id="policy-action"><option value="return_error" data-i18n="policy.return">返回错误，保留当前账号</option><option value="switch" data-i18n="policy.switch">按优先级切换（需开启自动切换）</option></select></label>
+        </fieldset>
+        <p class="section-note" data-i18n="policy.note">余额仅作辅助证据：查询失败为未知，总余额不能代表模型额度。每链路查一次，短缓存 5 秒；超时 3 秒。临时异常耗尽后短暂冷却，同账号模型仅放行一个恢复探测。已输出内容后不会重放请求。未匹配异常沿用默认逻辑。</p>
+        <button id="policy-save" class="button small primary" type="button" data-i18n="policy.save">保存全部规则</button>
+        <div class="policy-preview"><h3 data-i18n="policy.preview">离线预览</h3><p class="section-note" data-i18n="policy.previewNote">使用当前草稿，不查询余额、不发送模型请求。流式 HTTP 200 的错误会根据业务码或类型换算为错误状态码后匹配。</p>
+          <div class="policy-grid">
+            <label><span data-i18n="policy.provider">供应商</span><select id="policy-test-provider"><option value="loomy">Loomy</option><option value="workbuddy">WorkBuddy</option><option value="trae">Trae</option><option value="qoder-cn">Qoder CN</option><option value="qoder-global">Qoder Global</option></select></label>
+            <label><span data-i18n="policy.testHttp">原始 HTTP 状态码</span><input id="policy-test-http" type="number" min="100" max="599" value="429"></label>
+            <label><span data-i18n="policy.code">业务码（可选，精确匹配）</span><input id="policy-test-code" maxlength="128" value="429"></label>
+            <label><span data-i18n="policy.type">错误类型（可选，精确匹配）</span><input id="policy-test-type" maxlength="128" value="rate_limit_error"></label>
+            <label><span data-i18n="policy.message">错误原因</span><input id="policy-test-message" maxlength="512" value="模型服务当前繁忙，请稍候"></label>
+            <label><span>Retry-After</span><input id="policy-test-after" maxlength="128" placeholder="1"></label>
+          </div><button id="policy-preview" class="button small" type="button" data-i18n="policy.preview">离线预览</button><pre id="policy-preview-result" role="status" aria-live="polite"></pre>
+        </div>
+      </div>
+    </dialog>
     <div id="add-account-dialog" class="modal-backdrop" hidden>
       <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="add-dialog-title" aria-describedby="add-dialog-description">
         <div class="modal-heading"><div><h2 id="add-dialog-title" data-i18n="unified.dialogTitle">选择账号类型</h2>
@@ -330,10 +557,36 @@
           <button id="associate-button" class="provider-option" type="button"><span>WorkBuddy 国内</span><small data-i18n="unified.cnDescription">国内版账号</small></button>
           <button id="add-workbuddy-global" class="provider-option" type="button"><span data-i18n="unified.global">WorkBuddy Global</span><small data-i18n="unified.globalDescription">国际版账号</small></button>
           <button id="trae-add" class="provider-option" type="button"><span data-i18n="unified.trae">Trae CN</span><small data-i18n="unified.traeDescription">Trae 中国版账号</small></button>
+          <button id="qoder-add" class="provider-option" type="button"><span>Qoder CN</span></button>
+          <button id="qoder-global-add" class="provider-option" type="button"><span>Qoder Global</span></button>
+          <button id="loomy-add" class="provider-option" type="button"><span>Loomy</span></button>
+        </div>
+      </div>
+    </div>
+    <div id="loomy-login" class="modal-backdrop" hidden>
+      <div class="modal-card loomy-dialog" role="dialog" aria-modal="true" aria-labelledby="loomy-dialog-title" aria-describedby="loomy-dialog-description">
+        <div class="modal-heading">
+          <div><span class="loomy-dialog-badge">LOOMY</span><h2 id="loomy-dialog-title" data-i18n="loomy.title">手机号登录</h2>
+            <p id="loomy-dialog-description" class="section-note" data-i18n="loomy.description">使用 Loomy 账号绑定的手机号接收验证码。</p></div>
+          <button id="loomy-close" class="modal-close" type="button" aria-label="关闭" data-i18n-aria-label="unified.close">×</button>
+        </div>
+        <div class="loomy-form">
+          <label class="loomy-field" for="loomy-phone"><span data-i18n="loomy.phone">手机号</span><input id="loomy-phone" type="tel" inputmode="numeric" autocomplete="tel" maxlength="11" placeholder="请输入手机号" data-i18n-placeholder="loomy.phonePlaceholder"></label>
+          <div class="loomy-field"><label for="loomy-code" data-i18n="loomy.code">短信验证码</label><div class="loomy-code-row"><input id="loomy-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="请输入验证码" data-i18n-placeholder="loomy.codePlaceholder"><button id="loomy-send" class="button" type="button" data-i18n="loomy.send">获取验证码</button></div></div>
+          <p id="loomy-status" class="loomy-status" role="status" aria-live="polite"></p>
+          <button id="loomy-submit" class="button primary loomy-submit" type="button" data-i18n="loomy.submit">登录并关联</button>
         </div>
       </div>
     </div>
   </main>
+
+  <div id="switch-order-popover" class="switch-order-popover" role="dialog" aria-modal="false" aria-labelledby="switch-order-title" hidden>
+    <div class="panel-heading"><h3 id="switch-order-title"></h3><button id="switch-order-close" class="button small" type="button" aria-label="关闭切换顺序" data-i18n-aria-label="routing.orderClose">×</button></div>
+    <p class="section-note" data-i18n="routing.orderHint">从上到下拖拽排序。当前账号继续使用；切换时跳过冷却、已排除及不支持模型的账号，额度是否可用由上游确认。</p>
+    <ol id="switch-order-list" class="switch-order-list"></ol>
+    <div class="toolbar"><button id="switch-order-reset" class="button small" type="button" data-i18n="routing.orderReset">恢复默认顺序</button><button id="switch-order-save" class="button small primary" type="button" data-i18n="routing.orderSave">保存顺序</button></div>
+    <p id="switch-order-status" class="section-note" role="status" aria-live="polite"></p>
+  </div>
 
   <script>
     (() => {
@@ -347,6 +600,91 @@
       const LANGUAGE_STORAGE_KEY = "codebuddy.admin.language";
       const STRINGS = {
         "zh-CN": {
+          "tabs.overview": "总览",
+          "overview.heading": "代理用量总览",
+          "history.views": "总览视图",
+          "history.live": "实时总览",
+          "history.heading": "历史总览",
+          "history.note": "支持全部来源合并或单来源查看；这些记录不是官方账单，缺失不代表用量为零。全部来源按可读取记录相加，跨来源可能重复。汇总缓存 30 秒，外部文件每 60 秒检查一次，手动查询立即检查。",
+          "history.allSources": "全部来源", "history.merged": "全部来源 · 合并 {count} 个可读取来源 · {coverage}",
+          "history.overlap": "多个来源可能记录同一请求；当前按来源相加，未进行跨来源去重，不能视为去重后的账单。",
+          "history.cache": "{state} · 汇总缓存 {seconds} 秒 · 有效至 {time}", "history.cacheHit": "使用缓存", "history.cacheFresh": "已重新计算",
+          "history.provider": "供应商",
+          "history.allProviders": "全部供应商",
+          "history.source": "数据来源",
+          "history.start": "开始日期",
+          "history.end": "结束日期",
+          "history.refresh": "查询历史",
+          "history.input": "输入 token",
+          "history.output": "输出 token",
+          "history.cacheWrite": "缓存创建 token（另计）",
+          "history.total": "总 token",
+          "history.chart": "每日 token 消耗",
+          "history.empty": "此来源在所选日期没有可读取的用量记录。",
+          "history.accounts": "按账号 · 前 20",
+          "history.models": "按模型 · 前 20",
+          "history.sources": "历史来源与覆盖范围",
+          "history.sourceTotal": "所选日期：{tokens} token",
+          "history.loading": "正在读取历史记录，首次扫描可能较慢…",
+          "history.failed": "历史读取失败，请重试；已显示的数据可能过期。",
+          "history.loaded": "已更新 · 每分钟刷新",
+          "history.invalidDates": "请选择有效日期，范围最多 366 天。",
+          "history.client": "客户端日志",
+          "history.proxy": "本代理持久记录",
+          "history.buddy_gateway": "BuddySwitch 网关",
+          "history.coverage": "可读取记录：{start} 至 {end}",
+          "history.noCoverage": "暂无可读取记录",
+          "history.unknown": "未标注 / 账号归属未知",
+          "history.records": "用量记录 {records} 条 · 含估算 {estimated} 条 · 缺输入或输出字段 {incomplete} 条（仅汇总已知字段）",
+          "history.recordsUnknown": "此旧版账本未保存请求条数；仅展示已记录的 token 用量。",
+          "history.status.ok": "已读取",
+          "history.status.partial": "部分记录",
+          "history.status.missing": "未发现数据",
+          "history.status.unavailable": "暂不可读取",
+          "history.status.error": "读取失败",
+          "history.reason.no_client_logs": "未发现对应客户端 projects 日志目录。",
+          "history.reason.unreadable_records": "部分文件、过大行或缺时间记录无法统计。",
+          "history.reason.no_buddy_ledger": "未发现 BuddySwitch 逐日账本。",
+          "history.reason.ledger_no_model_or_request_count": "旧账本不含模型与请求条数；缓存命中已包含在输入中。",
+          "history.reason.invalid_buddy_ledger": "BuddySwitch 账本格式错误或不可读取。",
+          "history.reason.no_trae_gateway_logs": "未发现 Trae 的 BuddySwitch 网关日志。",
+          "history.reason.ring_log_limited": "仅覆盖网关保留的有限条记录，不代表完整 Trae 历史。",
+          "history.reason.invalid_gateway_logs": "网关日志格式错误或不可读取。",
+          "history.reason.trae_plaintext_required": "Trae 原生库通常加密；请先在 BuddySwitch 配置明文会话库导出。",
+          "history.reason.trae_database_encrypted": "已配置的 Trae 数据库仍是加密格式。",
+          "history.reason.trae_client_schema_limited": "只统计已识别的会话表（最多 20 万行），区域和账号归属未知。",
+          "history.reason.invalid_trae_database": "Trae 导出库不可读取或格式无效。",
+          "history.proxyScope": "仅记录此功能启用后已结束的请求，持久化保存；包含失败或取消前已观测的用量。",
+          "overview.description": "实时视图每秒刷新账号活动；历史视图按日汇总。优先使用上游回报，缺失字段由本地分词估算。",
+          "overview.activeAccounts": "请求中的账号",
+          "overview.activeRequests": "进行中的请求",
+          "overview.inputTotal": "累计上行 token",
+          "overview.outputTotal": "累计下行 token",
+          "overview.chartTitle": "Token 速率 · 上游优先",
+          "overview.chartNote": "优先使用聊天响应中的 usage，缺失字段用 cl100k_base 本地估算。流式期间暂估，收到累计用量后按已收到文本的分布校准曲线；秒级分布仍为估算。非流式回复在整包到达时计入。",
+          "overview.speed": "已结束请求平均输出速度：{value} token/s（输出 token ÷ 首个输出至结束耗时）",
+          "overview.sources": "来源：{upstream} 个请求采用上游，{estimated} 个采用本地估算，{mixed} 个混合。进行中未回报部分暂估。",
+          "overview.accountSource": "用量来源：{source}",
+          "overview.source.upstream": "上游回报",
+          "overview.source.estimated": "本地估算",
+          "overview.source.mixed": "混合（含估算）",
+          "overview.chartAria": "最近两分钟本地估算的上行与下行 token 速率",
+          "overview.upload": "上行 · 消息与工具定义（右轴）",
+          "overview.download": "下行 · 回复、思考与工具调用（左轴）",
+          "overview.excluded": "含 {count} 个非文本输入块，本地估算不覆盖这些内容；上游回报的用量优先。",
+          "overview.accountsTitle": "近期活动账号 · 最近 5 分钟",
+          "overview.activityNote": "展示正在请求或最近 5 分钟有 token 活动的账号。请求结束后保留至活动窗口到期；上方请求数仅统计进行中的请求。本地估算不等于已确认扣费。",
+          "overview.scope": "仅统计当前代理进程启动后的流量；重启清零，不含绕过本代理的调用。切走此页或隐藏窗口时暂停刷新。",
+          "overview.loading": "正在读取…",
+          "overview.live": "每秒更新",
+          "overview.failed": "刷新失败，正在重试；当前数据可能过期。",
+          "overview.empty": "当前没有进行中的请求，最近 5 分钟也没有 token 活动。",
+          "overview.idle": "暂无进行中请求", "overview.recentAccount": "近期有用量", "overview.lastActivity": "最近 token 活动：{seconds} 秒前",
+          "overview.receiving": "最近有输出",
+          "overview.waiting": "等待输出",
+          "overview.active": "请求进行中",
+          "overview.requests": "{count} 个请求 · 已持续 {seconds} 秒",
+          "overview.unmanaged": "未关联的命令行账号",
           "tabs.accounts": "账号管理",
           "tabs.routing": "模型路由",
           "routing.heading": "模型路由",
@@ -364,15 +702,77 @@
           "routing.ready": "{count} 个模型；{failed} 个账号的模型来源不可用。",
           "routing.saved": "模型路由已保存。",
           "routing.autoSwitch": "自动切换账号",
+          "routing.orderTitle": "{model} · 账号切换优先级",
+          "routing.orderEdit": "调整账号切换优先级",
+          "routing.orderClose": "关闭切换顺序",
+          "routing.orderHint": "从上到下拖拽排序。当前账号继续使用；切换时跳过冷却、已排除及不支持模型的账号，额度是否可用由上游确认。",
+          "routing.orderReset": "恢复默认顺序",
+          "routing.orderSave": "保存顺序",
+          "routing.orderSaving": "正在保存…",
+          "routing.orderSaved": "切换顺序已保存",
+          "routing.orderUnavailable": "暂不可用，切换时跳过",
+          "routing.orderExcluded": "已排除，切换时跳过",
+          "routing.orderPinned": "指定账号",
+          "routing.orderUp": "上移 {account}",
+          "routing.orderDown": "下移 {account}",
+          "routing.orderEmpty": "暂未取得此模型的候选账号，请刷新模型列表。",
           "routing.autoAssign": "按会话自动分配",
+          "qoder.auto": "自动签到（10:05 / 21:00）",
+          "qoder.keepalive": "令牌保活",
+          "qoder.logs": "运行记录",
+          "qoder.noLogs": "暂无运行记录",
+          "qoder.credits": "积分：剩余 {remaining} / 总计 {total}，已用 {used}",
+          "qoder.creditsUnknown": "积分尚未查询",
+          "qoder.plan": "套餐",
+          "qoder.addon": "加量包",
+          "qoder.queried": "查询于",
+          "qoder.next": "下个签到窗口",
+          "qoder.default": "默认账号",
+          "qoder.setDefault": "设为默认",
           "routing.chooseAccounts": "选择分配账号",
           "routing.hideAccounts": "收起分配账号",
           "routing.assignmentEmpty": "暂无已确认支持该模型的账号，请刷新模型列表。",
           "routing.assignmentHelp": "仅确认提供此模型的勾选账号会参与分配；取消后，已绑定会话在下次请求时重新分配。",
           "routing.bindingCount": "{count} 个会话",
+          "policy.title": "供应商异常策略",
+          "policy.description": "先匹配精确业务码或错误类型，再保护明确的额度与认证错误，最后匹配 HTTP 状态码。同级按规则顺序匹配；空条件忽略，多个条件需同时满足。",
+          "policy.reload": "重新加载", "policy.add": "新增规则", "policy.delete": "删除规则", "policy.defaults": "恢复默认草稿",
+          "policy.rules": "规则（修改后需保存全部规则）", "policy.rule": "规则设置", "policy.id": "规则 ID", "policy.provider": "供应商",
+          "policy.http": "HTTP 状态码（可选）", "policy.code": "业务码（可选，精确匹配）", "policy.type": "错误类型（可选，精确匹配）", "policy.kind": "业务含义",
+          "policy.kind.rate_limit": "临时限流", "policy.kind.busy": "服务繁忙", "policy.kind.quota": "额度耗尽", "policy.kind.quota_window": "周期额度受限", "policy.kind.auth": "认证异常", "policy.kind.error": "其他异常",
+          "policy.enabled": "启用规则", "policy.balance": "检查真实余额", "policy.retry": "允许重试当前账号", "policy.respect": "遵守 Retry-After",
+          "policy.interval": "重试间隔（秒）", "policy.maxRetries": "最多额外重试次数", "policy.budget": "累计等待上限（秒）", "policy.exhausted": "重试耗尽后",
+          "policy.return": "返回错误，保留当前账号", "policy.switch": "按优先级切换（需开启自动切换）", "policy.save": "保存全部规则",
+          "policy.note": "余额仅作辅助证据：查询失败为未知，总余额不能代表模型额度。每链路查一次，短缓存 5 秒；超时 3 秒。临时异常耗尽后短暂冷却，同账号模型仅放行一个恢复探测。已输出内容后不会重放请求。未匹配异常沿用默认逻辑。",
+          "policy.preview": "离线预览", "policy.previewNote": "使用当前草稿，不查询余额、不发送模型请求。流式 HTTP 200 的错误会根据业务码或类型换算为错误状态码后匹配。",
+          "policy.testHttp": "原始 HTTP 状态码", "policy.message": "错误原因", "policy.loading": "正在读取策略…", "policy.ready": "已加载 {count} 条规则 · 版本 {revision}",
+          "policy.draft": "草稿已修改，保存后生效。", "policy.saved": "已保存 {count} 条规则 · 版本 {revision}", "policy.empty": "没有自定义规则，将沿用默认异常逻辑。",
+          "policy.invalid": "请填写规则 ID 和至少一个匹配条件，并检查数字范围。", "policy.failed": "策略操作失败，请重试。",
+          "policy.basis.custom_rule": "自定义规则", "policy.basis.confirmed_builtin": "明确的内置业务判断", "policy.basis.legacy_default": "默认异常逻辑",
+          "policy.previewResult": "判断来源：{basis}\n命中规则：{rule}\n业务含义：{kind}\n匹配状态码：{status}（原始 {transport}）\n检查余额：{balance}\n重试：{retry}\n耗尽动作：{action}\nRetry-After：{after}",
+          "policy.retrySummary": "每 {interval} 秒，最多额外 {count} 次，累计等待不超过 {budget} 秒", "policy.yes": "是", "policy.no": "否", "policy.legacy": "沿用默认逻辑", "policy.none": "无",
+          "cooldown.details": "详情", "cooldown.open": "{model} 账号冷却详情", "cooldown.title": "{model} · 账号冷却详情",
+          "cooldown.description": "按账号和模型展示实际路由状态，每秒刷新本地记录，不查询上游余额。可尝试只表示没有生效中的冷却或排除，不保证上游额度可用。",
+          "cooldown.refresh": "刷新状态", "cooldown.loading": "正在读取账号冷却状态…", "cooldown.failed": "刷新失败，展示的是上次状态，将自动重试：{reason}",
+          "cooldown.summary": "{total} 个账号 · {ready} 个可尝试 · {cooling} 个冷却或重试中 · {excluded} 个被排除 · 更新于 {time}",
+          "cooldown.catalog": "模型名单来自 {time} 的刷新，{failed} 个来源未成功。名单有变化时请在模型页刷新模型。",
+          "cooldown.noCatalog": "尚未读取模型名单；请在模型页刷新模型，以确认账号是否提供此模型。", "cooldown.empty": "没有关联账号或该模型的历史路由状态。",
+          "cooldown.status.ready": "可尝试", "cooldown.status.cooling": "冷却中", "cooldown.status.retrying": "重试或恢复探测中", "cooldown.status.excluded": "已排除", "cooldown.status.unconfirmed": "未确认提供此模型", "cooldown.status.unavailable": "账号已不可用",
+          "cooldown.source.session": "会话分配", "cooldown.source.model": "模型故障切换", "cooldown.source.policy": "供应商异常策略",
+          "cooldown.reason.quota": "额度或周期用量受限", "cooldown.reason.quota_window": "周期额度受限", "cooldown.reason.auth": "认证异常", "cooldown.reason.errors": "连续异常", "cooldown.reason.temporary": "临时异常", "cooldown.reason.rate_limit": "临时限流", "cooldown.reason.busy": "上游繁忙", "cooldown.reason.error": "上游异常", "cooldown.reason.unknown": "未记录原因",
+          "cooldown.until": "冷却至 {time} · 剩余 {seconds} 秒", "cooldown.expired": "最近冷却至 {time}（已到期）", "cooldown.inactive": "当前路由模式不采用此记录", "cooldown.failures": "连续失败 {count} 次", "cooldown.rule": "规则 {id}",
+          "cooldown.excluded": "已从该模型的会话分配中排除。", "cooldown.exclusionInactive": "保存有排除设置；当前未启用会话自动分配，此设置不参与本次判断。", "cooldown.clear": "没有生效中的冷却记录。", "cooldown.upstreamModel": "上游模型：{model}",
+          "mapping.title": "厂商模型名称映射",
+          "mapping.description": "按厂商将原始模型 ID 映射为统一名称；未配置时使用原始 ID。",
+          "mapping.provider": "厂商",
+          "mapping.upstream": "原始模型 ID",
+          "mapping.name": "映射名称",
+          "mapping.save": "保存映射",
+          "mapping.delete": "删除映射",
+          "mapping.empty": "暂无模型名称映射。",
           "account.default": "默认账号",
           "unified.heading": "已关联账号",
-          "unified.description": "在一个列表中管理 WorkBuddy 和 Trae CN 账号。",
+          "unified.description": "在一个列表中管理 WorkBuddy、Trae CN 和 Qoder 账号。",
           "unified.add": "添加账号",
           "unified.dialogTitle": "选择账号类型",
           "unified.dialogDescription": "选择服务商后，将打开对应的登录窗口。",
@@ -383,6 +783,22 @@
           "unified.globalDescription": "国际版账号",
           "unified.trae": "Trae CN",
           "unified.traeDescription": "Trae 中国版账号",
+          "loomy.title": "手机号登录",
+          "loomy.description": "使用 Loomy 账号绑定的手机号接收验证码。",
+          "loomy.phone": "手机号",
+          "loomy.phonePlaceholder": "请输入手机号",
+          "loomy.code": "短信验证码",
+          "loomy.codePlaceholder": "请输入验证码",
+          "loomy.send": "获取验证码",
+          "loomy.sending": "发送中…",
+          "loomy.submit": "登录并关联",
+          "loomy.submitting": "登录中…",
+          "loomy.invalidPhone": "请输入有效的 11 位手机号。",
+          "loomy.sent": "验证码已发送，请查收短信。",
+          "loomy.getCodeFirst": "请先获取验证码。",
+          "loomy.invalidCode": "请输入短信验证码。",
+          "loomy.success": "Loomy 账号关联成功。",
+          "loomy.initUnconfirmed": "Loomy 账号已关联，积分初始化未确认。",
           "workbuddy.heading": "WorkBuddy 账号",
           "workbuddy.description": "管理用于代理请求的 WorkBuddy 账号。",
           "trae.heading": "Trae CN 账号",
@@ -423,6 +839,8 @@
           "trae.operationDone": "操作完成",
           "trae.deleteConfirm": "确定删除该 Trae CN 账号？",
           "trae.preparing": "正在准备登录…",
+          "trae.popupPreparing": "正在准备 Trae 登录，请稍候。",
+          "trae.popupFailed": "登录未完成，请返回账号管理页面查看原因并重试。",
           "trae.authorize": "请在登录页完成授权。",
           "trae.invalidUrl": "登录地址无效",
           "trae.loginSuccess": "关联成功",
@@ -434,7 +852,7 @@
           "language.select": "页面语言",
           "hero.brand": "CodeBuddy · 本机代理",
           "hero.title": "账号管理",
-          "hero.lead": "在这里管理 WorkBuddy 和 Trae CN 账号。账号凭据由本机代理保存，页面不会显示会话内容。",
+          "hero.lead": "在这里管理 WorkBuddy、Trae CN 和 Qoder 账号。账号凭据由本机代理保存，页面不会显示会话内容。",
           "login.heading": "关联账号",
           "login.description": "选择账号所属区域，登录完成后会保存到本机账号库。",
           "login.hint": "登录页面会在新窗口打开；请在该窗口完成 CodeBuddy 登录。",
@@ -644,6 +1062,91 @@
           "error.accountDoesNotExist": "账号不存在"
         },
         en: {
+          "tabs.overview": "Overview",
+          "overview.heading": "Proxy usage overview",
+          "history.views": "Overview views",
+          "history.live": "Live overview",
+          "history.heading": "Usage history",
+          "history.note": "View all sources together or a single source. These records are not an official bill; missing records do not mean zero usage. All sources adds readable records and may include duplicates across sources. Aggregates cache for 30s; external files are checked every 60s. A manual query checks immediately.",
+          "history.allSources": "All sources", "history.merged": "All sources · {count} readable sources combined · {coverage}",
+          "history.overlap": "Multiple sources may record the same request. Values are added across sources without cross-source deduplication and are not a deduplicated bill.",
+          "history.cache": "{state} · {seconds}s aggregate cache · Valid until {time}", "history.cacheHit": "Cached result", "history.cacheFresh": "Recalculated",
+          "history.provider": "Provider",
+          "history.allProviders": "All providers",
+          "history.source": "Data source",
+          "history.start": "Start date",
+          "history.end": "End date",
+          "history.refresh": "Query history",
+          "history.input": "Input tokens",
+          "history.output": "Output tokens",
+          "history.cacheWrite": "Cache creation (additional)",
+          "history.total": "Total tokens",
+          "history.chart": "Daily token usage",
+          "history.empty": "No readable usage records for this source in the selected dates.",
+          "history.accounts": "By account · Top 20",
+          "history.models": "By model · Top 20",
+          "history.sources": "History sources and coverage",
+          "history.sourceTotal": "Selected dates: {tokens} tokens",
+          "history.loading": "Reading history; the first scan may take a while…",
+          "history.failed": "History could not be loaded. Retry; displayed data may be stale.",
+          "history.loaded": "Updated · Refreshes every minute",
+          "history.invalidDates": "Select valid dates spanning at most 366 days.",
+          "history.client": "Client logs",
+          "history.proxy": "Persistent proxy records",
+          "history.buddy_gateway": "BuddySwitch gateway",
+          "history.coverage": "Readable records: {start} to {end}",
+          "history.noCoverage": "No readable records",
+          "history.unknown": "Unspecified / account unknown",
+          "history.records": "{records} usage records · {estimated} include estimates · {incomplete} lack input or output (known fields only)",
+          "history.recordsUnknown": "This old ledger does not retain request counts. Only recorded token usage is shown.",
+          "history.status.ok": "Loaded",
+          "history.status.partial": "Partial records",
+          "history.status.missing": "No data found",
+          "history.status.unavailable": "Unavailable",
+          "history.status.error": "Read failed",
+          "history.reason.no_client_logs": "No client projects log directory found.",
+          "history.reason.unreadable_records": "Some files, oversized lines or records without timestamps could not be counted.",
+          "history.reason.no_buddy_ledger": "No BuddySwitch daily ledger found.",
+          "history.reason.ledger_no_model_or_request_count": "Old ledger omits model and request counts. Cache hits are included in input.",
+          "history.reason.invalid_buddy_ledger": "BuddySwitch ledger is unreadable or invalid.",
+          "history.reason.no_trae_gateway_logs": "No BuddySwitch Trae gateway logs found.",
+          "history.reason.ring_log_limited": "Only retained gateway records are included, not the complete Trae history.",
+          "history.reason.invalid_gateway_logs": "Gateway logs are unreadable or invalid.",
+          "history.reason.trae_plaintext_required": "Trae's native database is usually encrypted. Configure a plaintext export in BuddySwitch first.",
+          "history.reason.trae_database_encrypted": "The configured Trae database is still encrypted.",
+          "history.reason.trae_client_schema_limited": "Recognized session tables only (up to 200,000 rows). Region and account attribution unknown.",
+          "history.reason.invalid_trae_database": "Trae export is unreadable or invalid.",
+          "history.proxyScope": "Completed requests since this feature was enabled; persisted across restarts. Includes usage observed before failures or cancellation.",
+          "overview.description": "Live account activity refreshes every second; history is grouped by day. Upstream usage takes priority; missing fields use local estimates.",
+          "overview.activeAccounts": "Active accounts",
+          "overview.activeRequests": "In-flight requests",
+          "overview.inputTotal": "Upload tokens",
+          "overview.outputTotal": "Download tokens",
+          "overview.chartTitle": "Token rates · upstream first",
+          "overview.chartNote": "Chat response usage takes priority; missing fields use local cl100k_base estimates. Streaming counts are provisional, then calibrated to reported totals using the received text distribution. Per-second distribution remains estimated. Non-streaming replies count on arrival.",
+          "overview.speed": "Completed-request average output speed: {value} token/s (output tokens ÷ first-output-to-completion time)",
+          "overview.sources": "Sources: {upstream} upstream, {estimated} locally estimated, {mixed} mixed requests. Unreported in-flight usage is provisional.",
+          "overview.accountSource": "Usage source: {source}",
+          "overview.source.upstream": "Upstream reported",
+          "overview.source.estimated": "Local estimate",
+          "overview.source.mixed": "Mixed (includes estimates)",
+          "overview.chartAria": "Locally estimated upload and download tokens per second over the last two minutes",
+          "overview.upload": "Upload · messages and tools (right axis)",
+          "overview.download": "Download · replies, reasoning and tool calls (left axis)",
+          "overview.excluded": "Contains {count} non-text input parts not covered by local estimates; reported upstream usage takes priority.",
+          "overview.accountsTitle": "Recent accounts · Last 5 minutes",
+          "overview.activityNote": "Shows in-flight accounts and accounts with token activity in the last 5 minutes. Finished requests remain until their activity window expires. The request counter includes in-flight requests only. Local estimates do not confirm billing.",
+          "overview.scope": "Current proxy process only, since startup. Restart resets statistics; calls bypassing this proxy are excluded. Refresh pauses when this tab or window is hidden.",
+          "overview.loading": "Loading…",
+          "overview.live": "Updated every second",
+          "overview.failed": "Refresh failed; retrying. Displayed data may be stale.",
+          "overview.empty": "No in-flight requests or token activity in the last 5 minutes.",
+          "overview.idle": "No in-flight requests", "overview.recentAccount": "Recent usage", "overview.lastActivity": "Last token activity: {seconds}s ago",
+          "overview.receiving": "Recent output",
+          "overview.waiting": "Waiting for output",
+          "overview.active": "Request in progress",
+          "overview.requests": "{count} requests · running for {seconds}s",
+          "overview.unmanaged": "Unlinked command-line account",
           "tabs.accounts": "Accounts",
           "tabs.routing": "Model routing",
           "routing.heading": "Model routing",
@@ -661,15 +1164,77 @@
           "routing.ready": "{count} models; {failed} account catalogs unavailable.",
           "routing.saved": "Model route saved.",
           "routing.autoSwitch": "Switch accounts automatically",
+          "routing.orderTitle": "{model} · Account switch priority",
+          "routing.orderEdit": "Edit account switch priority",
+          "routing.orderClose": "Close switch order",
+          "routing.orderHint": "Drag to reorder, top first. The current account keeps running. Switching skips cooling, excluded or unsupported accounts; availability is confirmed by the upstream response.",
+          "routing.orderReset": "Restore default order",
+          "routing.orderSave": "Save order",
+          "routing.orderSaving": "Saving…",
+          "routing.orderSaved": "Switch order saved",
+          "routing.orderUnavailable": "Unavailable; skipped when switching",
+          "routing.orderExcluded": "Excluded; skipped when switching",
+          "routing.orderPinned": "Configured account",
+          "routing.orderUp": "Move {account} up",
+          "routing.orderDown": "Move {account} down",
+          "routing.orderEmpty": "No model candidates available. Refresh the model list.",
           "routing.autoAssign": "Assign by session",
+          "qoder.auto": "Automatic check-in (10:05 / 21:00 UTC+8)",
+          "qoder.keepalive": "Token keepalive",
+          "qoder.logs": "Activity log",
+          "qoder.noLogs": "No activity yet",
+          "qoder.credits": "Credits: {remaining} remaining / {total} total, {used} used",
+          "qoder.creditsUnknown": "Credits not queried",
+          "qoder.plan": "Plan",
+          "qoder.addon": "Add-on",
+          "qoder.queried": "Queried at",
+          "qoder.next": "Next check-in window",
+          "qoder.default": "Default account",
+          "qoder.setDefault": "Set as default",
           "routing.chooseAccounts": "Choose accounts",
           "routing.hideAccounts": "Hide accounts",
           "routing.assignmentEmpty": "No accounts are confirmed to offer this model. Refresh the model list.",
           "routing.assignmentHelp": "Only checked accounts confirmed to offer this model are eligible. Existing sessions are reassigned on their next request after exclusion.",
           "routing.bindingCount": "{count} sessions",
+          "policy.title": "Provider error policies",
+          "policy.description": "Match exact business codes or error types first, then protect confirmed quota/auth errors, then match HTTP status. Rules of equal specificity use list order. Blank conditions are ignored; all specified conditions must match.",
+          "policy.reload": "Reload", "policy.add": "Add rule", "policy.delete": "Delete rule", "policy.defaults": "Restore default draft",
+          "policy.rules": "Rules (save all rules to apply edits)", "policy.rule": "Rule settings", "policy.id": "Rule ID", "policy.provider": "Provider",
+          "policy.http": "HTTP status (optional)", "policy.code": "Business code (optional, exact)", "policy.type": "Error type (optional, exact)", "policy.kind": "Business meaning",
+          "policy.kind.rate_limit": "Temporary rate limit", "policy.kind.busy": "Service busy", "policy.kind.quota": "Quota exhausted", "policy.kind.quota_window": "Quota window limit", "policy.kind.auth": "Authentication error", "policy.kind.error": "Other error",
+          "policy.enabled": "Enable rule", "policy.balance": "Check real balance", "policy.retry": "Retry current account", "policy.respect": "Respect Retry-After",
+          "policy.interval": "Retry interval (seconds)", "policy.maxRetries": "Maximum extra retries", "policy.budget": "Total wait budget (seconds)", "policy.exhausted": "When retries are exhausted",
+          "policy.return": "Return error, keep current account", "policy.switch": "Switch by priority (requires auto switch)", "policy.save": "Save all rules",
+          "policy.note": "Balance is supporting evidence: failed queries mean unknown; total balance does not prove model quota. Query once per chain, cache for 5 seconds, timeout after 3 seconds. Temporary errors use a short cooldown and a single recovery probe per account/model. Never replay after content output. Unmatched errors use existing handling.",
+          "policy.preview": "Offline preview", "policy.previewNote": "Uses the draft without querying balances or models. Errors inside HTTP 200 streams are mapped to an error status using their business code or type before matching.",
+          "policy.testHttp": "Original HTTP status", "policy.message": "Error reason", "policy.loading": "Loading policies…", "policy.ready": "Loaded {count} rules · revision {revision}",
+          "policy.draft": "Draft changed. Save to apply.", "policy.saved": "Saved {count} rules · revision {revision}", "policy.empty": "No custom rules. Existing error handling applies.",
+          "policy.invalid": "Enter a rule ID and at least one match condition, and check numeric ranges.", "policy.failed": "Policy operation failed. Please retry.",
+          "policy.basis.custom_rule": "Custom rule", "policy.basis.confirmed_builtin": "Confirmed built-in classification", "policy.basis.legacy_default": "Existing error handling",
+          "policy.previewResult": "Source: {basis}\nMatched rule: {rule}\nMeaning: {kind}\nMatching status: {status} (original {transport})\nCheck balance: {balance}\nRetry: {retry}\nExhausted action: {action}\nRetry-After: {after}",
+          "policy.retrySummary": "Every {interval}s, up to {count} extra retries, total wait at most {budget}s", "policy.yes": "Yes", "policy.no": "No", "policy.legacy": "Existing handling", "policy.none": "None",
+          "cooldown.details": "Details", "cooldown.open": "{model} account cooldown details", "cooldown.title": "{model} · Account cooldowns",
+          "cooldown.description": "Shows actual account/model routing state. Refreshes local records every second without checking upstream balances. Ready to try means no effective cooldown or exclusion; it does not confirm available upstream quota.",
+          "cooldown.refresh": "Refresh status", "cooldown.loading": "Loading account cooldowns…", "cooldown.failed": "Refresh failed. Showing the last snapshot and retrying: {reason}",
+          "cooldown.summary": "{total} accounts · {ready} ready to try · {cooling} cooling or retrying · {excluded} excluded · Updated {time}",
+          "cooldown.catalog": "Model list last refreshed {time}; {failed} sources failed. Refresh models on the model page when the list changes.",
+          "cooldown.noCatalog": "No model list snapshot. Refresh models on the model page to confirm which accounts offer this model.", "cooldown.empty": "No linked accounts or historical routing state for this model.",
+          "cooldown.status.ready": "Ready to try", "cooldown.status.cooling": "Cooling", "cooldown.status.retrying": "Retry or recovery probe", "cooldown.status.excluded": "Excluded", "cooldown.status.unconfirmed": "Model not confirmed", "cooldown.status.unavailable": "Account unavailable",
+          "cooldown.source.session": "Session routing", "cooldown.source.model": "Model failover", "cooldown.source.policy": "Provider error policy",
+          "cooldown.reason.quota": "Quota or usage window limited", "cooldown.reason.quota_window": "Quota window limited", "cooldown.reason.auth": "Authentication error", "cooldown.reason.errors": "Consecutive errors", "cooldown.reason.temporary": "Temporary error", "cooldown.reason.rate_limit": "Temporary rate limit", "cooldown.reason.busy": "Upstream busy", "cooldown.reason.error": "Upstream error", "cooldown.reason.unknown": "No reason recorded",
+          "cooldown.until": "Until {time} · {seconds}s remaining", "cooldown.expired": "Last cooldown ended {time}", "cooldown.inactive": "Not used in the current routing mode", "cooldown.failures": "{count} consecutive failures", "cooldown.rule": "Rule {id}",
+          "cooldown.excluded": "Excluded from this model's session allocation.", "cooldown.exclusionInactive": "An exclusion is saved, but session allocation is off, so it does not apply.", "cooldown.clear": "No effective cooldown recorded.", "cooldown.upstreamModel": "Upstream model: {model}",
+          "mapping.title": "Provider model name mappings",
+          "mapping.description": "Map each provider's original model IDs to shared names. Unmapped models use their original IDs.",
+          "mapping.provider": "Provider",
+          "mapping.upstream": "Original model ID",
+          "mapping.name": "Mapped name",
+          "mapping.save": "Save mapping",
+          "mapping.delete": "Delete mapping",
+          "mapping.empty": "No model name mappings yet.",
           "account.default": "Default account",
           "unified.heading": "Linked accounts",
-          "unified.description": "Manage WorkBuddy and Trae CN accounts in one list.",
+          "unified.description": "Manage WorkBuddy, Trae CN and Qoder accounts in one list.",
           "unified.add": "Add account",
           "unified.dialogTitle": "Choose account type",
           "unified.dialogDescription": "Select a provider to open its sign-in window.",
@@ -680,6 +1245,22 @@
           "unified.globalDescription": "International account",
           "unified.trae": "Trae CN",
           "unified.traeDescription": "Trae China account",
+          "loomy.title": "Sign in with phone",
+          "loomy.description": "Receive a verification code on the phone linked to your Loomy account.",
+          "loomy.phone": "Phone number",
+          "loomy.phonePlaceholder": "Enter your phone number",
+          "loomy.code": "Verification code",
+          "loomy.codePlaceholder": "Enter the code",
+          "loomy.send": "Send code",
+          "loomy.sending": "Sending…",
+          "loomy.submit": "Sign in and link",
+          "loomy.submitting": "Signing in…",
+          "loomy.invalidPhone": "Enter a valid 11-digit phone number.",
+          "loomy.sent": "Verification code sent. Check your messages.",
+          "loomy.getCodeFirst": "Request a verification code first.",
+          "loomy.invalidCode": "Enter your verification code.",
+          "loomy.success": "Loomy account linked.",
+          "loomy.initUnconfirmed": "Loomy account linked; points initialization was not confirmed.",
           "workbuddy.heading": "WorkBuddy accounts",
           "workbuddy.description": "Manage WorkBuddy accounts used for proxy requests.",
           "trae.heading": "Trae CN accounts",
@@ -720,6 +1301,8 @@
           "trae.operationDone": "Operation completed",
           "trae.deleteConfirm": "Delete this Trae CN account?",
           "trae.preparing": "Preparing sign-in…",
+          "trae.popupPreparing": "Preparing Trae sign-in. Please wait.",
+          "trae.popupFailed": "Sign-in was not completed. Return to the account manager for details.",
           "trae.authorize": "Complete authorization on the sign-in page.",
           "trae.invalidUrl": "Invalid sign-in URL",
           "trae.loginSuccess": "Account linked",
@@ -731,7 +1314,7 @@
           "language.select": "Page language",
           "hero.brand": "CodeBuddy · Local Proxy",
           "hero.title": "Account manager",
-          "hero.lead": "Manage WorkBuddy and Trae CN accounts here. Credentials are stored by the local proxy; session contents are never shown on this page.",
+          "hero.lead": "Manage WorkBuddy, Trae CN and Qoder accounts here. Credentials are stored by the local proxy; session contents are never shown on this page.",
           "login.heading": "Link an account",
           "login.description": "Choose the account region. The account will be saved locally after sign-in.",
           "login.hint": "Sign-in opens in a new window. Complete CodeBuddy sign-in there.",
@@ -1190,6 +1773,10 @@
           const key = element.dataset && element.dataset.i18nAriaLabel;
           if (key) element.setAttribute("aria-label", t(key));
         }
+        for (const element of document.querySelectorAll("[data-i18n-placeholder]")) {
+          const key = element.dataset && element.dataset.i18nPlaceholder;
+          if (key) element.setAttribute("placeholder", t(key));
+        }
         renderSettingStatus("settings");
         renderSettingStatus("checkinSettings");
         renderSettingStatus("sync");
@@ -1198,7 +1785,14 @@
         renderAssociateButton();
         renderAccounts();
         renderTrae();
+        renderLoomy();
+        void refreshQoder();
         if (routingView.loaded) renderRouting();
+        renderCooldowns();
+        renderPolicyFeedback();
+        if (overviewData) renderOverview(overviewData);
+        if (historyData) renderHistory(historyData);
+        if (historyStatusKey) historyElement('status').textContent = t(historyStatusKey);
         if (traeStatusKey) traeStatus.textContent = t(traeStatusKey);
         if (traeMessageKey) traeMessage.textContent = t(traeMessageKey);
         if (state.loginRun && state.loginRun.popup && !state.loginRun.authUrl) showInitialPopup(state.loginRun.popup);
@@ -1623,9 +2217,9 @@
         panel.className = "model-panel";
         const button = makeButton(t(view.data ? "credits.refresh" : "credits.query"), "button small", async () => {
           view.loading = true; view.error = null;
-          if (provider === "workbuddy") renderAccounts(); else renderTrae();
+          if (provider === "workbuddy") renderAccounts(); else if (provider === "trae") renderTrae(); else if (provider.startsWith("qoder-")) void refreshQoder(); else renderLoomy();
           try {
-            const prefix = provider === "workbuddy" ? "/accounts" : "/trae/accounts";
+            const prefix = provider === "workbuddy" ? "/accounts" : provider === "trae" ? "/trae/accounts" : "/loomy/accounts";
             const data = await request(`${prefix}/${encodeURIComponent(account.id)}/credits`);
             if (!data || typeof data.remaining !== "number" || !Array.isArray(data.packages)) throw new Error("invalid balance");
             view.data = data;
@@ -1634,7 +2228,7 @@
             view.error = error && error.code === "unknown_balance" ? "credits.unknown" : error && error.code === "upstream_rejected" ? "credits.rejected" : "credits.error";
           } finally {
             view.loading = false;
-            if (provider === "workbuddy") renderAccounts(); else renderTrae();
+            if (provider === "workbuddy") renderAccounts(); else if (provider === "trae") renderTrae(); else if (provider.startsWith("qoder-")) void refreshQoder(); else renderLoomy();
           }
         });
         button.disabled = view.loading;
@@ -1647,7 +2241,7 @@
         if (view.data && view.data.packages.length) {
           const list = document.createElement("ul"); list.className = "provider-model-list";
           for (const item of view.data.packages) {
-            if (!item || typeof item.remaining !== "number" || !Number.isFinite(item.remaining) || item.remaining <= 0 || item.expired ||
+            if (!item || typeof item.remaining !== "number" || !Number.isFinite(item.remaining) || (provider === "loomy" ? item.remaining < 0 : item.remaining <= 0) || item.expired ||
                 (typeof item.expire_at === "number" && item.expire_at > 0 && item.expire_at * 1000 <= Date.now())) continue;
             const name = typeof item.name === "string" && item.name ? item.name : t("credits.unnamed");
             const total = typeof item.total === "number" ? ` / ${item.total}` : "";
@@ -1673,7 +2267,8 @@
           view.open = !view.open;
           if (view.open && !view.items && !view.loading) void loadProviderModels(provider, account, false);
           else if (provider === "workbuddy") renderAccounts();
-          else renderTrae();
+          else if (provider === "trae") renderTrae();
+          else if (provider.startsWith("qoder-")) void refreshQoder(); else renderLoomy();
         });
         toggle.setAttribute("aria-expanded", String(view.open));
         heading.append(toggle);
@@ -1699,7 +2294,7 @@
           list.className = "provider-model-list";
           for (const item of view.items) {
             if (!item || typeof item.id !== "string") continue;
-            const name = typeof item.display_name === "string" ? item.display_name : item.id;
+            const name = typeof item.display_name === "string" ? item.display_name : provider === "loomy" && typeof item.name === "string" ? item.name : item.id;
             list.append(makeText("li", "", name !== item.id ? `${name} (${item.id})` : item.id));
           }
           panel.append(list);
@@ -1711,24 +2306,26 @@
         const sequence = ++view.sequence;
         view.loading = true;
         view.error = false;
-        if (provider === "workbuddy") renderAccounts(); else renderTrae();
+        if (provider === "workbuddy") renderAccounts(); else if (provider === "trae") renderTrae(); else if (provider.startsWith("qoder-")) void refreshQoder(); else renderLoomy();
         try {
           const query = refresh ? "?refresh=true" : "";
           const result = provider === "workbuddy"
             ? await request(`/accounts/${encodeURIComponent(account.id)}/models${query}`)
-            : await request(`/trae/v1/models${query}`, {root: true, headers: {"X-Trae-Account-Id": account.id}});
+            : provider === "trae"
+              ? await request(`/trae/v1/models${query}`, {root: true, headers: {"X-Trae-Account-Id": account.id}})
+              : provider.startsWith('qoder-') ? await request(`${provider === 'qoder-cn' ? '/qoder' : '/qoder-global'}/accounts/${encodeURIComponent(account.id)}/models${query}`) : await request('/loomy/v1/models', {root: true, headers: {"X-Loomy-Account-Id": account.id}});
           if (view.sequence !== sequence) return;
           const items = provider === "workbuddy" ? result && result.models : result && result.data;
           if (!Array.isArray(items)) throw new Error("invalid model list");
           view.items = items;
-          view.source = provider === "workbuddy" ? result.catalog && result.catalog.source : result.source;
+          view.source = provider === "workbuddy" ? result.catalog && result.catalog.source : provider === "loomy" ? 'live' : result.source;
           view.stale = provider === "workbuddy" ? result.catalog && result.catalog.stale === true : result.stale === true;
         } catch (_) {
           if (view.sequence === sequence) view.error = true;
         } finally {
           if (view.sequence === sequence) {
             view.loading = false;
-            if (provider === "workbuddy") renderAccounts(); else renderTrae();
+            if (provider === "workbuddy") renderAccounts(); else if (provider === "trae") renderTrae(); else if (provider.startsWith("qoder-")) void refreshQoder(); else renderLoomy();
           }
         }
       }
@@ -2392,6 +2989,13 @@
       async function startTraeLogin(accountId = null) {
         if (traeJob) return;
         traePopup = window.open("about:blank", "trae-account-login", "popup=yes,width=560,height=760,resizable=yes,scrollbars=yes");
+        if (traePopup) {
+          try {
+            traePopup.opener = null;
+            traePopup.document.title = "Trae CN";
+            traePopup.document.body.textContent = t("trae.popupPreparing");
+          } catch (_) { /* The management page retains the status. */ }
+        }
         setTraeStatus("trae.preparing"); traeLink.hidden = true;
         try {
           const job = await request("/trae/logins", {method:"POST", write:true, body:accountId ? {account_id:accountId} : {}});
@@ -2409,7 +3013,13 @@
               }
               if (current.status === "pending") { window.setTimeout(poll, 1000); return; }
               traeJob = null; traeCancel.hidden = true; traeLink.hidden = true;
-              if (traePopup && !traePopup.closed) traePopup.close();
+              if (traePopup && !traePopup.closed) {
+                if (current.status === "succeeded" || current.status === "cancelled") traePopup.close();
+                else {
+                  try { traePopup.document.body.textContent = t("trae.popupFailed"); }
+                  catch (_) { /* The provider page may be cross-origin. */ }
+                }
+              }
               if (current.status === "succeeded") setTraeStatus("trae.loginSuccess");
               else if (current.status === "cancelled") setTraeStatus("trae.loginCancelled");
               else if (current.error) { traeStatusKey = null; traeStatus.textContent = current.error; }
@@ -2418,7 +3028,13 @@
             } catch (error) { traeStatusKey = null; traeStatus.textContent = error.message; window.setTimeout(poll, 3000); }
           }
           void poll();
-        } catch (error) { if (traePopup && !traePopup.closed) traePopup.close(); traeStatusKey = null; traeStatus.textContent = error.message; }
+        } catch (error) {
+          if (traePopup && !traePopup.closed) {
+            try { traePopup.document.body.textContent = t("trae.popupFailed"); }
+            catch (_) { /* The provider page may be cross-origin. */ }
+          }
+          traeStatusKey = null; traeStatus.textContent = error.message;
+        }
       }
       const addDialog = document.getElementById("add-account-dialog");
       const addButton = document.getElementById("add-account-button");
@@ -2431,7 +3047,7 @@
         if (event.key === "Escape") { closeAddDialog(); return; }
         if (event.key !== "Tab") return;
         const choices = [document.getElementById("add-dialog-close"), els.associate,
-          document.getElementById("add-workbuddy-global"), document.getElementById("trae-add")].filter((el) => !el.disabled);
+          document.getElementById("add-workbuddy-global"), document.getElementById("trae-add"), document.getElementById("qoder-add"), document.getElementById("qoder-global-add"), document.getElementById("loomy-add")].filter((el) => !el.disabled);
         const first = choices[0], last = choices[choices.length - 1];
         if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
         else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
@@ -2445,12 +3061,384 @@
       });
       void refreshTrae();
 
-      const routingView = {loaded: false, models: {}, routes: {}, autoSwitch: {}, autoAssign: {}, exclusions: {}, bindingCounts: {}, expanded: null, failed: 0};
+      const qoderList = document.getElementById('qoder-list');
+      const qoderStatus = document.getElementById('qoder-login-status');
+      const qoderLink = document.getElementById('qoder-login-link');
+      const qoderCancel = document.getElementById('qoder-cancel');
+      let qoderJob = null;
+      let qoderJobBase = null;
+      let qoderPopup = null;
+      let qoderAccounts = [];
+      const qoderMetricsAt = new Map();
+      function providerLabel(provider, backend) {
+        return ({'qoder-cn':'Qoder CN','qoder-global':'Qoder Global',loomy:'Loomy',trae:'Trae CN'})[provider]
+          || (backend === 'global' ? 'WorkBuddy Global' : 'WorkBuddy CN');
+      }
+      async function refreshQoder() {
+        try {
+          const results = await Promise.allSettled(['cn', 'global'].map(region => request(`${region === 'cn' ? '/qoder' : '/qoder-global'}/accounts`)));
+          qoderList.replaceChildren();
+          qoderAccounts = [];
+          for (const [index, result] of results.entries()) {
+            if (result.status === 'rejected') { qoderStatus.textContent = result.reason.message; continue; }
+            const region = index === 0 ? 'cn' : 'global';
+            const label = region === 'cn' ? 'Qoder CN' : 'Qoder Global';
+            const prefix = region === 'cn' ? '/qoder' : '/qoder-global';
+            const settings = result.value.settings || {};
+            const toolbar = document.createElement('div'); toolbar.className = 'checkin-actions';
+            toolbar.append(makeText('strong', '', label));
+            for (const [key, title] of [['auto_checkin_enabled', 'qoder.auto'], ['keepalive_enabled', 'qoder.keepalive']]) {
+              const wrapper = document.createElement('label');
+              const input = document.createElement('input'); input.type = 'checkbox'; input.checked = settings[key] === true;
+              input.addEventListener('change', async () => {
+                input.disabled = true;
+                try { await request(`${prefix}/settings`, {method:'PATCH', write:true, body:{[key]:input.checked}}); }
+                catch (error) { qoderStatus.textContent = error.message; input.checked = !input.checked; }
+                finally { input.disabled = false; }
+              });
+              wrapper.append(input, makeText('span', '', t(title))); toolbar.append(wrapper);
+            }
+            toolbar.append(makeButton(t('qoder.logs'), 'button small', () => {
+              const dialog = document.createElement('dialog'); dialog.className = 'mapping-dialog policy-dialog';
+              const content = document.createElement('div'); content.className = 'modal-card';
+              const title = makeText('h3', '', `${label} · ${t('qoder.logs')}`);
+              const close = makeButton(t('unified.close'), 'button small', () => { dialog.close(); dialog.remove(); });
+              content.append(title, close); dialog.append(content);
+              const entries = (result.value.logs || []).slice().reverse();
+              if (!entries.length) content.append(makeText('p', '', t('qoder.noLogs')));
+              for (const entry of entries) content.append(makeText('p', '', `${new Date(entry.timestamp * 1000).toLocaleString()} · ${entry.operation} · ${entry.status} · ${entry.message || ''}${entry.http_status ? ` · HTTP ${entry.http_status}` : ''}${entry.code ? ` · ${entry.code}` : ''}`));
+              dialog.addEventListener('close', () => dialog.remove(), {once:true});
+              document.body.append(dialog); dialog.showModal();
+            }));
+            qoderList.append(toolbar);
+            const stale = result.value.accounts.filter(a => [a.checkin, a.credits].some(v => !v?.checked_at || Date.now() / 1000 - v.checked_at > 60));
+            if (stale.length && Date.now() - (qoderMetricsAt.get(region) || 0) > 60000) {
+              qoderMetricsAt.set(region, Date.now());
+              void (async () => {
+                try {
+                  for (const account of stale) {
+                    const base = `${prefix}/accounts/${encodeURIComponent(account.id)}`;
+                    await request(`${base}/checkin-status`);
+                    await request(`${base}/credits`);
+                  }
+                } catch (error) { qoderStatus.textContent = error.message; }
+                finally { await refreshQoder(); }
+              })();
+            }
+            for (const account of result.value.accounts) {
+            qoderAccounts.push({...account, provider:`qoder-${region}`});
+            const card = document.createElement('div'); card.className = 'account-card';
+            const info = document.createElement('div');
+            const name = document.createElement('div'); name.className = 'account-name-line';
+            name.append(makeText('strong', 'account-name', account.nickname || label), makeText('span', 'pill global', label));
+            info.append(name, makeText('div', 'account-meta', t('account.uid', {uid: account.uid})),
+              makeText('div', 'account-meta', account.checkin?.message || t('checkin.unknown')));
+            const credits = account.credits;
+            info.append(makeText('div', 'account-meta', credits && ['ok','partial'].includes(credits.status)
+              ? t('qoder.credits', {remaining:credits.remaining, total:credits.total, used:credits.used}) + (credits.status === 'partial' ? ` · ${t('credits.partial')}` : '')
+              : credits?.message || t('qoder.creditsUnknown')));
+            for (const bucket of credits?.buckets || []) info.append(makeText('div', 'account-meta', `${t(bucket.kind === 'userQuota' ? 'qoder.plan' : 'qoder.addon')} · ${bucket.remaining} / ${bucket.total} credits`));
+            if (account.checkin?.checked_at) info.append(makeText('div', 'account-meta', `${t('qoder.queried')} ${new Date(account.checkin.checked_at * 1000).toLocaleString()}`));
+            if (account.checkin?.next_available_at) info.append(makeText('div', 'account-meta', `${t('qoder.next')} ${new Date(account.checkin.next_available_at * 1000).toLocaleString()}`));
+            if (account.keepalive) info.append(makeText('div', 'account-meta', `${t('qoder.keepalive')}: ${account.keepalive.message}`));
+            const actions = document.createElement('div'); actions.className = 'checkin-actions';
+            const base = `${region === 'cn' ? '/qoder' : '/qoder-global'}/accounts/${encodeURIComponent(account.id)}`;
+            const operation = async (path, options = {}) => {
+              try { const result = await request(path, options); qoderStatus.textContent = result.message || t('trae.operationDone'); await refreshQoder(); }
+              catch (error) { qoderStatus.textContent = error.message; }
+            };
+            actions.append(makeButton(t('button.checkinQuery'), 'button small', () => operation(`${base}/checkin-status`)),
+              makeButton(t('button.checkin'), 'button small primary', () => operation(`${base}/checkin`, {method:'POST', write:true})),
+              makeButton(t('credits.query'), 'button small', () => operation(`${base}/credits`)),
+              makeButton(t('qoder.keepalive'), 'button small', () => operation(`${base}/keepalive`, {method:'POST', write:true})),
+              makeButton(t(result.value.active_account_id === account.id ? 'qoder.default' : 'qoder.setDefault'), 'button small', () => operation(`${base}/active`, {method:'POST', write:true})),
+              makeButton(t('button.relogin'), 'button small', () => startQoderLogin(account.id, region)),
+              makeButton(t('button.delete'), 'button small', () => { if (window.confirm(t('trae.deleteConfirm').replace('Trae CN', label))) operation(base, {method:'DELETE', write:true}); }));
+            card.append(info, actions, renderProviderModels(`qoder-${region}`, account)); qoderList.append(card);
+            }
+          }
+        } catch (error) { qoderStatus.textContent = error.message; }
+      }
+      async function startQoderLogin(accountId = null, region = 'cn') {
+        if (qoderJob) return;
+        qoderPopup = window.open('about:blank', 'qoder-account-login', 'popup=yes,width=560,height=760,resizable=yes,scrollbars=yes');
+        if (qoderPopup) { try { qoderPopup.opener = null; qoderPopup.document.body.textContent = t('trae.popupPreparing'); } catch (_) {} }
+        try {
+          const base = region === 'cn' ? '/qoder' : '/qoder-global';
+          const job = await request(`${base}/logins`, {method:'POST', write:true, body:accountId ? {account_id:accountId} : {}});
+          const url = new URL(job.auth_url);
+          if (url.protocol !== 'https:' || url.hostname !== (region === 'cn' ? 'qoder.com.cn' : 'qoder.com') || url.username || url.password) throw new Error(t('trae.invalidUrl'));
+          qoderJob = job.id; qoderJobBase = base; qoderLink.href = url.href; qoderLink.hidden = false; qoderCancel.hidden = false;
+          if (qoderPopup && !qoderPopup.closed) qoderPopup.location.href = url.href;
+          qoderStatus.textContent = t('trae.authorize');
+          async function poll() {
+            if (qoderJob !== job.id) return;
+            try {
+              const current = await request(`${base}/logins/${encodeURIComponent(job.id)}/poll`, {method:'POST', write:true});
+              if (current.status === 'pending') { window.setTimeout(poll, 2000); return; }
+              qoderJob = null; qoderLink.hidden = true; qoderCancel.hidden = true;
+              if (qoderPopup && !qoderPopup.closed && ['succeeded', 'cancelled'].includes(current.status)) qoderPopup.close();
+              qoderStatus.textContent = current.error || t(current.status === 'succeeded' ? 'trae.loginSuccess' : current.status === 'cancelled' ? 'trae.loginCancelled' : 'trae.loginFailed');
+              await refreshQoder();
+            } catch (error) { qoderStatus.textContent = error.message; window.setTimeout(poll, 3000); }
+          }
+          void poll();
+        } catch (error) { if (qoderPopup && !qoderPopup.closed) qoderPopup.close(); qoderStatus.textContent = error.message; }
+      }
+      document.getElementById('qoder-add').addEventListener('click', () => { closeAddDialog(); void startQoderLogin(); });
+      document.getElementById('qoder-global-add').addEventListener('click', () => { closeAddDialog(); void startQoderLogin(null, 'global'); });
+      qoderCancel.addEventListener('click', async () => { if (qoderJob) { try { await request(`${qoderJobBase}/logins/${encodeURIComponent(qoderJob)}`, {method:'DELETE', write:true}); } catch (error) { qoderStatus.textContent = error.message; } } });
+      void refreshQoder();
+
+      const loomyList = document.getElementById('loomy-list');
+      const loomyLogin = document.getElementById('loomy-login');
+      const loomyStatus = document.getElementById('loomy-status');
+      const loomyPhone = document.getElementById('loomy-phone');
+      const loomyCode = document.getElementById('loomy-code');
+      const loomySend = document.getElementById('loomy-send');
+      const loomySubmit = document.getElementById('loomy-submit');
+      const loomyClose = document.getElementById('loomy-close');
+      let loomyJob = null, loomyTarget = null, loomyGeneration = 0, loomyReturnFocus = null;
+      let loomyAccounts = [];
+      const loomyCheckins = new Map();
+      function loomyMessage(message, error = false) {
+        loomyStatus.textContent = message;
+        loomyStatus.className = error ? 'loomy-status error' : 'loomy-status';
+      }
+      function loomyBusy(busy, action = '') {
+        loomyPhone.disabled = busy; loomyCode.disabled = busy;
+        loomySend.disabled = busy; loomySubmit.disabled = busy;
+        loomySend.textContent = t(busy && action === 'send' ? 'loomy.sending' : 'loomy.send');
+        loomySubmit.textContent = t(busy && action === 'login' ? 'loomy.submitting' : 'loomy.submit');
+      }
+      function openLoomyLogin(target = null, returnFocus = addButton) {
+        loomyGeneration += 1; loomyTarget = target; loomyJob = null; loomyReturnFocus = returnFocus;
+        loomyPhone.value = ''; loomyCode.value = ''; loomyMessage(''); loomyBusy(false);
+        loomyLogin.hidden = false;
+        if (loomyPhone.focus) loomyPhone.focus();
+      }
+      function closeLoomyLogin() {
+        loomyGeneration += 1; loomyLogin.hidden = true; loomyJob = null; loomyTarget = null;
+        loomyPhone.value = ''; loomyCode.value = ''; loomyMessage(''); loomyBusy(false);
+        if (loomyReturnFocus && loomyReturnFocus.focus) loomyReturnFocus.focus();
+      }
+      async function refreshLoomy() {
+        try {
+          const result = await request('/loomy/accounts');
+          loomyAccounts = result.accounts;
+          renderLoomy();
+        } catch (error) { showErrorNotice(error); }
+      }
+      function renderLoomy() {
+          loomyList.replaceChildren();
+          for (const account of loomyAccounts) {
+            const card = document.createElement('div'); card.className = 'account-card';
+            card.dataset.accountId = String(account.id);
+            const info = document.createElement('div');
+            info.append(makeText('strong', 'account-name', 'Loomy · ' + account.phone), makeText('div', 'account-meta', account.uid));
+            if (!loomyCheckins.has(account.id)) loomyCheckins.set(account.id, {busy:false, message:'每日积分状态尚未查询'});
+            const checkin = loomyCheckins.get(account.id);
+            const statusLine = makeText('div', 'account-meta', checkin.message);
+            statusLine.setAttribute('role', 'status');
+            statusLine.setAttribute('aria-live', 'polite');
+            info.append(statusLine);
+            info.append(renderProviderCredits('loomy', account));
+            info.append(renderProviderModels('loomy', account));
+            const actions = document.createElement('div'); actions.className = 'checkin-actions';
+            const base = '/loomy/accounts/' + encodeURIComponent(account.id);
+            const operation = async (claim) => {
+              if (checkin.busy) return;
+              checkin.busy = true; checkin.message = claim ? '正在同步每日积分…' : '正在查询积分记录…';
+              renderLoomy();
+              try {
+                const result = await request(base + (claim ? '/checkin' : '/checkin-status'), claim ? {method:'POST', write:true} : {});
+                checkin.message = result?.message || '查询完成，状态未知';
+                if (claim) creditViews.delete(`loomy:${account.id}`);
+              } catch (error) { checkin.message = error.message || '积分查询失败，请稍后重试'; }
+              finally { checkin.busy = false; renderLoomy(); }
+            };
+            const queryButton = makeButton('查询每日积分状态', 'button small', () => operation(false));
+            const checkinButton = makeButton('签到', 'button small primary', () => operation(true));
+            queryButton.disabled = checkinButton.disabled = checkin.busy;
+            const reloginButton = makeButton('重新登录', 'button small', () => openLoomyLogin(account.id, reloginButton));
+            actions.append(queryButton, checkinButton, reloginButton,
+            makeButton('删除', 'button small', async () => { if (!window.confirm('确定删除该 Loomy 账号？')) return; try { await request(base, {method:'DELETE', write:true}); loomyCheckins.delete(account.id); creditViews.delete(`loomy:${account.id}`); modelViews.delete(`loomy:${account.id}`); await refreshLoomy(); } catch (error) { showErrorNotice(error); } }));
+            card.append(info, actions); loomyList.append(card);
+          }
+      }
+      document.getElementById('loomy-add').addEventListener('click', () => { closeAddDialog(); openLoomyLogin(); });
+      loomyClose.addEventListener('click', closeLoomyLogin);
+      loomyLogin.addEventListener('click', event => { if (event.target === loomyLogin) closeLoomyLogin(); });
+      document.addEventListener('keydown', event => {
+        if (loomyLogin.hidden) return;
+        if (event.key === 'Escape') { closeLoomyLogin(); return; }
+        if (event.key !== 'Tab') return;
+        const choices = [loomyClose, loomyPhone, loomyCode, loomySend, loomySubmit].filter(el => !el.disabled);
+        const first = choices[0], last = choices[choices.length - 1];
+        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+      });
+      loomyPhone.addEventListener('input', () => { loomyJob = null; loomyCode.value = ''; loomyMessage(''); });
+      loomySend.addEventListener('click', async () => {
+        const phone = loomyPhone.value.trim();
+        if (!/^1[3-9]\d{9}$/.test(phone)) { loomyMessage(t('loomy.invalidPhone'), true); return; }
+        const generation = loomyGeneration;
+        loomyJob = null; loomyMessage(''); loomyBusy(true, 'send');
+        try {
+          const result = await request('/loomy/sms', {method:'POST', write:true, body:{phone, ...(loomyTarget ? {account_id:loomyTarget} : {})}});
+          if (generation !== loomyGeneration) return;
+          loomyJob = result.job_id; loomyMessage(t('loomy.sent'));
+        } catch (error) { if (generation === loomyGeneration) loomyMessage(error.message, true); }
+        finally { if (generation === loomyGeneration) { loomyBusy(false); if (loomyJob && loomyCode.focus) loomyCode.focus(); } }
+      });
+      loomySubmit.addEventListener('click', async () => {
+        if (!loomyJob) { loomyMessage(t('loomy.getCodeFirst'), true); return; }
+        const code = loomyCode.value.trim();
+        if (!/^\d{4,10}$/.test(code)) { loomyMessage(t('loomy.invalidCode'), true); return; }
+        const generation = loomyGeneration;
+        loomyMessage(''); loomyBusy(true, 'login');
+        try {
+          const result = await request('/loomy/login', {method:'POST', write:true, body:{job_id:loomyJob, code}});
+          if (generation === loomyGeneration) { closeLoomyLogin(); showNotice(result.initialized ? 'loomy.success' : 'loomy.initUnconfirmed', result.initialized ? 'success' : 'info'); }
+          await refreshLoomy();
+        } catch (error) { if (generation === loomyGeneration) loomyMessage(error.message, true); }
+        finally { if (generation === loomyGeneration) loomyBusy(false); }
+      });
+      void refreshLoomy();
+
+      const routingView = {loaded: false, models: {}, routes: {}, autoSwitch: {}, autoAssign: {}, switchOrder: {}, exclusions: {}, bindingCounts: {}, mappings: {}, expanded: null, failed: 0};
       let routingSaveChain = Promise.resolve();
       const routingList = document.getElementById('routing-list');
       const routingStatus = document.getElementById('routing-status');
+      const orderPopover = document.getElementById('switch-order-popover');
+      const orderList = document.getElementById('switch-order-list');
+      const orderStatus = document.getElementById('switch-order-status');
+      let orderEditor = null, orderCloseTimer = null;
+      const orderKey = item => JSON.stringify([item.provider, item.account_id]);
+      function defaultSwitchOrder(model) {
+        const pinned = routingView.routes[model];
+        return [...(routingView.models[model] || [])].sort((a,b) => Number(orderKey(b) === (pinned && orderKey(pinned))) - Number(orderKey(a) === (pinned && orderKey(pinned))));
+      }
+      function effectiveSwitchOrder(model) {
+        const defaults = defaultSwitchOrder(model);
+        const saved = routingView.switchOrder[model] || [];
+        const keys = new Set(saved.map(orderKey));
+        return [...saved, ...defaults.filter(item => !keys.has(orderKey(item)))].map(item => ({provider:item.provider, account_id:item.account_id}));
+      }
+      function cancelOrderClose() { window.clearTimeout(orderCloseTimer); orderCloseTimer = null; }
+      function closeSwitchOrder() {
+        cancelOrderClose(); orderPopover.hidden = true;
+        if (orderEditor) orderEditor.trigger.setAttribute('aria-expanded','false');
+        orderEditor = null;
+      }
+      function scheduleOrderClose() {
+        cancelOrderClose();
+        if (orderEditor && !orderEditor.dragged && !orderEditor.saving) orderCloseTimer = window.setTimeout(closeSwitchOrder, 350);
+      }
+      function positionSwitchOrder() {
+        if (!orderEditor) return;
+        const rect = orderEditor.anchor.getBoundingClientRect();
+        const width = Math.min(420, (window.innerWidth || 1024)-24);
+        const height = Math.min(orderPopover.scrollHeight || orderPopover.offsetHeight || 360,560);
+        const viewportHeight = window.innerHeight || 800;
+        if (rect.bottom <= 0 || rect.top >= viewportHeight) { closeSwitchOrder(); return; }
+        const anchorTop = rect.top ?? rect.bottom-rect.height;
+        const above = Math.max(0,anchorTop-20), below = Math.max(0,viewportHeight-rect.bottom-20);
+        const placeAbove = height > below && above > below;
+        const available = placeAbove ? above : below;
+        orderPopover.style.maxHeight = `${Math.max(60,Math.min(560,available))}px`;
+        orderPopover.style.left = `${Math.max(12,Math.min(rect.left,(window.innerWidth || 1024)-width-12))}px`;
+        orderPopover.style.top = `${placeAbove ? Math.max(12,anchorTop-8-Math.min(height,available)) : rect.bottom+8}px`;
+      }
+      function renderSwitchOrder(focusKey, direction) {
+        if (!orderEditor) return;
+        orderList.replaceChildren();
+        const options = routingView.models[orderEditor.model] || [];
+        const excluded = routingView.autoAssign[orderEditor.model] ? routingView.exclusions[orderEditor.model] || [] : [];
+        orderEditor.draft.forEach((item,index) => {
+          const key = orderKey(item);
+          const option = options.find(option => orderKey(option) === key);
+          const row = document.createElement('li'); row.className = 'switch-order-item'; row.draggable = true; row.dataset.accountKey = key;
+          const provider = providerLabel(item.provider, option?.backend);
+          const label = `${provider} · ${option?.label || item.account_id.slice(0,12)}`;
+          const info = document.createElement('div'); info.className = 'order-name'; info.append(makeText('span','',label));
+          const note = !option ? 'routing.orderUnavailable' : excluded.some(entry => orderKey(entry) === key) ? 'routing.orderExcluded' : routingView.routes[orderEditor.model] && orderKey(routingView.routes[orderEditor.model]) === key ? 'routing.orderPinned' : null;
+          if (note) info.append(makeText('p','section-note',t(note)));
+          const up = makeButton('↑','button small', () => moveSwitchOrder(key,index-1,'up'));
+          const down = makeButton('↓','button small', () => moveSwitchOrder(key,index+1,'down'));
+          up.disabled = index === 0 || orderEditor.saving; down.disabled = index === orderEditor.draft.length-1 || orderEditor.saving;
+          up.setAttribute('aria-label',t('routing.orderUp',{account:label})); down.setAttribute('aria-label',t('routing.orderDown',{account:label}));
+          row.append(makeText('span','order-rank',`${index+1} ⋮⋮`),info,up,down);
+          row.addEventListener('dragstart', event => {
+            if (!orderEditor || orderEditor.saving) { event.preventDefault(); return; }
+            cancelOrderClose(); orderEditor.dragged = key; row.style.opacity = '.45';
+            if (event.dataTransfer) { event.dataTransfer.effectAllowed='move'; event.dataTransfer.setData('text/plain',key); }
+          });
+          row.addEventListener('dragover', event => { if (orderEditor?.dragged) { event.preventDefault(); if (event.dataTransfer) event.dataTransfer.dropEffect='move'; } });
+          row.addEventListener('drop', event => { event.preventDefault(); if (orderEditor?.dragged) { const dragged = orderEditor.dragged; orderEditor.dragged = null; moveSwitchOrder(dragged,index); } });
+          row.addEventListener('dragend', () => { if (orderEditor) orderEditor.dragged = null; row.style.opacity = ''; });
+          orderList.append(row);
+          if (focusKey === key) (direction === 'up' && !up.disabled ? up : !down.disabled ? down : up).focus?.();
+        });
+        if (!orderEditor.draft.length) orderList.append(makeText('li','section-note',t('routing.orderEmpty')));
+        document.getElementById('switch-order-save').disabled = orderEditor.saving || (!orderEditor.draft.length && !orderEditor.reset);
+        document.getElementById('switch-order-reset').disabled = orderEditor.saving;
+        positionSwitchOrder();
+      }
+      function moveSwitchOrder(key, index, direction) {
+        if (!orderEditor || orderEditor.saving || index<0 || index>=orderEditor.draft.length) return;
+        const from = orderEditor.draft.findIndex(item => orderKey(item) === key);
+        if (from<0 || from===index) return;
+        const [item] = orderEditor.draft.splice(from,1); orderEditor.draft.splice(index,0,item);
+        orderEditor.reset = false; orderStatus.textContent = ''; renderSwitchOrder(direction ? key : null,direction);
+      }
+      function openSwitchOrder(model, anchor, trigger) {
+        cancelOrderClose();
+        if (!routingView.autoSwitch[model]) return;
+        if (orderEditor?.model === model) return;
+        closeSwitchOrder();
+        orderEditor = {model,anchor,trigger,draft:effectiveSwitchOrder(model),reset:false,saving:false,dragged:null};
+        document.getElementById('switch-order-title').textContent = t('routing.orderTitle',{model});
+        orderStatus.textContent = ''; orderPopover.hidden = false; trigger.setAttribute('aria-expanded','true'); renderSwitchOrder();
+      }
+      orderPopover.addEventListener('mouseenter',cancelOrderClose);
+      orderPopover.addEventListener('mouseleave',scheduleOrderClose);
+      orderPopover.addEventListener('focusin',cancelOrderClose);
+      document.getElementById('switch-order-close').addEventListener('click',closeSwitchOrder);
+      document.getElementById('switch-order-reset').addEventListener('click', () => {
+        if (!orderEditor || orderEditor.saving) return;
+        orderEditor.draft = defaultSwitchOrder(orderEditor.model).map(item => ({provider:item.provider,account_id:item.account_id}));
+        orderEditor.reset = true; orderStatus.textContent = ''; renderSwitchOrder();
+      });
+      document.getElementById('switch-order-save').addEventListener('click', async () => {
+        if (!orderEditor || orderEditor.saving) return;
+        const editor = orderEditor; editor.saving = true; orderStatus.textContent = t('routing.orderSaving'); renderSwitchOrder();
+        try {
+          const save = () => request('/model-routing/switch-order',{method:'PUT',write:true,body:{model:editor.model,order:editor.reset ? [] : editor.draft}});
+          const pending = routingSaveChain.catch(() => {}).then(save); routingSaveChain = pending;
+          const result = await pending; routingView.switchOrder = result.switch_order || {};
+          if (orderEditor === editor) orderStatus.textContent = t('routing.orderSaved');
+        } catch (error) { if (orderEditor === editor) orderStatus.textContent = error.message || t('routing.failed'); }
+        finally { editor.saving = false; if (orderEditor === editor) renderSwitchOrder(); }
+      });
+      document.addEventListener('keydown', event => { if (event.key==='Escape') closeSwitchOrder(); });
+      document.addEventListener('pointerdown', event => { if (orderEditor && event.target && !orderPopover.contains(event.target) && !orderEditor.anchor.contains(event.target)) closeSwitchOrder(); });
+      window.addEventListener('resize',positionSwitchOrder);
+      window.addEventListener('scroll',positionSwitchOrder,{passive:true});
       function renderRouting() {
+        closeSwitchOrder();
         routingList.replaceChildren();
+        const mappingList = document.getElementById('mapping-list');
+        mappingList.replaceChildren();
+        for (const [scope, entries] of Object.entries(routingView.mappings)) {
+          for (const [upstream, name] of Object.entries(entries)) {
+            const row = document.createElement('div'); row.className = 'routing-row';
+            row.append(makeText('span', '', `${scope} · ${upstream} → ${name}`));
+            row.append(makeButton(t('mapping.delete'), 'button small', () => saveMapping(scope, upstream, null)));
+            mappingList.append(row);
+          }
+        }
+        if (!mappingList.children.length) mappingList.append(makeText('p', 'section-note', t('mapping.empty')));
         const fallback = document.getElementById('routing-default-account');
         fallback.replaceChildren();
         if (!state.accounts.length) {
@@ -2476,7 +3464,7 @@
         traeDefault.disabled = !traeAccounts || !traeAccounts.length;
         traeDefault.value = traeActiveAccountId || '';
         const names = [...new Set([...Object.keys(routingView.models), ...Object.keys(routingView.routes), ...Object.keys(routingView.autoSwitch), ...Object.keys(routingView.autoAssign)])].sort();
-        routingStatus.textContent = t('routing.ready', {count: names.length, failed: routingView.failed});
+        routingStatus.textContent = routingView.catalogError || t('routing.ready', {count: names.length, failed: routingView.failed});
         for (const name of names) {
           const row = document.createElement('div'); row.className = 'routing-row routing-model-row';
           row.append(makeText('strong', '', name));
@@ -2488,7 +3476,7 @@
           for (const option of options) {
             const item = document.createElement('option');
             item.value = JSON.stringify([option.provider, option.account_id]);
-            item.textContent = `${option.provider === 'trae' ? 'Trae CN' : option.backend === 'global' ? 'WorkBuddy Global' : 'WorkBuddy CN'} · ${option.label}`;
+            item.textContent = `${providerLabel(option.provider, option.backend)} · ${option.label}${option.upstream_model ? ` · ${option.upstream_model}` : ''}`;
             if (selected && selected.provider === option.provider && selected.account_id === option.account_id) found = true;
             select.append(item);
           }
@@ -2515,6 +3503,7 @@
           autoToggle.checked = routingView.autoSwitch[name] === true;
           autoToggle.setAttribute('aria-label', `${name} ${t('routing.autoSwitch')}`);
           autoToggle.addEventListener('change', async () => {
+            closeSwitchOrder();
             autoToggle.disabled = true;
             try {
               const enabled = autoToggle.checked;
@@ -2525,7 +3514,17 @@
               routingView.autoSwitch = result.auto_switch; renderRouting(); routingStatus.textContent = t('routing.saved');
             } catch (_) { renderRouting(); routingStatus.textContent = t('routing.failed'); }
           });
-          autoLabel.append(autoToggle, makeText('span', '', t('routing.autoSwitch'))); row.append(autoLabel);
+          autoLabel.append(autoToggle, makeText('span', '', t('routing.autoSwitch')));
+          const switchControl = document.createElement('div'); switchControl.className = 'routing-switch-control'; switchControl.append(autoLabel);
+          if (autoToggle.checked) {
+            autoToggle.setAttribute('aria-haspopup','dialog'); autoToggle.setAttribute('aria-controls','switch-order-popover'); autoToggle.setAttribute('aria-expanded','false');
+            autoLabel.addEventListener('mouseenter', () => openSwitchOrder(name,switchControl,autoToggle));
+            autoLabel.addEventListener('mouseleave',scheduleOrderClose);
+            autoToggle.addEventListener('focus', () => openSwitchOrder(name,switchControl,autoToggle));
+            const edit = makeButton('↕','order-open', () => openSwitchOrder(name,switchControl,autoToggle));
+            edit.setAttribute('aria-label',`${name} ${t('routing.orderEdit')}`); switchControl.append(edit);
+          }
+          row.append(switchControl);
           const assignLabel = document.createElement('label');
           const assignToggle = document.createElement('input'); assignToggle.type = 'checkbox';
           assignToggle.checked = routingView.autoAssign[name] === true;
@@ -2542,13 +3541,14 @@
             } catch (_) { renderRouting(); routingStatus.textContent = t('routing.failed'); }
           });
           assignLabel.append(assignToggle, makeText('span', '', t('routing.autoAssign'))); row.append(assignLabel); routingList.append(row);
+          const rowActions = document.createElement('div'); rowActions.className = 'routing-row-actions'; row.append(rowActions);
           if (routingView.autoAssign[name]) {
             const choose = makeButton(t(routingView.expanded === name ? 'routing.hideAccounts' : 'routing.chooseAccounts'), 'button small', () => {
               routingView.expanded = routingView.expanded === name ? null : name;
               renderRouting();
             });
             choose.setAttribute('aria-expanded', routingView.expanded === name ? 'true' : 'false');
-            row.append(choose);
+            rowActions.append(choose);
             if (routingView.expanded === name) {
               const accounts = document.createElement('div'); accounts.className = 'assignment-accounts';
               accounts.append(makeText('p', '', t('routing.assignmentHelp')));
@@ -2558,7 +3558,7 @@
                 const label = document.createElement('label');
                 const toggle = document.createElement('input'); toggle.type = 'checkbox';
                 toggle.checked = !excluded.some(item => item.provider === option.provider && item.account_id === option.account_id);
-                const provider = option.provider === 'trae' ? 'Trae CN' : option.backend === 'global' ? 'WorkBuddy Global' : 'WorkBuddy CN';
+                const provider = providerLabel(option.provider, option.backend);
                 toggle.setAttribute('aria-label', `${name} ${provider} ${option.label}`);
                 toggle.addEventListener('change', async () => {
                   toggle.disabled = true;
@@ -2576,11 +3576,14 @@
               row.append(accounts);
             }
             const counts = routingView.bindingCounts[name] || [];
+            const countList = document.createElement('div'); countList.className = 'assignment-counts'; row.append(countList);
             for (const option of options) {
               const count = counts.find(item => item.provider === option.provider && item.account_id === option.account_id)?.count || 0;
-              row.append(makeText('small', '', `${option.label} · ${t('routing.bindingCount', {count})}`));
+              countList.append(makeText('small', '', `${option.label} · ${t('routing.bindingCount', {count})}`));
             }
           }
+          const details = makeButton(t('cooldown.details'),'button small',() => openCooldowns(name));
+          details.setAttribute('aria-label',t('cooldown.open',{model:name})); details.setAttribute('aria-haspopup','dialog'); details.setAttribute('aria-controls','cooldown-dialog'); rowActions.append(details);
         }
       }
       async function loadRouting(refresh = false) {
@@ -2589,21 +3592,432 @@
         try {
           const data = await request(`/model-routing${refresh ? '?refresh=true' : ''}`);
           if (!data || !data.models || !data.routes) throw new Error('invalid routing');
-          routingView.models = data.models; routingView.routes = data.routes; routingView.autoSwitch = data.auto_switch || {}; routingView.autoAssign = data.auto_assign || {}; routingView.exclusions = data.assignment_exclusions || {}; routingView.bindingCounts = data.binding_counts || {}; routingView.failed = data.unavailable_sources || 0; routingView.loaded = true;
+          routingView.models = data.models; routingView.routes = data.routes; routingView.autoSwitch = data.auto_switch || {}; routingView.autoAssign = data.auto_assign || {}; routingView.switchOrder = data.switch_order || {}; routingView.exclusions = data.assignment_exclusions || {}; routingView.bindingCounts = data.binding_counts || {}; routingView.mappings = data.mappings || {}; routingView.failed = data.unavailable_sources || 0; routingView.catalogError = data.catalog_error || ''; routingView.loaded = true;
           renderRouting();
         } catch (_) { routingStatus.textContent = t('routing.failed'); }
         finally { document.getElementById('routing-refresh').disabled = false; }
       }
       const accountsTab = document.getElementById('accounts-tab'), routingTab = document.getElementById('routing-tab');
-      function selectTab(routing) {
-        document.getElementById('accounts-panel').hidden = routing;
-        document.getElementById('routing-panel').hidden = !routing;
-        accountsTab.className = `button${routing ? '' : ' primary'}`;
-        routingTab.className = `button${routing ? ' primary' : ''}`;
-        if (routing && !routingView.loaded) void loadRouting();
+      const policyElement = name => document.getElementById(`policy-${name}`);
+      const policyState = {rules:[], defaults:[], revision:null, selected:0, busy:false, feedback:null, preview:null};
+      const policyFieldNames = ['id','provider','http','code','type','kind','enabled','balance','retry','respect','interval','max-retries','budget','action'];
+      function policyFeedback(key, values = {}) {
+        policyState.feedback = {key, values}; renderPolicyFeedback();
       }
-      accountsTab.addEventListener('click', () => selectTab(false));
-      routingTab.addEventListener('click', () => selectTab(true));
+      function renderPolicyFeedback() {
+        if (policyState.feedback) policyElement('status').textContent = t(policyState.feedback.key, policyState.feedback.values);
+        const result = policyState.preview;
+        policyElement('preview-result').textContent = result ? t('policy.previewResult', {
+          basis:t(`policy.basis.${result.basis}`), rule:result.rule_id || t('policy.none'), kind:t(`policy.kind.${result.business_kind}`),
+          status:result.normalized_status, transport:result.transport_status, balance:t(result.check_balance ? 'policy.yes' : 'policy.no'),
+          retry:result.retry?.enabled ? t('policy.retrySummary',{interval:result.retry.interval_seconds,count:result.retry.max_retries,budget:result.retry.max_wait_seconds}) : t('policy.no'),
+          action:t(result.on_exhausted === 'switch' ? 'policy.switch' : result.on_exhausted === 'return_error' ? 'policy.return' : 'policy.legacy'),
+          after:result.retry_after_seconds ?? t('policy.none')
+        }) : '';
+      }
+      function policyBusy(busy) {
+        policyState.busy = busy;
+        for (const name of ['add','delete','defaults','save','preview','select']) policyElement(name).disabled = busy || policyState.revision === null || name === 'delete' && !policyState.rules.length;
+        policyElement('reload').disabled = busy;
+        policyElement('fields').disabled = busy || !policyState.rules.length || policyState.revision === null;
+      }
+      function renderPolicyForm() {
+        const select = policyElement('select'); select.replaceChildren();
+        policyState.rules.forEach((rule, index) => {
+          const option = document.createElement('option'); option.value = String(index); option.textContent = `${index+1}. ${rule.provider} · ${rule.id}`; select.append(option);
+        });
+        select.value = String(policyState.selected);
+        const rule = policyState.rules[policyState.selected];
+        if (rule) {
+          for (const [name,value] of Object.entries({id:rule.id,provider:rule.provider,http:rule.match.http_status ?? '',code:rule.match.business_code || '',type:rule.match.error_type || '',kind:rule.kind,interval:rule.retry.interval_seconds,'max-retries':rule.retry.max_retries,budget:rule.retry.max_wait_seconds,action:rule.on_exhausted})) policyElement(name).value = String(value);
+          for (const [name,value] of Object.entries({enabled:rule.enabled,balance:rule.check_balance,retry:rule.retry.enabled,respect:rule.retry.respect_retry_after})) policyElement(name).checked = value;
+        } else {
+          for (const name of policyFieldNames) { policyElement(name).value = ''; policyElement(name).checked = false; }
+        }
+        policyBusy(policyState.busy);
+      }
+      function readPolicyForm() {
+        if (!policyState.rules[policyState.selected]) return;
+        const value = name => policyElement(name).value.trim();
+        const number = name => value(name) === '' ? NaN : Number(value(name));
+        const match = {};
+        if (value('http')) match.http_status = number('http');
+        if (value('code')) match.business_code = value('code');
+        if (value('type')) match.error_type = value('type');
+        if (!/^[A-Za-z0-9_-]{1,64}$/.test(value('id')) || !Object.keys(match).length) throw new Error(t('policy.invalid'));
+        const interval = number('interval'), retries = number('max-retries'), budget = number('budget');
+        if (!Number.isFinite(interval) || interval < .1 || interval > 300 || !Number.isInteger(retries) || retries < 0 || retries > 10 || !Number.isFinite(budget) || budget < 0 || budget > 300 || match.http_status !== undefined && (!Number.isInteger(match.http_status) || match.http_status < 400 || match.http_status > 599)) throw new Error(t('policy.invalid'));
+        policyState.rules[policyState.selected] = {id:value('id'),enabled:policyElement('enabled').checked,provider:value('provider'),match,kind:value('kind'),check_balance:policyElement('balance').checked,
+          retry:{enabled:policyElement('retry').checked,interval_seconds:interval,max_retries:retries,max_wait_seconds:budget,respect_retry_after:policyElement('respect').checked},on_exhausted:value('action')};
+      }
+      function policyError(error) { policyState.feedback = null; policyState.preview = null; renderPolicyFeedback(); policyElement('status').textContent = error.message || t('policy.failed'); }
+      function policyDraft() { policyState.preview = null; policyFeedback('policy.draft'); }
+      async function loadPolicies() {
+        if (policyState.busy) return;
+        policyBusy(true); policyFeedback('policy.loading');
+        try {
+          const data = await request('/provider-error-policies');
+          policyState.rules = data.rules; policyState.defaults = data.default_rules; policyState.revision = data.revision; policyState.selected = 0; policyState.preview = null;
+          renderPolicyForm(); policyFeedback('policy.ready',{count:data.rules.length,revision:data.revision});
+        } catch (error) { policyError(error); }
+        finally { policyBusy(false); }
+      }
+      policyElement('open').addEventListener('click', () => { policyElement('dialog').showModal(); if (policyState.revision === null) void loadPolicies(); });
+      policyElement('close').addEventListener('click', () => policyElement('dialog').close());
+      policyElement('dialog').addEventListener('click', event => { if (event.target === policyElement('dialog')) policyElement('dialog').close(); });
+      policyElement('reload').addEventListener('click', loadPolicies);
+      policyElement('select').addEventListener('change', () => {
+        try { readPolicyForm(); policyState.selected = Number(policyElement('select').value); renderPolicyForm(); }
+        catch (error) { policyElement('select').value = String(policyState.selected); policyError(error); }
+      });
+      for (const name of policyFieldNames) policyElement(name).addEventListener('input', policyDraft);
+      policyElement('add').addEventListener('click', () => {
+        try {
+          readPolicyForm();
+          const rule = JSON.parse(JSON.stringify(policyState.defaults[0]));
+          let index = 1; while (policyState.rules.some(item => item.id === `rule-${index}`)) index++;
+          rule.id = `rule-${index}`; policyState.rules.push(rule); policyState.selected = policyState.rules.length-1;
+          renderPolicyForm(); policyDraft();
+        } catch (error) { policyError(error); }
+      });
+      policyElement('delete').addEventListener('click', () => { policyState.rules.splice(policyState.selected,1); policyState.selected = Math.max(0,policyState.selected-1); renderPolicyForm(); policyDraft(); });
+      policyElement('defaults').addEventListener('click', () => { policyState.rules = JSON.parse(JSON.stringify(policyState.defaults)); policyState.selected = 0; renderPolicyForm(); policyDraft(); });
+      policyElement('save').addEventListener('click', async () => {
+        try {
+          readPolicyForm(); policyBusy(true);
+          const data = await request('/provider-error-policies',{method:'PUT',write:true,body:{rules:policyState.rules,revision:policyState.revision}});
+          policyState.rules = data.rules; policyState.revision = data.revision; renderPolicyForm(); policyFeedback('policy.saved',{count:data.rules.length,revision:data.revision});
+        } catch (error) { policyError(error); }
+        finally { policyBusy(false); }
+      });
+      policyElement('preview').addEventListener('click', async () => {
+        try {
+          readPolicyForm(); policyBusy(true); policyState.preview = null; renderPolicyFeedback();
+          policyState.preview = await request('/provider-error-policies/preview',{method:'POST',write:true,body:{rules:policyState.rules,provider:policyElement('test-provider').value,http_status:Number(policyElement('test-http').value),
+            error:{code:policyElement('test-code').value,type:policyElement('test-type').value,message:policyElement('test-message').value},retry_after:policyElement('test-after').value || null}});
+          renderPolicyFeedback();
+        } catch (error) { policyError(error); }
+        finally { policyBusy(false); }
+      });
+      for (const name of ['test-provider','test-http','test-code','test-type','test-message','test-after']) policyElement(name).addEventListener('input', () => { policyState.preview = null; renderPolicyFeedback(); });
+      const cooldownElement = name => document.getElementById(`cooldown-${name}`);
+      const cooldownView = {model:null,data:null,error:null,loading:false,timer:null,controller:null,generation:0};
+      function stopCooldowns() {
+        cooldownView.generation++; window.clearTimeout(cooldownView.timer); cooldownView.timer = null;
+        cooldownView.controller?.abort(); cooldownView.controller = null; cooldownView.loading = false;
+      }
+      function closeCooldowns() { stopCooldowns(); cooldownView.model = null; cooldownElement('dialog').close(); }
+      function openCooldowns(model) {
+        closeSwitchOrder(); stopCooldowns(); cooldownView.model = model; cooldownView.data = null; cooldownView.error = null;
+        cooldownElement('dialog').showModal(); renderCooldowns(); void loadCooldowns();
+      }
+      function renderCooldowns() {
+        if (!cooldownView.model) return;
+        const data = cooldownView.data, list = cooldownElement('list'); list.replaceChildren();
+        const stamp = value => new Date(value*1000).toLocaleString(state.language,{hour12:false});
+        cooldownElement('title').textContent = t('cooldown.title',{model:cooldownView.model});
+        cooldownElement('refresh').disabled = cooldownView.loading;
+        cooldownElement('status').className = `settings-status${cooldownView.error ? ' error' : ''}`;
+        cooldownElement('status').textContent = cooldownView.error ? t('cooldown.failed',{reason:cooldownView.error}) : data ? t('cooldown.summary',{
+          total:data.accounts.length,ready:data.accounts.filter(a=>a.can_attempt).length,cooling:data.accounts.filter(a=>a.cooling || a.probing).length,excluded:data.accounts.filter(a=>a.exclusion_active).length,time:stamp(data.server_time)
+        }) : t('cooldown.loading');
+        cooldownElement('catalog').textContent = data?.catalog_at ? t('cooldown.catalog',{time:stamp(data.catalog_at),failed:data.catalog_failed || 0}) : t('cooldown.noCatalog');
+        if (!data) return;
+        if (!data.accounts.length) list.append(makeText('p','section-note',t('cooldown.empty')));
+        for (const account of data.accounts) {
+          const card = document.createElement('article'); card.className = 'cooldown-account';
+          const head = document.createElement('div'); head.className = 'cooldown-account-head';
+          const provider = account.provider==='workbuddy' ? account.backend==='global' ? 'WorkBuddy Global' : 'WorkBuddy CN' : account.provider==='trae' ? 'Trae CN' : 'Loomy';
+          head.append(makeText('strong','',`${provider} · ${account.label}`));
+          const badge = makeText('span','cooldown-badge',t(`cooldown.status.${account.status}`)); badge.setAttribute('data-state',account.status); head.append(badge); card.append(head);
+          card.append(makeText('p','section-note',account.account_id));
+          if (account.upstream_model!==data.model) card.append(makeText('p','section-note',t('cooldown.upstreamModel',{model:account.upstream_model})));
+          if (account.excluded) card.append(makeText('p','',t(account.exclusion_active ? 'cooldown.excluded' : 'cooldown.exclusionInactive')));
+          if (!account.cooling && !account.probing) card.append(makeText('p','section-note',t('cooldown.clear')));
+          for (const source of account.sources) {
+            const parts = [t(`cooldown.source.${source.source}`),t(`cooldown.reason.${source.reason || 'unknown'}`)];
+            if (source.rule_id) parts.push(t('cooldown.rule',{id:source.rule_id}));
+            if (source.failures) parts.push(t('cooldown.failures',{count:source.failures}));
+            if (source.blocked_until) parts.push(t(source.remaining_seconds>0 ? 'cooldown.until' : 'cooldown.expired',{time:stamp(source.blocked_until),seconds:source.remaining_seconds}));
+            if (source.probing) parts.push(t('cooldown.status.retrying'));
+            if (!source.enabled) parts.push(t('cooldown.inactive'));
+            card.append(makeText('p','section-note',parts.join(' · ')));
+          }
+          list.append(card);
+        }
+      }
+      async function loadCooldowns() {
+        if (!cooldownView.model || cooldownView.loading || document.hidden || !cooldownElement('dialog').open) return;
+        window.clearTimeout(cooldownView.timer); cooldownView.timer = null;
+        const generation = cooldownView.generation, model = cooldownView.model;
+        const controller = new AbortController(); cooldownView.controller = controller; cooldownView.loading = true; renderCooldowns();
+        try {
+          const data = await request(`/model-routing/cooldowns?model=${encodeURIComponent(model)}`,{signal:controller.signal});
+          if (generation!==cooldownView.generation) return;
+          if (!data || data.model!==model || !Array.isArray(data.accounts)) throw new Error(t('routing.failed'));
+          cooldownView.data = data; cooldownView.error = null;
+        } catch (error) { if (generation===cooldownView.generation && error.name!=='AbortError') cooldownView.error = error.message || t('routing.failed'); }
+        finally {
+          if (generation===cooldownView.generation) {
+            cooldownView.loading = false; cooldownView.controller = null; renderCooldowns();
+            if (cooldownElement('dialog').open && !document.hidden) cooldownView.timer = window.setTimeout(loadCooldowns,1000);
+          }
+        }
+      }
+      cooldownElement('close').addEventListener('click',closeCooldowns);
+      cooldownElement('refresh').addEventListener('click',loadCooldowns);
+      cooldownElement('dialog').addEventListener('close',() => { stopCooldowns(); cooldownView.model = null; });
+      cooldownElement('dialog').addEventListener('cancel',event => { event.preventDefault(); closeCooldowns(); });
+      cooldownElement('dialog').addEventListener('click',event => { if (event.target===cooldownElement('dialog')) closeCooldowns(); });
+      document.addEventListener('visibilitychange',() => { if (document.hidden) stopCooldowns(); else if (cooldownView.model) void loadCooldowns(); });
+      const mappingDialog = document.getElementById('mapping-dialog');
+      document.getElementById('mapping-open').addEventListener('click', () => mappingDialog.showModal());
+      document.getElementById('mapping-close').addEventListener('click', () => mappingDialog.close());
+      mappingDialog.addEventListener('click', (event) => { if (event.target === mappingDialog) mappingDialog.close(); });
+      async function saveMapping(scope, upstream, name) {
+        const button = document.getElementById('mapping-save');
+        const status = document.getElementById('mapping-status');
+        button.disabled = true;
+        try {
+          await request('/model-mappings', {method:'PUT', write:true, body:{scope, upstream, name}});
+          await loadRouting(); status.textContent = '模型映射已保存';
+        } catch (error) { status.textContent = error.message || '模型映射保存失败'; }
+        finally { button.disabled = false; }
+      }
+      document.getElementById('mapping-save').addEventListener('click', () => {
+        const scope = document.getElementById('mapping-scope').value;
+        const upstream = document.getElementById('mapping-upstream').value.trim();
+        const name = document.getElementById('mapping-name').value.trim();
+        if (!upstream || !name) { document.getElementById('mapping-status').textContent = '请填写原始模型 ID 和映射名称'; return; }
+        void saveMapping(scope, upstream, name);
+      });
+      let currentTab = 'accounts', overviewTimer = null, overviewController = null, overviewGeneration = 0, overviewData = null;
+      let overviewView = 'live', historyData = null, historyStatusKey = null;
+      const historyElement = (name) => document.getElementById(`history-${name}`);
+      function setHistoryStatus(key) { historyStatusKey = key; historyElement('status').textContent = t(key); }
+      const localDate = (date) => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
+      const historyToday = new Date(), historyMonth = new Date(historyToday);
+      historyMonth.setDate(historyMonth.getDate() - 29);
+      historyElement('start').value = localDate(historyMonth); historyElement('end').value = localDate(historyToday);
+      function historySourceName(source) {
+        const provider = {'workbuddy':'WorkBuddy CN','workbuddy-global':'WorkBuddy Global','codebuddy':'CodeBuddy CLI','trae':'Trae','loomy':'Loomy','qoder-cn':'Qoder CN','qoder-global':'Qoder Global'}[source.provider] || source.provider;
+        return `${provider} · ${t(`history.${source.kind}`)}`;
+      }
+      function renderHistory(data) {
+        const format = value => Number(value || 0).toLocaleString(state.language);
+        const provider = historyElement('provider').value;
+        const select = historyElement('source'); select.replaceChildren();
+        const allOption = document.createElement('option'); allOption.value = 'all'; allOption.textContent = t('history.allSources'); select.append(allOption);
+        for (const source of data.sources.filter(source => !provider || source.provider === provider)) {
+          const option = document.createElement('option'); option.value = source.id; option.textContent = historySourceName(source); select.append(option);
+        }
+        select.value = data.source || '';
+        const selected = data.sources.find(source => source.id === data.source);
+        const coverage = source => source.coverage_start ? t('history.coverage', {start:source.coverage_start, end:source.coverage_end}) : t('history.noCoverage');
+        const all = data.source==='all';
+        const combined = data.sources.filter(source => (!provider || source.provider===provider) && (data.included_sources ? data.included_sources.includes(source.id) : ['ok','partial'].includes(source.status)));
+        const starts = combined.map(s=>s.coverage_start).filter(Boolean).sort(), ends = combined.map(s=>s.coverage_end).filter(Boolean).sort();
+        historyElement('coverage').textContent = all ? t('history.merged',{count:combined.length,coverage:coverage({coverage_start:starts[0],coverage_end:ends.at(-1)})}) : selected ? `${historySourceName(selected)} · ${coverage(selected)}` : t('history.noCoverage');
+        for (const [id, field] of [['input','input_tokens'],['output','output_tokens'],['cache','cache_write_tokens'],['total','total_tokens']]) historyElement(id).textContent = all || selected && ['ok','partial'].includes(selected.status) ? format(data.totals[field]) : '—';
+        historyElement('merge-note').hidden = !data.potential_overlap;
+        historyElement('merge-note').textContent = t('history.overlap');
+        historyElement('cache-status').hidden = !data.cache_expires_at;
+        historyElement('cache-status').textContent = data.cache_expires_at ? t('history.cache',{state:t(data.cache_hit ? 'history.cacheHit' : 'history.cacheFresh'),seconds:data.cache_ttl_seconds,time:new Date(data.cache_expires_at*1000).toLocaleTimeString(state.language,{hour12:false})}) : '';
+        historyElement('records').textContent = t('history.records', {records:format(data.totals.records),estimated:format(data.totals.estimated_records),incomplete:format(data.totals.incomplete_records)});
+        if (selected?.id.startsWith('buddy-workbuddy') && !data.totals.records) historyElement('records').textContent = t('history.recordsUnknown');
+        const total = row => row.input_tokens + row.output_tokens + row.cache_write_tokens;
+        const empty = !data.accounts.length;
+        historyElement('empty').hidden = !empty;
+        const chart = historyElement('chart'); chart.hidden = empty; chart.replaceChildren();
+        const svgNode = (tag, attrs, text) => {
+          const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+          for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+          if (text !== undefined) node.textContent = text;
+          return node;
+        };
+        const maximum = Math.max(1, ...data.series.map(total));
+        chart.append(svgNode('line', {x1:60,y1:170,x2:790,y2:170,stroke:'var(--line)'}));
+        chart.append(svgNode('text', {x:2,y:24}, format(maximum)));
+        const step = 730 / Math.max(1, data.series.length);
+        data.series.forEach((row, index) => {
+          let y = 170;
+          for (const [field, color] of [['input_tokens','var(--upload)'],['output_tokens','var(--accent)'],['cache_write_tokens','var(--muted)']]) {
+            const height = row[field] / maximum * 145;
+            y -= height;
+            const bar = svgNode('rect', {x:60+index*step,y,width:Math.max(.5,step*.8),height,fill:color});
+            bar.append(svgNode('title', {}, `${row.day} · ${t(`history.${field === 'input_tokens' ? 'input' : field === 'output_tokens' ? 'output' : 'cacheWrite'}`)}: ${format(row[field])}`));
+            chart.append(bar);
+          }
+        });
+        chart.append(svgNode('text', {x:60,y:198}, data.start),svgNode('text', {x:790,y:198,'text-anchor':'end'}, data.end));
+        const accountLabel = row => {
+          const id = row.account_id;
+          if (id === 'unknown' || id === 'unmanaged') return t('history.unknown');
+          const collection = row.provider?.startsWith('qoder-') ? qoderAccounts.filter(a => a.provider === row.provider) : row.provider==='trae' ? traeAccounts || [] : row.provider==='loomy' ? loomyAccounts || [] : state.accounts;
+          const account = selected?.kind === 'proxy' || all ? collection.find(a => a.id === id) : null;
+          return account?.nickname || account?.phone || account?.uid || id;
+        };
+        for (const [id, rows, field] of [['accounts',data.accounts,'account_id'],['models',data.models,'model']]) {
+          const list = historyElement(id); list.replaceChildren();
+          for (const row of [...rows].sort((a,b) => total(b)-total(a)).slice(0,20)) {
+            const line = document.createElement('div'); line.className = 'history-row';
+            const providerLabel = row.provider ? ({workbuddy:'WorkBuddy CN','workbuddy-global':'WorkBuddy Global',trae:'Trae',loomy:'Loomy','qoder-cn':'Qoder CN','qoder-global':'Qoder Global',codebuddy:'CodeBuddy CLI'}[row.provider] || row.provider)+' · ' : '';
+            line.append(makeText('span','',field === 'account_id' ? (all ? providerLabel : '')+accountLabel(row) : row[field] === 'unknown' ? t('history.unknown') : row[field]),makeText('strong','',format(total(row)))); list.append(line);
+          }
+        }
+        const sources = historyElement('sources'); sources.replaceChildren();
+        for (const source of data.sources.filter(source => !provider || source.provider === provider)) {
+          const card = document.createElement('div'); card.className = 'overview-account';
+          const info = document.createElement('div'); info.append(makeText('strong','',historySourceName(source)),makeText('p','',coverage(source)));
+          if (source.coverage_start) info.append(makeText('p','',t('history.sourceTotal',{tokens:format(source.range_tokens)})));
+          const reason = source.reason ? t(`history.reason.${source.reason}`) : source.kind === 'proxy' ? t('history.proxyScope') : '';
+          if (reason) info.append(makeText('p','',reason));
+          card.append(info,makeText('span','section-note',t(`history.status.${source.status}`))); sources.append(card);
+        }
+      }
+      async function refreshHistory(refresh = false) {
+        if (currentTab !== 'overview' || overviewView !== 'history' || document.visibilityState === 'hidden') return;
+        const start = historyElement('start').value, end = historyElement('end').value;
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end) || start > end || (new Date(end)-new Date(start))/86400000 > 365) { setHistoryStatus('history.invalidDates'); return; }
+        const generation = overviewGeneration;
+        const controller = new AbortController(); overviewController = controller;
+        const deadline = window.setTimeout(() => controller.abort(), 120000);
+        const query = `?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&source=${encodeURIComponent(historyElement('source').value)}&provider=${encodeURIComponent(historyElement('provider').value)}${refresh ? '&refresh=true' : ''}`;
+        setHistoryStatus('history.loading');
+        try {
+          const data = await request(`/overview/history${query}`, {signal:controller.signal});
+          if (!data || !Array.isArray(data.sources) || !Array.isArray(data.series) || !data.totals) throw new Error('invalid history');
+          if (generation !== overviewGeneration) return;
+          historyData = data; renderHistory(data); setHistoryStatus('history.loaded');
+        } catch (_) { if (generation === overviewGeneration) setHistoryStatus('history.failed'); }
+        finally {
+          window.clearTimeout(deadline);
+          if (generation === overviewGeneration) { overviewController = null; overviewTimer = window.setTimeout(refreshHistory, 60000); }
+        }
+      }
+      function refreshOverviewView() { return overviewView === 'history' ? refreshHistory() : refreshOverview(); }
+      function selectOverviewView(view) {
+        stopOverview(); overviewView = view;
+        for (const name of ['live','history']) {
+          document.getElementById(`overview-${name}-panel`).hidden = view !== name;
+          const button = document.getElementById(`overview-${name}-tab`);
+          button.className = `button small${view === name ? ' primary' : ''}`; button.setAttribute('aria-pressed',view === name);
+        }
+        document.getElementById('overview-status').hidden = view === 'history';
+        void refreshOverviewView();
+      }
+      document.getElementById('overview-live-tab').addEventListener('click', () => selectOverviewView('live'));
+      document.getElementById('overview-history-tab').addEventListener('click', () => selectOverviewView('history'));
+      historyElement('refresh').addEventListener('click', () => { stopOverview(); void refreshHistory(true); });
+      historyElement('source').addEventListener('change', () => { stopOverview(); void refreshHistory(); });
+      historyElement('provider').addEventListener('change', () => { historyElement('source').value = ''; stopOverview(); void refreshHistory(); });
+      const overviewAccountRows = new Map();
+      let overviewAccountPid = null;
+      function renderOverview(data) {
+        document.getElementById('overview-account-count').textContent = data.active_accounts ?? data.accounts.filter(a=>a.requests>0).length;
+        document.getElementById('overview-request-count').textContent = data.active_requests;
+        document.getElementById('overview-input-count').textContent = data.tokens.input_tokens.toLocaleString();
+        document.getElementById('overview-output-count').textContent = data.tokens.output_tokens.toLocaleString();
+        document.getElementById('overview-source').textContent = t('overview.sources', data.usage_sources);
+        document.getElementById('overview-speed').textContent = t('overview.speed', {value:data.average_output_tps === null ? '—' : data.average_output_tps.toLocaleString(state.language, {maximumFractionDigits:1})});
+        const excluded = document.getElementById('overview-excluded');
+        excluded.hidden = !data.excluded_nontext_parts;
+        excluded.textContent = t('overview.excluded', {count:data.excluded_nontext_parts || 0});
+        const series = data.series;
+        const maxima = {input_tokens:Math.max(1, ...series.map(point => point.input_tokens)), output_tokens:Math.max(1, ...series.map(point => point.output_tokens))};
+        const chart = document.getElementById('overview-chart'), width = Math.max(260, chart.clientWidth || 800), right = width - 60;
+        chart.setAttribute('viewBox', `0 0 ${width} 200`);
+        for (const id of ['overview-chart-grid', 'overview-chart-axis']) document.getElementById(id).setAttribute('x2', right);
+        document.getElementById('overview-chart-end').setAttribute('x', right);
+        const path = key => series.map((point, i) => `${i ? 'L' : 'M'}${(52 + (right - 52) * i / Math.max(1, series.length - 1)).toFixed(1)},${(166 - 144 * point[key] / maxima[key]).toFixed(1)}`).join(' ');
+        document.getElementById('overview-chart-path').setAttribute('d', path('output_tokens'));
+        document.getElementById('overview-chart-input').setAttribute('d', path('input_tokens'));
+        document.getElementById('overview-chart-max').textContent = maxima.output_tokens.toLocaleString(state.language, {notation:'compact',maximumFractionDigits:1});
+        const uploadMax = document.getElementById('overview-chart-input-max');
+        uploadMax.textContent = maxima.input_tokens.toLocaleString(state.language, {notation:'compact',maximumFractionDigits:1});
+        uploadMax.setAttribute('x', width - 2);
+        document.getElementById('overview-chart-input-zero').setAttribute('x', width - 2);
+        const stamp = value => new Date(value * 1000).toLocaleTimeString(state.language, {hour12:false});
+        document.getElementById('overview-chart-start').textContent = series.length ? stamp(series[0].timestamp) : '';
+        document.getElementById('overview-chart-end').textContent = series.length ? stamp(series[series.length - 1].timestamp) : '';
+        const list = document.getElementById('overview-accounts');
+        if (overviewAccountPid!==data.pid) { list.replaceChildren(); overviewAccountRows.clear(); overviewAccountPid = data.pid; }
+        const present = new Set(data.accounts.map(a=>JSON.stringify([a.provider,a.account_id])));
+        for (const [key,entry] of overviewAccountRows) if (!present.has(key)) { entry.row.remove(); overviewAccountRows.delete(key); }
+        if (data.accounts.length && !overviewAccountRows.size) list.replaceChildren();
+        const put = (node,text) => { if (node.textContent!==String(text)) node.textContent = String(text); };
+        for (const account of data.accounts) {
+          const source = account.provider.startsWith('qoder-') ? qoderAccounts.filter(a => a.provider === account.provider) : account.provider.startsWith('workbuddy') ? state.accounts : account.provider === 'trae' ? (traeAccounts || []) : (loomyAccounts || []);
+          const record = source.find(item => item.id === account.account_id || item.uid === account.account_id);
+          const label = record && (record.nickname || record.phone || record.uid) || (account.account_id === 'unmanaged' ? t('overview.unmanaged') : account.account_id.slice(0, 12));
+          const provider = account.provider.startsWith('workbuddy') ? (account.provider === 'workbuddy-global' || record && record.backend === 'global' ? 'WorkBuddy Global' : 'WorkBuddy CN') : account.provider === 'trae' ? 'Trae CN' : 'Loomy';
+          const key = JSON.stringify([account.provider,account.account_id]);
+          let entry = overviewAccountRows.get(key);
+          if (!entry) {
+            const row = document.createElement('div'); row.className = 'overview-account';
+            const info = document.createElement('div'); entry = {row};
+            for (const name of ['name','models','requests','activity','source']) { entry[name] = makeText(name==='name'?'strong':'p','',''); info.append(entry[name]); }
+            entry.badge = makeText('span','',''); row.append(info,entry.badge); list.append(row); overviewAccountRows.set(key,entry);
+          }
+          put(entry.name,`${provider} · ${label}`);
+          put(entry.models,(account.recent_models || Object.keys(account.models)).map(model=>Object.hasOwn(account.models,model) && account.models[model] ? `${model} × ${account.models[model]}` : model).join(' · '));
+          const active = account.requests>0;
+          put(entry.requests,active ? t('overview.requests',{count:account.requests,seconds:Math.max(0,Math.floor(data.server_time-account.started_at))}) : t('overview.idle'));
+          const lastToken = account.last_token_at ?? account.last_output_at;
+          entry.activity.hidden = lastToken===null || lastToken===undefined;
+          if (!entry.activity.hidden) put(entry.activity,t('overview.lastActivity',{seconds:Math.max(0,Math.floor(data.server_time-lastToken))}));
+          put(entry.source,t('overview.accountSource',{source:t(`overview.source.${account.usage_source}`)}));
+          const lastOutput = account.active_last_output_at!==undefined ? account.active_last_output_at : account.last_output_at;
+          const recent = active && lastOutput!==null && data.server_time-lastOutput<3;
+          entry.badge.className = recent ? 'overview-live' : 'section-note';
+          put(entry.badge,t(!active ? 'overview.recentAccount' : recent ? 'overview.receiving' : lastOutput===null ? 'overview.waiting' : 'overview.active'));
+        }
+        if (!data.accounts.length && !list.children.length) list.append(makeText('p', 'empty', t('overview.empty')));
+      }
+      function stopOverview() {
+        overviewGeneration += 1;
+        window.clearTimeout(overviewTimer); overviewTimer = null;
+        if (overviewController) overviewController.abort();
+        overviewController = null;
+      }
+      async function refreshOverview() {
+        if (currentTab !== 'overview' || overviewView !== 'live' || document.visibilityState === 'hidden') return;
+        const generation = overviewGeneration;
+        const controller = new AbortController(); overviewController = controller;
+        const deadline = window.setTimeout(() => controller.abort(), 5000);
+        const status = document.getElementById('overview-status');
+        status.textContent = t('overview.loading');
+        try {
+          const data = await request('/overview', {signal:controller.signal});
+          if (!data || !Array.isArray(data.accounts) || !Array.isArray(data.series) || !data.tokens || !data.usage_sources) throw new Error('invalid overview');
+          if (generation !== overviewGeneration) return;
+          overviewData = data; renderOverview(data); status.textContent = t('overview.live');
+        } catch (_) {
+          if (generation === overviewGeneration) status.textContent = t('overview.failed');
+        } finally {
+          window.clearTimeout(deadline);
+          if (generation === overviewGeneration) {
+            overviewController = null;
+            if (currentTab === 'overview' && document.visibilityState !== 'hidden') overviewTimer = window.setTimeout(refreshOverview, 1000);
+          }
+        }
+      }
+      function selectTab(tab) {
+        closeSwitchOrder();
+        stopOverview(); currentTab = tab;
+        for (const name of ['overview', 'accounts', 'routing']) {
+          document.getElementById(`${name}-panel`).hidden = name !== tab;
+          document.getElementById(`${name}-tab`).className = `button${name === tab ? ' primary' : ''}`;
+        }
+        if (tab === 'routing' && !routingView.loaded) void loadRouting();
+        if (tab === 'overview') void refreshOverviewView();
+      }
+      accountsTab.addEventListener('click', () => selectTab('accounts'));
+      routingTab.addEventListener('click', () => selectTab('routing'));
+      document.getElementById('overview-tab').addEventListener('click', () => selectTab('overview'));
+      document.addEventListener('visibilitychange', () => {
+        if (currentTab === 'overview') { stopOverview(); void refreshOverviewView(); }
+      });
       document.getElementById('routing-refresh').addEventListener('click', () => loadRouting(true));
       document.getElementById('routing-default-account').addEventListener('change', async (event) => {
         const select = event.target; select.disabled = true;
@@ -2629,7 +4043,7 @@
         button.addEventListener("click", () => setSelectedBackend(button.dataset.backend));
       }
       if (els.language) els.language.addEventListener("change", () => setLanguage(els.language.value));
-      els.refresh.addEventListener("click", () => Promise.all([refreshAccounts(), refreshTrae(), refreshTravelSetting()]));
+      els.refresh.addEventListener("click", () => Promise.all([refreshAccounts(), refreshTrae(), refreshQoder(), refreshTravelSetting()]));
       els.associate.addEventListener("click", () => { closeAddDialog(); setSelectedBackend("domestic"); return startLogin(); });
       els.cancel.addEventListener("click", cancelLogin);
       els.retry.addEventListener("click", () => {

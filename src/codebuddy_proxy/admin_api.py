@@ -360,10 +360,16 @@ def _manager_has_account(manager: Any, account_id: str) -> bool:
     )
 
 
-def create_admin_router(get_manager: Callable[[], AccountManager]) -> APIRouter:
+def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logger=None) -> APIRouter:
     """Create the loopback-only `/admin` page and `/admin/api` routes."""
 
     router = APIRouter(route_class=_NoStoreRoute, dependencies=[Depends(_check_admin_request)])
+    routing_catalog = {}
+
+    def audit_routing(model, action, before, after, **fields):
+        from codebuddy_proxy.routing_diagnostics import RouteTrace
+        RouteTrace(event_logger).emit('model_routing_changed', model=model, action=action,
+                                     before=before, after=after, source='admin_api', **fields)
 
     @router.get("/admin", response_class=HTMLResponse)
     @router.get("/admin/", response_class=HTMLResponse, include_in_schema=False)
@@ -376,6 +382,76 @@ def create_admin_router(get_manager: Callable[[], AccountManager]) -> APIRouter:
             raise HTTPException(status_code=503, detail="管理页面暂不可用") from None
         return HTMLResponse(html)
 
+    @router.get('/admin/api/provider-error-policies')
+    async def get_provider_policies():
+        import copy
+        from codebuddy_proxy.provider_policies import ProviderPolicies, PolicyError, DEFAULT_RULES
+        try:
+            return {**ProviderPolicies(get_manager().store.root).read(),'default_rules':copy.deepcopy(DEFAULT_RULES)}
+        except PolicyError as exc:
+            raise HTTPException(503,str(exc)) from None
+
+    @router.put('/admin/api/provider-error-policies')
+    async def save_provider_policies(request: Request):
+        from codebuddy_proxy.provider_policies import ProviderPolicies, PolicyError
+        from codebuddy_proxy.routing_diagnostics import RouteTrace
+        _require_write_header(request)
+        payload = await _read_json_object(request, 65536)
+        if set(payload) != {'revision','rules'}:
+            raise HTTPException(400,'请求参数无效')
+        try:
+            result = ProviderPolicies(get_manager().store.root).save(payload['rules'],payload['revision'])
+            RouteTrace(event_logger).emit('provider_policies_changed',policy_revision=result['revision'],
+                                         rule_ids=[r['id'] for r in result['rules']],source='admin_api')
+            return result
+        except PolicyError as exc:
+            status = 409 if '其他操作' in str(exc) else 400
+            raise HTTPException(status,str(exc)) from None
+
+    @router.post('/admin/api/provider-error-policies/preview')
+    async def preview_provider_policy(request: Request):
+        from codebuddy_proxy.provider_policies import Failure, match_rule, confirmed_kind, validate_rules, PolicyError
+        from codebuddy_proxy.model_failover import error_outcome
+        _require_write_header(request)
+        payload = await _read_json_object(request,65536)
+        if (set(payload) != {'rules','provider','http_status','error','retry_after'}
+                or payload.get('provider') not in ('workbuddy','trae','loomy','qoder-cn','qoder-global')
+                or type(payload.get('http_status')) is not int or not 100 <= payload['http_status'] <= 599
+                or not isinstance(payload.get('error'),dict)
+                or payload.get('retry_after') is not None and not isinstance(payload['retry_after'],str)):
+            raise HTTPException(400,'预览参数无效')
+        try:
+            validate_rules(payload['rules'])
+        except PolicyError as exc:
+            raise HTTPException(400,str(exc)) from None
+        failure = Failure.build(payload['http_status'],payload['error'],{'retry-after':payload['retry_after']})
+        rule = match_rule({'rules':payload['rules']},payload['provider'],failure)
+        builtin = confirmed_kind(payload['provider'],failure)
+        fallback = error_outcome(failure.error(),payload['provider'])
+        if failure.status==429 and fallback=='error':
+            fallback='quota'
+        return {'rule_id':rule['id'] if rule else None,'business_kind':rule['kind'] if rule else builtin or fallback,
+                'basis':'custom_rule' if rule else 'confirmed_builtin' if builtin else 'legacy_default',
+                'normalized_status':failure.status,'transport_status':failure.transport_status,
+                'check_balance':rule['check_balance'] if rule else False,
+                'retry':rule['retry'] if rule else None,'on_exhausted':rule['on_exhausted'] if rule else 'legacy',
+                'retry_after_seconds':failure.delay_hint(),'preview_only':True}
+
+    @router.get('/admin/api/overview')
+    async def traffic_overview():
+        import asyncio
+        from codebuddy_proxy.traffic import meter
+        return await asyncio.to_thread(meter.snapshot)
+
+    @router.get('/admin/api/overview/history')
+    async def traffic_history(start: str, end: str, source: str | None = None, provider: str | None = None, refresh: bool = False):
+        import asyncio
+        from codebuddy_proxy.usage_history import history_for
+        try:
+            return await asyncio.to_thread(history_for(get_manager().store.root).snapshot, start, end, source, provider, refresh=refresh)
+        except ValueError:
+            raise HTTPException(status_code=400, detail='日期范围无效，最多查询 366 天') from None
+
     @router.get("/admin/api/accounts")
     async def list_accounts() -> dict[str, Any]:
         try:
@@ -385,19 +461,82 @@ def create_admin_router(get_manager: Callable[[], AccountManager]) -> APIRouter:
 
     @router.get("/admin/api/model-routing")
     async def get_model_routing(request: Request, refresh: bool = False):
-        from codebuddy_proxy.model_routing import ModelRouting, RoutingError, list_candidates
+        from codebuddy_proxy.model_routing import ModelRouting, RoutingError, list_candidates, default_candidates
+        from codebuddy_proxy.model_mappings import ModelMappings, MappingError
         from codebuddy_proxy.session_routing import SessionRouting
         manager = get_manager()
         try:
             routing = ModelRouting(manager.store.root)
             routes = routing.read()
-            candidates, failed = await list_candidates(request.app, manager, refresh)
+            try:
+                candidates, failed = await list_candidates(request.app, manager, refresh)
+                catalog_error = None
+            except MappingError as exc:
+                candidates, failed, catalog_error = {}, 0, str(exc)
             session_store = SessionRouting(manager.store.root)
             counts = session_store.binding_counts() if session_store.path.exists() else {}
             exclusions = session_store.assignment_exclusions() if session_store.path.exists() else {}
-            return {'routes': routes, 'auto_switch': routing.read_auto_switch(), 'auto_assign': routing.read_auto_assign(), 'assignment_exclusions': exclusions, 'binding_counts': counts, 'models': candidates, 'unavailable_sources': failed}
+            defaults = {model: [{'provider': item['provider'], 'account_id': item['account_id']}
+                                for item in default_candidates(options, routes.get(model))]
+                        for model, options in candidates.items()}
+            routing_catalog.update(root=str(manager.store.root),models=candidates,failed=failed,at=time.time())
+            return {'routes': routes, 'auto_switch': routing.read_auto_switch(), 'auto_assign': routing.read_auto_assign(), 'switch_order': routing.read_switch_order(), 'default_switch_order': defaults, 'assignment_exclusions': exclusions, 'binding_counts': counts, 'models': candidates, 'unavailable_sources': failed, 'catalog_error': catalog_error, 'mappings': ModelMappings(manager.store.root).read()}
+        except MappingError as exc:
+            raise HTTPException(503, str(exc)) from None
         except RoutingError:
             raise HTTPException(503, '模型路由配置损坏') from None
+
+    @router.get('/admin/api/model-routing/cooldowns')
+    async def get_model_cooldowns(model: str):
+        from codebuddy_proxy.cooldown_status import model_cooldowns
+        from codebuddy_proxy.model_routing import RoutingError
+        from codebuddy_proxy.provider_policies import PolicyError
+        if not model.strip() or len(model)>256 or any(ord(c)<32 for c in model):
+            raise HTTPException(400,'模型名称无效')
+        try:
+            return await model_cooldowns(get_manager(),model,routing_catalog)
+        except (RoutingError,PolicyError) as exc:
+            raise HTTPException(503,str(exc)) from None
+
+    @router.put('/admin/api/model-mappings')
+    async def set_model_mapping(request: Request):
+        from codebuddy_proxy.model_mappings import ModelMappings, MappingError, validate_mapping
+        from codebuddy_proxy.model_routing import list_candidates, failover_state, get_loomy_accounts
+        from codebuddy_proxy.session_routing import SessionRouting
+        _require_write_header(request)
+        payload = await _read_json_object(request, _MAX_SETTINGS_BODY)
+        if set(payload) != {'scope', 'upstream', 'name'}:
+            raise HTTPException(400, '请求参数无效')
+        manager = get_manager()
+        store = ModelMappings(manager.store.root)
+        try:
+            mappings = store.read()
+            scope, upstream, name = payload['scope'], payload['upstream'], payload['name']
+            validate_mapping(scope, upstream, name)
+            candidate = {key: dict(value) for key, value in mappings.items()}
+            entries = candidate.setdefault(scope, {})
+            if name is None or name == upstream: entries.pop(upstream, None)
+            else: entries[upstream] = name
+            await list_candidates(request.app, manager, mappings=candidate)
+            mappings, old, new = store.set(scope, upstream, name)
+            if old != new:
+                provider = 'workbuddy' if scope.startswith('workbuddy-') else scope
+                if provider == 'workbuddy':
+                    backend = 'global' if scope.endswith('global') else 'domestic'
+                    accounts = [a['id'] for a in manager.store.list_accounts() if a.get('backend') == backend]
+                elif provider == 'trae':
+                    trae = getattr(manager, 'trae_accounts', None)
+                    accounts = [a['id'] for a in trae.snapshot()['accounts']] if trae else []
+                else:
+                    loomy = get_loomy_accounts(manager)
+                    accounts = [a['id'] for a in (await loomy.snapshot())['accounts']] if loomy else []
+                failover_state.invalidate_accounts(manager.store.root, {old, new}, {(provider, account) for account in accounts})
+                session_store = SessionRouting(manager.store.root)
+                if session_store.path.exists():
+                    session_store.clear_mapping_state({old, new}, provider, accounts)
+            return {'mappings': mappings}
+        except MappingError as exc:
+            raise HTTPException(400, str(exc)) from None
 
     @router.put("/admin/api/model-routing")
     async def set_model_routing(request: Request):
@@ -410,18 +549,21 @@ def create_admin_router(get_manager: Callable[[], AccountManager]) -> APIRouter:
         manager = get_manager()
         if target is not None:
             if (not isinstance(target, dict) or set(target) != {'provider', 'account_id'}
-                    or target.get('provider') not in ('workbuddy', 'trae') or not isinstance(target.get('account_id'), str)):
+                    or target.get('provider') not in ('workbuddy', 'trae', 'loomy', 'qoder-cn', 'qoder-global') or not isinstance(target.get('account_id'), str)):
                 raise HTTPException(400, '请求参数无效')
             candidates, _ = await list_candidates(request.app, manager)
             if not any(item['provider'] == target['provider'] and item['account_id'] == target['account_id'] for item in candidates.get(model, [])):
                 raise HTTPException(409, '所选账号的模型列表中没有该模型')
         try:
-            routes = ModelRouting(manager.store.root).set(model, target)
+            routing = ModelRouting(manager.store.root)
+            before = routing.read().get(model)
+            routes = routing.set(model, target)
             failover_state.clear(manager.store.root, model)
             from codebuddy_proxy.session_routing import SessionRouting
             session_store = SessionRouting(manager.store.root)
             if session_store.path.exists():
                 session_store.clear_bindings(model)
+            audit_routing(model, 'route', before, target, failover_reset=True, session_bindings_cleared=True)
             return {'routes': routes}
         except RoutingError:
             raise HTTPException(400, '模型路由配置无效') from None
@@ -435,11 +577,39 @@ def create_admin_router(get_manager: Callable[[], AccountManager]) -> APIRouter:
             raise HTTPException(400, '请求参数无效')
         root = get_manager().store.root
         try:
-            flags = ModelRouting(root).set_auto_switch(payload['model'], payload['enabled'])
+            routing = ModelRouting(root)
+            before = routing.read_auto_switch().get(payload['model'], False)
+            flags = routing.set_auto_switch(payload['model'], payload['enabled'])
             failover_state.clear(root, payload['model'])
+            audit_routing(payload['model'], 'auto_switch', before, payload['enabled'], failover_reset=True)
             return {'auto_switch': flags}
         except RoutingError:
             raise HTTPException(400, '模型自动切换配置无效') from None
+
+    @router.put('/admin/api/model-routing/switch-order')
+    async def set_model_switch_order(request: Request):
+        from codebuddy_proxy.model_routing import ModelRouting, RoutingError, list_candidates, validate_switch_order
+        _require_write_header(request)
+        payload = await _read_json_object(request, 32768)
+        if set(payload) != {'model', 'order'}:
+            raise HTTPException(400, '请求参数无效')
+        manager = get_manager()
+        try:
+            model, order = payload['model'], payload['order']
+            validate_switch_order(model, order)
+            routing = ModelRouting(manager.store.root)
+            before = routing.read_switch_order().get(model, [])
+            if order:
+                candidates, _ = await list_candidates(request.app, manager)
+                allowed = {(item['provider'], item['account_id']) for item in candidates.get(model, [])}
+                allowed.update((item['provider'], item['account_id']) for item in before)
+                if any((item['provider'], item['account_id']) not in allowed for item in order):
+                    raise HTTPException(409, '部分账号已不可用或未确认支持此模型，请刷新后重试')
+            orders = routing.set_switch_order(model, order)
+            audit_routing(model, 'switch_order', before, order, failover_reset=False)
+            return {'switch_order': orders}
+        except RoutingError as exc:
+            raise HTTPException(400, str(exc)) from None
 
     @router.put('/admin/api/model-routing/auto-assign')
     async def set_model_auto_assign(request: Request):
@@ -451,7 +621,9 @@ def create_admin_router(get_manager: Callable[[], AccountManager]) -> APIRouter:
         root = get_manager().store.root
         try:
             routing = ModelRouting(root)
+            before = routing.read_auto_assign().get(payload['model'], False)
             flags = routing.set_auto_assign(payload['model'], payload['enabled'])
+            audit_routing(payload['model'], 'auto_assign', before, payload['enabled'], failover_reset=False)
             return {'auto_assign': flags}
         except RoutingError:
             raise HTTPException(400, '模型自动分配配置无效') from None
@@ -464,7 +636,7 @@ def create_admin_router(get_manager: Callable[[], AccountManager]) -> APIRouter:
         payload = await _read_json_object(request, _MAX_SETTINGS_BODY)
         if (set(payload) != {'model', 'provider', 'account_id', 'enabled'}
                 or not isinstance(payload['model'], str) or not payload['model'].strip() or len(payload['model']) > 256
-                or payload['provider'] not in ('workbuddy', 'trae')
+                or payload['provider'] not in ('workbuddy', 'trae', 'loomy', 'qoder-cn', 'qoder-global')
                 or not isinstance(payload['account_id'], str) or not payload['account_id']
                 or type(payload['enabled']) is not bool):
             raise HTTPException(400, '请求参数无效')
@@ -765,6 +937,196 @@ def create_admin_router(get_manager: Callable[[], AccountManager]) -> APIRouter:
             raise HTTPException(status_code=400, detail="请求参数无效")
         try:
             return await trae_manager().set_auto(payload["auto_checkin_enabled"])
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    def qoder_manager(request: Request):
+        manager = get_manager()
+        region = 'global' if request.url.path.split('/')[3] == 'qoder-global' else 'cn'
+        attribute = 'qoder_global_accounts' if region == 'global' else 'qoder_accounts'
+        with manager._lock:
+            result = getattr(manager, attribute, None)
+            if result is None:
+                from codebuddy_proxy.qoder_accounts import QoderAccounts
+                result = QoderAccounts(manager.store.root, region)
+                setattr(manager, attribute, result)
+            return result
+
+    @router.get('/admin/api/qoder/accounts')
+    @router.get('/admin/api/qoder-global/accounts')
+    async def qoder_list(request: Request):
+        try:
+            return await qoder_manager(request).snapshot()
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.post('/admin/api/qoder/logins', status_code=202)
+    @router.post('/admin/api/qoder-global/logins', status_code=202)
+    async def qoder_login(request: Request):
+        _require_write_header(request)
+        payload = await _read_json_object(request, _MAX_LOGIN_BODY)
+        if set(payload) - {'account_id'} or ('account_id' in payload and (not isinstance(payload['account_id'], str) or not payload['account_id'])):
+            raise HTTPException(status_code=400, detail='请求参数无效')
+        try:
+            return await qoder_manager(request).start_login(payload.get('account_id'))
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.post('/admin/api/qoder/logins/{job_id}/poll')
+    @router.post('/admin/api/qoder-global/logins/{job_id}/poll')
+    async def qoder_login_status(job_id: str, request: Request):
+        _require_write_header(request)
+        try:
+            return await qoder_manager(request).job(job_id)
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.delete('/admin/api/qoder/logins/{job_id}')
+    @router.delete('/admin/api/qoder-global/logins/{job_id}')
+    async def qoder_cancel_login(job_id: str, request: Request):
+        _require_write_header(request)
+        try:
+            return await qoder_manager(request).job(job_id, cancel=True)
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.delete('/admin/api/qoder/accounts/{account_id}')
+    @router.delete('/admin/api/qoder-global/accounts/{account_id}')
+    async def qoder_delete(account_id: str, request: Request):
+        _require_write_header(request)
+        try:
+            await qoder_manager(request).delete(account_id)
+            return {'ok': True}
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.get('/admin/api/qoder/accounts/{account_id}/checkin-status')
+    @router.get('/admin/api/qoder-global/accounts/{account_id}/checkin-status')
+    async def qoder_status(account_id: str, request: Request):
+        try:
+            return await qoder_manager(request).checkin(account_id)
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.post('/admin/api/qoder/accounts/{account_id}/checkin')
+    @router.post('/admin/api/qoder-global/accounts/{account_id}/checkin')
+    async def qoder_claim(account_id: str, request: Request):
+        _require_write_header(request)
+        try:
+            return await qoder_manager(request).checkin(account_id, claim=True)
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.get('/admin/api/qoder/accounts/{account_id}/credits')
+    @router.get('/admin/api/qoder-global/accounts/{account_id}/credits')
+    async def qoder_credits(account_id: str, request: Request):
+        try:
+            return await qoder_manager(request).operate(account_id, 'credits')
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.get('/admin/api/qoder/accounts/{account_id}/models')
+    @router.get('/admin/api/qoder-global/accounts/{account_id}/models')
+    async def qoder_models(account_id: str, request: Request, refresh: bool = False):
+        try:
+            from codebuddy_proxy.qoder_gateway import models_for_account
+            return await models_for_account(qoder_manager(request), account_id, refresh)
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.patch('/admin/api/qoder/settings')
+    @router.patch('/admin/api/qoder-global/settings')
+    async def qoder_settings(request: Request):
+        _require_write_header(request)
+        payload = await _read_json_object(request, _MAX_SETTINGS_BODY)
+        try:
+            return await qoder_manager(request).settings(payload)
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.post('/admin/api/qoder/accounts/{account_id}/active')
+    @router.post('/admin/api/qoder-global/accounts/{account_id}/active')
+    async def qoder_active(account_id: str, request: Request):
+        _require_write_header(request)
+        try:
+            await qoder_manager(request).set_active(account_id)
+            return {'ok': True}
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.post('/admin/api/qoder/accounts/{account_id}/keepalive')
+    @router.post('/admin/api/qoder-global/accounts/{account_id}/keepalive')
+    async def qoder_keepalive(account_id: str, request: Request):
+        _require_write_header(request)
+        try:
+            return await qoder_manager(request).operate(account_id, 'keepalive')
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    def loomy_manager():
+        manager = get_manager()
+        with manager._lock:
+            result = getattr(manager, 'loomy_accounts', None)
+            if result is None:
+                from codebuddy_proxy.loomy_accounts import LoomyAccounts
+                result = LoomyAccounts(manager.store.root)
+                manager.loomy_accounts = result
+            return result
+
+    @router.get('/admin/api/loomy/accounts')
+    async def loomy_list():
+        return await loomy_manager().snapshot()
+
+    @router.post('/admin/api/loomy/sms')
+    async def loomy_sms(request: Request):
+        _require_write_header(request)
+        payload = await _read_json_object(request, _MAX_LOGIN_BODY)
+        if set(payload) - {'phone', 'account_id'} or not isinstance(payload.get('phone'), str) or ('account_id' in payload and (not isinstance(payload['account_id'], str) or not payload['account_id'])):
+            raise HTTPException(400, '请求参数无效')
+        try:
+            return await loomy_manager().send_sms(payload['phone'], payload.get('account_id'))
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.post('/admin/api/loomy/login')
+    async def loomy_login(request: Request):
+        _require_write_header(request)
+        payload = await _read_json_object(request, _MAX_LOGIN_BODY)
+        if set(payload) != {'job_id', 'code'} or not all(isinstance(payload[k], str) and payload[k] for k in ('job_id', 'code')):
+            raise HTTPException(400, '请求参数无效')
+        try:
+            return await loomy_manager().login(payload['job_id'], payload['code'])
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.delete('/admin/api/loomy/accounts/{account_id}')
+    async def loomy_delete(account_id: str, request: Request):
+        _require_write_header(request)
+        try:
+            await loomy_manager().delete(account_id)
+            return {'ok': True}
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.get('/admin/api/loomy/accounts/{account_id}/checkin-status')
+    async def loomy_status(account_id: str):
+        try:
+            return await loomy_manager().checkin_status(account_id)
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.get('/admin/api/loomy/accounts/{account_id}/credits')
+    async def loomy_credits(account_id: str):
+        try:
+            return await loomy_manager().credits(account_id)
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.post('/admin/api/loomy/accounts/{account_id}/checkin')
+    async def loomy_checkin(account_id: str, request: Request):
+        _require_write_header(request)
+        try:
+            return await loomy_manager().checkin(account_id)
         except Exception as exc:
             _raise_manager_error(exc)
 

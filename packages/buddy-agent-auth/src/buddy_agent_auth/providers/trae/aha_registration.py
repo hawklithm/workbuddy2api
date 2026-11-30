@@ -151,7 +151,13 @@ def activate(client: httpx.Client, result: Registration, hardware: Hardware, ver
             raise ValueError(f"device activation failed: HTTP {response.status_code}")
         return
     body = _response(response, "activation")
+    if "code" in body and (type(body["code"]) is not int or body["code"] != 0):
+        raise ValueError("device activation was not confirmed")
     data = body.get("data")
     flag = data.get("is_activated") if isinstance(data, dict) else None
+    # Some successful CN activation responses omit data entirely. Treat this
+    # narrow response as accepted, not as proof of OAuth/account eligibility.
+    if body.get("message") == "success" and "data" not in body:
+        return
     if body.get("message") != "success" or type(flag) not in (bool, int) or flag != 1:
         raise ValueError("device activation was not confirmed")

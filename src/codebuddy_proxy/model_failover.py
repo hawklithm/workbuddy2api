@@ -1,23 +1,222 @@
 """Observe routed responses without replaying an in-flight request."""
 import json
+import codecs
+import re
+import time
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from codebuddy_proxy.model_routing import failover_state
+from codebuddy_proxy.routing_diagnostics import error_fields, safe_text
 
 
 def error_outcome(error, provider=None):
     if not isinstance(error, dict):
         return 'error'
-    code = error.get('code')
-    text = ' '.join(str(error.get(key, '')) for key in ('type', 'message')).lower()
-    if (provider == 'trae' and code in (4008, 1005)) or any(word in text for word in ('insufficient_quota', 'quota exceeded', 'credits exhausted', '余额不足', '额度耗尽', '积分不足')):
+    fields = error_fields(error)
+    code = fields.get('upstream_code')
+    text = ' '.join(fields.get(key,'') for key in ('upstream_error_type','upstream_reason')).lower()
+    if provider in ('qoder-cn', 'qoder-global'):
+        if str(code) == '10605' or 'rate_limit_error' in text:
+            return 'temporary'
+        if 'authentication_error' in text:
+            return 'auth'
+    if ((provider == 'trae' and str(code) in ('4008', '1005'))
+            or (provider == 'workbuddy' and str(code) in ('6004','14018'))
+            or any(word in text for word in ('insufficient_quota', 'quota exceeded', 'credits exhausted', '余额不足', '额度耗尽', '额度已用尽', '额度已用完', '积分不足', '超出频率限制'))):
         return 'quota'
+    if provider == 'workbuddy' and str(code) == '11140':
+        return 'auth'
     return 'error'
 
 
-def observe_response(response, root, model, initial, target, options, recorder=None):
-    def record(outcome):
+def no_candidate_response(response, attempted_count, candidate_count, reason):
+    from codebuddy_proxy.provider_policies import Failure
+    failure = Failure.from_response(response)
+    if failure is None:
+        return response
+    upstream = failure.error()
+    error = {**upstream,'message':f'自动切换已尝试 {attempted_count} 个账号，当前没有可用候选。{reason}。最后上游错误：{failure.message}'}
+    headers = {key:value for key,value in response.headers.items() if key!='content-length'}
+    payload = {'error':error,'routing':{'reason':'no_remaining_candidate','attempted_count':attempted_count,
+               'candidate_count':candidate_count,'detail':reason,'upstream_error':upstream}}
+    original = json.loads(response.body)
+    if isinstance(original,dict) and original.get('type') == 'error':
+        payload['type'] = 'error'
+    return JSONResponse(payload,
+                        status_code=response.status_code,headers=headers,background=response.background)
+
+
+def cooldown_seconds(response, error, outcome):
+    return cooldown_details(response, error, outcome)['cooldown_seconds']
+
+
+def cooldown_details(response, error, outcome):
+    if outcome == 'temporary':
+        try:
+            delay = float(response.headers.get('retry-after', 10))
+        except ValueError:
+            delay = 10
+        return {'cooldown_seconds': max(10, min(delay, 86400)), 'cooldown_source': 'temporary_retry_after'}
+    if outcome != 'quota':
+        return {'cooldown_seconds': 300 if outcome == 'auth' else 60, 'cooldown_source': 'default_' + outcome}
+    retry_after = response.headers.get('retry-after', '')
+    delay = None
+    source = 'retry_after'
+    if retry_after:
+        try:
+            delay = float(retry_after)
+        except ValueError:
+            try:
+                delay = parsedate_to_datetime(retry_after).timestamp() - time.time()
+            except (ValueError, TypeError, OverflowError):
+                pass
+    if delay is None and isinstance(error, dict):
+        message = str(error.get('message', ''))
+        match = re.search(r'(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\s*UTC([+-]\d{1,2})', message)
+        if match:
+            try:
+                zone = timezone(timedelta(hours=int(match.group(2))))
+                delay = datetime.strptime(match.group(1), '%Y-%m-%d %H:%M:%S').replace(tzinfo=zone).timestamp() - time.time()
+                source = 'reset_time'
+            except ValueError:
+                pass
+    if delay is None or not 0 < delay <= 7 * 86400:
+        return {'cooldown_seconds': 3600, 'cooldown_source': 'default_quota',
+                'retry_after': safe_text(retry_after, 128)}
+    return {'cooldown_seconds': max(1, int(delay)), 'cooldown_source': source,
+            'retry_after': safe_text(retry_after, 128)}
+
+
+def expose_model(response, upstream, public):
+    if upstream == public:
+        return response
+    def project(data):
+        if not isinstance(data, dict): return data
+        for obj in (data, data.get('response'), data.get('message')):
+            if isinstance(obj, dict) and obj.get('model') == upstream:
+                obj['model'] = public
+        return data
+    if isinstance(response, JSONResponse):
+        try:
+            data = project(json.loads(response.body))
+            headers = {k: v for k, v in response.headers.items() if k.lower() != 'content-length'}
+            return JSONResponse(data, status_code=response.status_code, headers=headers, background=response.background)
+        except (ValueError, TypeError):
+            return response
+    if not isinstance(response, StreamingResponse): return response
+    original = response.body_iterator
+    async def rewrite():
+        pending = ''
+        decoder = codecs.getincrementaldecoder('utf-8')('replace')
+        try:
+            async for raw in original:
+                pending += decoder.decode(raw) if isinstance(raw, bytes) else raw
+                lines = pending.split('\n'); pending = lines.pop()
+                for line in lines:
+                    if line.startswith('data:') and line[5:].strip() != '[DONE]':
+                        try: line = 'data: ' + json.dumps(project(json.loads(line[5:].strip())), ensure_ascii=False)
+                        except (ValueError, TypeError): pass
+                    yield line + '\n'
+                if len(pending) > 1024 * 1024:
+                    yield pending; pending = ''
+            pending += decoder.decode(b'', final=True)
+            if pending: yield pending
+        finally:
+            await original.aclose()
+    response.body_iterator = rewrite()
+    return response
+
+
+async def preflight_stream(response, provider, policy_matcher=None, only_policy=False):
+    """Hold only pre-content SSE; explicit quota/auth rejection is safe to retry."""
+    if not isinstance(response, StreamingResponse):
+        return response
+    iterator = response.body_iterator
+    buffered, pending = [], ''
+    decoder = codecs.getincrementaldecoder('utf-8')('replace')
+    size = 0
+    try:
+        async for raw in iterator:
+            buffered.append(raw)
+            text = decoder.decode(raw) if isinstance(raw, bytes) else raw
+            size += len(text)
+            pending += text
+            lines = pending.split('\n')
+            pending = lines.pop()
+            commit = size > 65536
+            for line in lines:
+                if commit:
+                    break
+                if not line.startswith('data:'):
+                    continue
+                value = line[5:].strip()
+                if not value:
+                    continue
+                if value == '[DONE]':
+                    commit = True
+                    break
+                try:
+                    data = json.loads(value)
+                except ValueError:
+                    commit = True
+                    break
+                error = data.get('error') if isinstance(data, dict) else None
+                if not error and isinstance(data, dict) and data.get('type') == 'response.failed':
+                    error = (data.get('response') or {}).get('error')
+                outcome = error_outcome(error, provider) if error else None
+                policy_failure, rule = None, None
+                if error and policy_matcher is not None:
+                    from codebuddy_proxy.provider_policies import Failure
+                    policy_failure = Failure.build(response.status_code,error,response.headers)
+                    rule = policy_matcher(provider,policy_failure)
+                if rule is not None or (not only_policy and outcome in ('quota', 'auth', 'temporary')):
+                    await iterator.aclose()
+                    if rule is not None:
+                        return policy_failure.response()
+                    retry_after = response.headers.get('retry-after')
+                    headers = {'Retry-After': retry_after} if retry_after else None
+                    return JSONResponse({'error': error}, status_code=429 if outcome in ('quota', 'temporary') else 403, headers=headers)
+                if error:
+                    commit = True
+                    break
+                if isinstance(data,dict) and data.get('type') in ('response.created','response.in_progress','message_start'):
+                    continue
+                choices = data.get('choices') if isinstance(data, dict) else None
+                if not isinstance(choices, list) or any(
+                    not isinstance(choice, dict)
+                    or choice.get('finish_reason') is not None
+                    or not isinstance(choice.get('delta'), dict)
+                    or any(key != 'role' for key in choice['delta'])
+                    for choice in choices
+                ):
+                    commit = True
+                    break
+            if commit:
+                break
+    except BaseException:
+        await iterator.aclose()
+        raise
+
+    async def replay():
+        try:
+            for chunk in buffered:
+                yield chunk
+            async for chunk in iterator:
+                yield chunk
+        finally:
+            await iterator.aclose()
+    response.body_iterator = replay()
+    return response
+
+
+def observe_response(response, root, model, initial, target, options, recorder=None, trace=None, classifier=None):
+    def record(outcome, error=None, stage='completed', error_type=None):
+        if trace is not None:
+            trace.emit('model_route_response', outcome=outcome, stage=stage,
+                       http_status=response.status_code, error_type=error_type, **error_fields(error))
         if recorder is not None:
             recorder(outcome)
         else:
@@ -28,6 +227,7 @@ def observe_response(response, root, model, initial, target, options, recorder=N
         if status < 400:
             record('success')
         else:
+            error = None
             try:
                 data = json.loads(response.body)
                 error = data.get('error', data.get('detail', {}))
@@ -37,18 +237,22 @@ def observe_response(response, root, model, initial, target, options, recorder=N
             except (ValueError, TypeError, AttributeError):
                 outcome = 'error'
             if outcome == 'quota' or status in (401, 403, 429) or status >= 500:
-                record(outcome)
+                record(outcome, error=error, stage='http_response')
+            elif trace is not None:
+                trace.emit('model_route_response', outcome=outcome, stage='http_response',
+                           http_status=status, state_update_skipped='non_switchable_status', **error_fields(error))
         return response
 
     original = response.body_iterator
     async def observed():
         pending = ''
+        decoder = codecs.getincrementaldecoder('utf-8')('replace')
         outcome = 'success'
         completed = False
         recorded = False
         try:
             async for raw in original:
-                text = raw.decode('utf-8', errors='replace') if isinstance(raw, bytes) else raw
+                text = decoder.decode(raw) if isinstance(raw, bytes) else raw
                 pending += text
                 lines = pending.split('\n')
                 pending = lines.pop()[-65536:]
@@ -64,17 +268,22 @@ def observe_response(response, root, model, initial, target, options, recorder=N
                         if not error and data.get('type') == 'response.failed':
                             error = (data.get('response') or {}).get('error') or {}
                         if error is not None:
-                            found = error_outcome(error, target['provider'])
+                            found = (classifier(error) if classifier is not None and not recorded else None) or error_outcome(error, target['provider'])
                             if outcome != 'quota':
                                 outcome = found
                             if not recorded:
-                                record(outcome)
+                                record(outcome, error=error, stage='sse_error')
                                 recorded = True
                 yield raw
             completed = True
-        except Exception:
+        except Exception as exc:
             if not recorded:
-                record('error')
+                record('error', stage='stream_exception', error_type=type(exc).__name__)
+            raise
+        except BaseException as exc:
+            if trace is not None:
+                trace.emit('model_route_response', outcome='cancelled', stage='stream_cancelled',
+                           error_type=type(exc).__name__)
             raise
         finally:
             if completed and not recorded:

@@ -1,0 +1,1 @@
+"""Qoder CN device authorization."""

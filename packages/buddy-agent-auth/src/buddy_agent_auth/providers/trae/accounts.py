@@ -30,6 +30,8 @@ def _login_error(exc, stage):
         return '登录超时，请重新尝试'
     if isinstance(exc, PermissionError):
         return '无法读写 Trae 账号目录，请检查文件权限'
+    if stage == 'preparing' and isinstance(exc, ValueError) and str(exc) == 'device activation was not confirmed':
+        return 'Trae 设备激活未确认，请稍后重试或检查设备服务状态'
     return {
         'initializing': '无法初始化 Trae 登录，请检查本机账号目录和认证组件',
         'preparing': '准备 Trae 登录地址失败，请检查设备准备及网络后重试',

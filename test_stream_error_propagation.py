@@ -112,6 +112,22 @@ def test_preflight_transport_error_returns_real_502(fake_upstream):
     assert response.json()["error"]["type"] == "upstream_error"
 
 
+@pytest.mark.parametrize('path,body',[
+    ('/v1/chat/completions',{'model':'test','stream':True,'messages':[]}),
+    ('/v1/responses',{'model':'test','stream':True,'input':'hi'}),
+    ('/v1/messages',{'model':'test','stream':True,'messages':[],'max_tokens':100}),
+])
+def test_workbuddy_nested_quota_http_error_keeps_business_code(fake_upstream,path,body):
+    payload={'error':{'data':{'code':14018,'msg':'额度已用尽，请购买加量包','requestId':'quota-request'}}}
+    upstream=FakeUpstreamResponse(status=429,body=json.dumps(payload,ensure_ascii=False).encode())
+    fake_upstream(upstream)
+    with TestClient(proxy.app) as client:response=client.post(path,json=body)
+    assert response.status_code==429
+    error=response.json()['error']
+    assert error['code']=='14018' and error['message']=='额度已用尽，请购买加量包'
+    assert error['request_id']=='quota-request'
+
+
 def test_streaming_preflight_retries_connection_and_preserves_real_status(fake_upstream, monkeypatch):
     import httpx
 

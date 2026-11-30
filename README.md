@@ -1,6 +1,6 @@
 # WorkBuddy2API
 
-> A local proxy exposing WorkBuddy and Trae CN models through OpenAI, Anthropic, and Responses compatible APIs.
+> A local proxy exposing WorkBuddy, Trae CN, Loomy, and Qoder CN/Global models through OpenAI, Anthropic, and Responses compatible APIs.
 
 > **中文版文档见 [README_zh.md](README_zh.md).**
 
@@ -8,11 +8,17 @@ Login is provided by `buddy-agent-auth` and check-in by `buddy-agent-checkin`; b
 
 For unexplained Windows process exits, use the [independent process monitor](docs/external-process-monitor.md) to collect uv/Python exit codes, lifecycle, memory, health, and available Windows events without restarting the proxy.
 
-The experimental Trae CN OpenAI endpoints are `GET /trae/v1/models` and `POST /trae/v1/chat/completions`. They use linked Trae accounts; if multiple accounts exist, use the `X-Trae-Account-Id` header for the standalone Trae endpoints or configure per-model routing for the unified endpoints. Account IDs are available as `accounts[].id` from the local `GET /admin/api/trae/accounts` endpoint. Model lists are cached per account for six hours; `GET /trae/v1/models?refresh=true` forces a refresh. The response's `source` and `stale` fields identify upstream data and fallbacks; the static fallback can be outdated and does not prove account access. Supply a Trae model name and `messages` for chat. Streaming and non-streaming responses are supported; Trae Responses and Anthropic APIs are not yet supported. Basic text generation was tested against a real account; tool calls have only been tested offline. Trae usage is separate from WorkBuddy account selection.
+The experimental Trae CN OpenAI endpoints are `GET /trae/v1/models` and `POST /trae/v1/chat/completions`. They use linked Trae accounts; if multiple accounts exist, use the `X-Trae-Account-Id` header for the standalone Trae endpoints or configure per-model routing for the unified endpoints. Account IDs are available as `accounts[].id` from the local `GET /admin/api/trae/accounts` endpoint. Model lists are cached per account for six hours; `GET /trae/v1/models?refresh=true` forces a refresh. The response's `source` and `stale` fields identify upstream data and fallbacks; the static fallback can be outdated and does not prove account access. Supply a Trae model name and `messages` for chat. Streaming and non-streaming responses are supported; the standalone Trae endpoint accepts Chat Completions; the unified /v1 endpoint also converts Responses and Anthropic requests. Basic text generation was tested against a real account; tool calls have only been tested offline. Trae usage is separate from WorkBuddy account selection.
 
 The account management page can query remaining WorkBuddy and Trae CN credits per account on demand, including package details. Unreadable balances and failed queries are not treated as zero.
 
-Use the Model routing tab to select a provider and account for each model offered by the account catalogs. Configured routes apply to `/v1/chat/completions`, `/v1/responses`, and `/v1/messages`; unconfigured models use a default account whose catalog offers the requested model, preferring WorkBuddy when both providers offer it. Missing model catalogs or route targets return an error; per-model automatic switching is off by default.
+Qoder CN and Global accounts support persistent credit/check-in status, manual claims, token keepalive, and an independent automatic check-in setting (off by default). Their models participate in unified routing, model-name mappings, account cooldowns, and token statistics. Global model discovery, text generation, token refresh, and a two-turn Responses tool call were tested with a real account; no daily reward was available to validate an actual claim, and CN has only offline coverage. See [Qoder provider integration](docs/qoder-provider-integration.md) for API details, scheduling, and activation requirements.
+
+Use the Model routing tab to select a provider and account for each model offered by the account catalogs. Configured routes apply to `/v1/chat/completions`, `/v1/responses`, and `/v1/messages`; unconfigured models use a default account whose catalog offers the requested model, preferring WorkBuddy when multiple providers offer it. Missing model catalogs or route targets return an error; per-model automatic switching is off by default.
+
+![Account management example](docs/images/account-manager-checkin.png)
+
+*Screenshot uses demonstration accounts and credits.*
 
 ## ✨ Core Features
 
@@ -23,7 +29,7 @@ Use the Model routing tab to select a provider and account for each model offere
 - **DSML parsing** - Automatically detects and converts DeepSeek Markup Language (DSML) tool calls
 - **Streaming responses** - SSE streaming output, returning generated content in real time, with built-in 60-second timeout protection
 - **Domestic and international backends** - Uses domestic CodeBuddy by default and switches to the international CodeBuddy service with `--global`, with isolated sessions and model catalogs
-- **Multi-provider accounts** - Link WorkBuddy and Trae CN accounts and inspect models and credits
+- **Multi-provider accounts** - Link WorkBuddy, Trae CN, Loomy, and Qoder accounts and inspect models and available credits
 - **Model and session routing** - Select an account per model, with optional session assignment and account switching
 - **Daily check-in** - Check status or check in manually, or enable background check-ins separately for each provider
 
@@ -54,13 +60,10 @@ No need to manually activate the virtual environment on subsequent starts; just 
 Run the following commands from the project root to use the workspace source code instead of the published PyPI version:
 
 ```bash
-# Sync published dependencies without local wheel overrides
-uv sync --no-sources
-
-# Optional: use the authentication source in this repository
-uv pip install --no-deps -e packages/buddy-agent-auth
-
-# Start local source without replacing the editable authentication package
+# Development branch: local pre-release auth and runtime dependencies
+uv venv
+uv pip install -e "packages/buddy-agent-auth[trae]" fastapi uvicorn "httpx[socks]" requests "tiktoken>=0.12,<1"
+uv pip install --no-deps "buddy-agent-checkin==0.1.3" -e .
 uv run --no-sync python -m codebuddy_proxy --desensitize
 ```
 
@@ -70,7 +73,7 @@ On first use, start the proxy and open the local account manager:
 uv run --no-sync python -m codebuddy_proxy --desensitize
 ```
 
-Then visit `http://127.0.0.1:8787/admin` and add a WorkBuddy or Trae CN account.
+Then visit `http://127.0.0.1:8787/admin` and add a provider account.
 
 ## Quick Start
 

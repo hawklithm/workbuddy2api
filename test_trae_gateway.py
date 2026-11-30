@@ -32,12 +32,12 @@ def test_fragmented_tools_and_usage():
     assert result["usage"]["total_tokens"] == 5
 
 
-def test_endpoint_stream_and_aggregate(monkeypatch):
+def test_endpoint_stream_and_aggregate(monkeypatch, tmp_path):
     from fastapi import FastAPI
     app = FastAPI()
     app.include_router(gateway.router)
     app.state.trae_parse_request_body = lambda request: request.json()
-    app.state.trae_get_account_manager = lambda: type("Manager", (), {"trae_accounts": object()})()
+    app.state.trae_get_account_manager = lambda: type("Manager", (), {"trae_accounts": object(), "store":type('Store',(),{'root':tmp_path})()})()
     monkeypatch.setattr(gateway, "load_account", lambda accounts, requested: ("user", "jwt", "device", "machine"))
     payload = b'event: output\ndata: {"response":"hello"}\n\nevent: token_usage\ndata: {"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}\n\nevent: done\ndata: {}'
     real_client = httpx.AsyncClient
@@ -118,12 +118,12 @@ def test_done_sentinel_and_empty_done_event():
     asyncio.run(run())
 
 
-def test_transport_failure_is_classified_without_leaking_details(monkeypatch, caplog):
+def test_transport_failure_is_classified_without_leaking_details(monkeypatch, caplog, tmp_path):
     from fastapi import FastAPI
     app = FastAPI()
     app.include_router(gateway.router)
     app.state.trae_parse_request_body = lambda request: request.json()
-    app.state.trae_get_account_manager = lambda: type('Manager', (), {'trae_accounts': object()})()
+    app.state.trae_get_account_manager = lambda: type('Manager', (), {'trae_accounts': object(), 'store':type('Store',(),{'root':tmp_path})()})()
     monkeypatch.setattr(gateway, 'load_account', lambda *args: ('user', 'jwt', 'device', 'machine'))
     class FailingStream(httpx.AsyncByteStream):
         async def __aiter__(self):
@@ -145,33 +145,33 @@ def test_transport_failure_is_classified_without_leaking_details(monkeypatch, ca
 
 def test_upstream_error_is_not_treated_as_completion():
     converter = gateway.Converter("glm")
-    frames = converter.event("error", {"code": 4001, "message": "private upstream detail"})
-    assert frames == [{"error": {"message": "Trae upstream returned an error", "type": "upstream_error", "code": 4001}}]
+    frames = converter.event("error", {"code": 4029, "message": "账号迁移中，AI 服务暂时不可用，请稍后重试"})
+    assert frames == [{"error": {"message": "Trae upstream error (4029): 账号迁移中，AI 服务暂时不可用，请稍后重试", "type": "upstream_error", "code": 4029}}]
     assert converter.finished
     assert converter.event("done", {}) == []
 
 
-def test_rate_limit_event_reports_safe_code(caplog):
+def test_rate_limit_event_preserves_reason_and_code(caplog):
     converter = gateway.Converter('m')
-    frames = converter.event('error', {'code': 4008, 'message': 'private detail'})
+    frames = converter.event('error', {'code': 4008, 'message': 'Premium usage limit resets at 09:00', 'token': 'private-token'})
     assert frames[0]['error']['type'] == 'rate_limit_error'
     assert frames[0]['error']['code'] == 4008
-    assert 'premium usage limit' in frames[0]['error']['message']
-    assert 'private detail' not in str(frames)
+    assert 'Premium usage limit resets at 09:00' in frames[0]['error']['message']
+    assert 'private-token' not in str(frames)
     assert 'code=4008' in caplog.text
-    assert 'private detail' not in caplog.text
+    assert 'private-token' not in caplog.text
 
 
-def test_rate_limit_propagates_through_stream_and_non_stream(monkeypatch):
+def test_rate_limit_propagates_through_stream_and_non_stream(monkeypatch, tmp_path):
     from fastapi import FastAPI
     app = FastAPI()
     app.include_router(gateway.router)
     app.state.trae_parse_request_body = lambda request: request.json()
-    app.state.trae_get_account_manager = lambda: type('Manager', (), {'trae_accounts': object()})()
+    app.state.trae_get_account_manager = lambda: type('Manager', (), {'trae_accounts': object(), 'store':type('Store',(),{'root':tmp_path})()})()
     monkeypatch.setattr(gateway, 'load_account', lambda *args: ('user', 'jwt', 'device', 'machine'))
     real_client = httpx.AsyncClient
     monkeypatch.setattr(gateway.httpx, 'AsyncClient', lambda **kwargs: real_client(
-        transport=httpx.MockTransport(lambda request: httpx.Response(200, content=b'event: error\ndata: {"code":4008,"message":"private"}\n\n')), **kwargs))
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, content=b'event: error\ndata: {"code":4008,"message":"Usage limit reached","token":"private"}\n\n')), **kwargs))
     async def run():
         async with real_client(transport=httpx.ASGITransport(app=app), base_url='http://local') as client:
             for stream in (False, True):
@@ -179,6 +179,7 @@ def test_rate_limit_propagates_through_stream_and_non_stream(monkeypatch):
                 assert response.status_code == (200 if stream else 429)
                 assert 'rate_limit_error' in response.text
                 assert '4008' in response.text
+                assert 'Usage limit reached' in response.text
                 assert 'private' not in response.text
     asyncio.run(run())
 

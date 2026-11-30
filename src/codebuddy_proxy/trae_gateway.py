@@ -12,6 +12,8 @@ import uuid
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+from codebuddy_proxy import traffic
+from codebuddy_proxy.routing_diagnostics import safe_text
 
 URL = "https://trae-api-cn.mchost.guru/api/agent/v3/llm_utils_chat"
 APP_ID = "6eefa01c-1036-4c7e-9ca5-d891f63bfcd8"
@@ -48,6 +50,26 @@ def stream_error(exc):
         'upstream_protocol_error': 'Trae upstream stream protocol failed',
     }
     return {'message': messages.get(code, messages['upstream_protocol_error']), 'type': 'upstream_error', 'code': code}
+
+
+def upstream_error(data, status=None):
+    if not isinstance(data, dict):
+        data = {}
+    if isinstance(data.get('error'), dict):
+        data = data['error']
+    code = data.get('code', data.get('error_code'))
+    if type(code) is not int and not (isinstance(code, str) and code.strip()):
+        code = status
+    reason = next((data[key].strip() for key in ('message', 'msg', 'error_msg', 'error_message')
+                   if isinstance(data.get(key), str) and data[key].strip()), None)
+    limited = str(code) == '4008'
+    if reason is None:
+        reason = ('Trae premium usage limit reached; check credits and usage limits' if limited
+                  else 'Upstream did not provide an error reason')
+    label = f'Trae upstream error ({code})' if code is not None else 'Trae upstream error'
+    logger.warning('Trae upstream error: code=%s', code)
+    return {'message': f'{label}: {reason}',
+            'type': safe_text(data.get('type') or data.get('error_type'),128) or ('rate_limit_error' if limited else 'upstream_error'), 'code': code}
 
 
 def prepare_body(body, uid, device_id, machine_id):
@@ -152,14 +174,10 @@ class Converter:
             return []
         if kind == "error":
             self.finished = True
-            code = data.get("code")
-            code = code if type(code) is int else None
-            logger.warning('Trae upstream error: code=%s', code)
-            if code == 4008:
-                return [{"error": {"message": "Trae premium usage limit reached (4008); check credits and usage limits", "type": "rate_limit_error", "code": code}}]
-            return [{"error": {"message": "Trae upstream returned an error", "type": "upstream_error", "code": code}}]
+            return [{"error": upstream_error(data)}]
         if kind == "token_usage":
             self.usage = {k: data[k] for k in ("prompt_tokens", "completion_tokens", "total_tokens") if k in data}
+            traffic.observe_chunk({'usage': data})
             return []
         if kind in ("done", "turn_completion"):
             self.finished = True
@@ -213,7 +231,11 @@ class Converter:
                 calls.append(part)
         if calls:
             delta["tool_calls"] = calls
-        return [self.chunk(delta)] if delta else []
+        if delta:
+            chunk = self.chunk(delta)
+            traffic.observe_chunk(chunk)
+            return [chunk]
+        return []
 
     def result(self):
         message = {"role": "assistant", "content": self.content or None}
@@ -269,7 +291,12 @@ async def events(response):
 async def trae_chat(request: Request):
     body = await request.app.state.trae_parse_request_body(request)
     manager = request.app.state.trae_get_account_manager()
-    return await forward_trae(body, getattr(manager, "trae_accounts", None), request.headers.get("x-trae-account-id"))
+    from codebuddy_proxy.provider_policies import standalone_policy
+    accounts = getattr(manager,'trae_accounts',None)
+    if accounts is None:
+        return await forward_trae(body,accounts,request.headers.get('x-trae-account-id'))
+    return await standalone_policy(request,'trae',body,accounts,request.headers.get('x-trae-account-id'),
+                                   lambda account:forward_trae(body,accounts,account))
 
 
 async def forward_trae(body, accounts, account_id=None):
@@ -289,6 +316,15 @@ async def forward_trae(body, accounts, account_id=None):
         raise
     except Exception:
         raise HTTPException(502, "Trae account authentication failed; check account login") from None
+    if account_id is None and hasattr(accounts, '_records'):
+        with accounts.lock:
+            account_id = next((r['id'] for r in accounts._records() if r['uid'] == uid), uid)
+    return await traffic.track('trae', account_id or uid, body['model'],
+                               lambda: _send_trae(body, upstream, token, device, machine))
+
+
+async def _send_trae(body, upstream, token, device, machine):
+    await traffic.observe_request(upstream)
     client = httpx.AsyncClient(timeout=httpx.Timeout(120, connect=15))
     try:
         response = await client.send(client.build_request("POST", URL, headers=headers(token, device, machine), json=upstream), stream=True)
@@ -297,9 +333,25 @@ async def forward_trae(body, accounts, account_id=None):
         raise HTTPException(502, "Trae upstream connection failed") from None
     if response.status_code >= 400:
         status = response.status_code
-        await response.aclose()
-        await client.aclose()
-        raise HTTPException(status if status in (401, 403, 429) else 502, "Trae upstream request failed")
+        try:
+            await response.aread()
+            data = response.json()
+        except (ValueError, httpx.HTTPError):
+            data = {}
+        finally:
+            await response.aclose()
+            await client.aclose()
+        error = upstream_error(data, status)
+        from codebuddy_proxy.provider_policies import Failure
+        failure = Failure.build(status,data,response.headers)
+        fallback = Failure.build(status,error,response.headers)
+        failure.code = failure.code or fallback.code
+        failure.error_type = failure.error_type or fallback.error_type
+        if failure.message == 'Upstream request failed':
+            failure.message = fallback.message
+        result = JSONResponse({'error': error}, status_code=status if status in (401, 403, 429) else 502)
+        result.provider_failure = failure
+        return result
     converter = Converter(body["model"])
     async def stream():
         try:
@@ -319,12 +371,14 @@ async def forward_trae(body, accounts, account_id=None):
             await client.aclose()
         yield "data: [DONE]\n\n"
     if body.get("stream", False):
-        return StreamingResponse(stream(), media_type="text/event-stream")
+        from codebuddy_proxy.provider_policies import Failure
+        hint = Failure.build(200,{},response.headers).response().headers.get('retry-after')
+        return StreamingResponse(stream(), media_type="text/event-stream",headers={'Retry-After':hint} if hint else None)
     try:
         async for kind, data in events(response):
             chunks = converter.event(kind, data)
             if chunks and "error" in chunks[0]:
-                return JSONResponse(chunks[0], status_code=429 if chunks[0]['error']['code'] == 4008 else 502)
+                return JSONResponse(chunks[0], status_code=429 if chunks[0]['error']['type'] == 'rate_limit_error' else 502)
             if converter.finished:
                 break
         if not converter.finished:

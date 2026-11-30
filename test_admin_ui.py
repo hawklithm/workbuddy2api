@@ -91,6 +91,7 @@ class Element {
     this.value = '';
     this.lang = '';
     this.hidden = false;
+    this.open = false;
     this.disabled = false;
     this.href = '';
     this.style = {};
@@ -100,13 +101,18 @@ class Element {
       this.className = [...classes].join(' ');
     }};
   }
-  append(...nodes) { this.children.push(...nodes); }
-  prepend(node) { this.children.unshift(node); }
-  replaceChildren(...nodes) { this.children = [...nodes]; }
+  append(...nodes) { for(const node of nodes){if(node&&typeof node==='object'){node.remove?.();node.parentNode=this;}this.children.push(node);} }
+  prepend(node) { if(node&&typeof node==='object'){node.remove?.();node.parentNode=this;}this.children.unshift(node); }
+  replaceChildren(...nodes) { for(const node of this.children)if(node&&typeof node==='object')node.parentNode=null;this.children=[];this.append(...nodes); }
+  remove() { if(this.parentNode){this.parentNode.children=this.parentNode.children.filter(n=>n!==this);this.parentNode=null;} }
+  showModal() { this.open = true; }
+  close() { this.open = false; }
   addEventListener(name, fn) { (this.listeners[name] ||= []).push(fn); }
-  async dispatch(name) {
-    for (const fn of this.listeners[name] || []) await fn({ target: this });
+  async dispatch(name, event = {}) {
+    for (const fn of this.listeners[name] || []) await fn({ target: this, preventDefault() {}, ...event });
   }
+  getBoundingClientRect() { return {left:100,bottom:100,width:120,height:30}; }
+  contains(node) { return walk(this).includes(node); }
   querySelector(selector) {
     return selector === 'span' ? this.children.find((child) => child.tagName === 'SPAN') || null : null;
   }
@@ -143,8 +149,19 @@ function makePageElements() {
     'retry-button', 'manual-auth-link', 'auto-switch-toggle', 'settings-status',
     'auto-checkin-toggle', 'checkin-settings-status', 'travel-auto', 'travel-message', 'sync-status', 'language-select',
     'trae-list', 'trae-message', 'trae-login-status', 'trae-login-link', 'trae-cancel',
-    'trae-auto', 'trae-add', 'add-account-button', 'add-account-dialog', 'add-dialog-close', 'add-workbuddy-global',
-    'accounts-tab', 'routing-tab', 'accounts-panel', 'routing-panel', 'routing-refresh', 'routing-status', 'routing-list', 'routing-default-account', 'routing-default-trae'
+    'trae-auto', 'trae-add', 'qoder-add', 'qoder-global-add', 'qoder-list', 'qoder-login-status', 'qoder-login-link', 'qoder-cancel', 'loomy-list', 'loomy-login', 'loomy-close', 'loomy-status', 'loomy-phone', 'loomy-code', 'loomy-add', 'loomy-send', 'loomy-submit', 'add-account-button', 'add-account-dialog', 'add-dialog-close', 'add-workbuddy-global',
+    'accounts-tab', 'routing-tab', 'accounts-panel', 'routing-panel', 'routing-refresh', 'routing-status', 'routing-list', 'routing-default-account', 'routing-default-trae',
+    'switch-order-popover', 'switch-order-title', 'switch-order-close', 'switch-order-list', 'switch-order-status', 'switch-order-save', 'switch-order-reset',
+    'mapping-open', 'mapping-dialog', 'mapping-close', 'mapping-scope', 'mapping-upstream', 'mapping-name', 'mapping-save', 'mapping-status', 'mapping-list',
+    'cooldown-dialog','cooldown-title','cooldown-close','cooldown-refresh','cooldown-status','cooldown-catalog','cooldown-list',
+    'policy-open','policy-dialog','policy-close','policy-reload','policy-add','policy-delete','policy-defaults','policy-status','policy-select','policy-fields',
+    'policy-id','policy-provider','policy-http','policy-code','policy-type','policy-kind','policy-enabled','policy-balance','policy-retry','policy-respect','policy-interval','policy-max-retries','policy-budget','policy-action','policy-save','policy-preview',
+    'policy-test-provider','policy-test-http','policy-test-code','policy-test-type','policy-test-message','policy-test-after','policy-preview-result',
+    'overview-tab', 'overview-panel', 'overview-status', 'overview-account-count', 'overview-request-count', 'overview-input-count', 'overview-output-count', 'overview-excluded', 'overview-speed', 'overview-source',
+    'overview-live-tab', 'overview-live-panel', 'overview-history-tab', 'overview-history-panel',
+    'history-provider', 'history-source', 'history-start', 'history-end', 'history-refresh', 'history-status', 'history-coverage',
+    'history-input', 'history-output', 'history-cache', 'history-total', 'history-empty', 'history-chart', 'history-records', 'history-accounts', 'history-models', 'history-sources','history-merge-note','history-cache-status',
+    'overview-chart', 'overview-chart-grid', 'overview-chart-axis', 'overview-chart-path', 'overview-chart-input', 'overview-chart-max', 'overview-chart-input-max', 'overview-chart-input-zero', 'overview-chart-start', 'overview-chart-end', 'overview-accounts'
   ];
   const elements = Object.fromEntries(ids.map((id) => [id, new Element(
     id === 'associate-button' ? 'button' : id === 'language-select' ? 'select' : 'div', id
@@ -153,6 +170,8 @@ function makePageElements() {
   label.textContent = '关联所选区域';
   elements['associate-button'].append(label);
   elements['add-account-dialog'].hidden = true;
+  elements['loomy-login'].hidden = true;
+  elements['switch-order-popover'].hidden = true;
   return elements;
 }
 
@@ -205,8 +224,9 @@ function makeDocument(elements, staticNodes = []) {
     getElementById: (id) => elements[id] || null,
     querySelectorAll: (selector) => allElements().filter((node) => matchesSelector(node, selector)),
     createElement: (tag) => new Element(tag),
+    createElementNS: (_, tag) => new Element(tag),
     addEventListener(name, fn) { (listeners[name] ||= []).push(fn); },
-    async dispatch(name) { for (const fn of listeners[name] || []) await fn(); },
+    async dispatch(name, event = {}) { for (const fn of listeners[name] || []) await fn(event); },
   };
 }
 
@@ -243,6 +263,7 @@ function makeWindow(timers, now = () => Date.now(), options = {}) {
     navigator,
     window: {
       location: { href: 'http://127.0.0.1:8765/admin' },
+      addEventListener() {},
       confirm: () => true,
       open: () => popup,
       setTimeout: timers.setTimeout,
@@ -281,6 +302,9 @@ function startPage(document, window, fetch, clock = Date) {
   const DateType = typeof clock === 'function' ? clock : class TestDate extends Date { static now() { return clock.now(); } };
   const adaptedFetch = (url, options) => url.includes('/travel')
     ? (fetch.travel ? fetch.travel(url, options || {}) : Promise.resolve(jsonResponse({enabled: false})))
+    : url.includes('/loomy/') ? (fetch.loomy ? fetch.loomy(url, options || {}) : Promise.resolve(jsonResponse({accounts: []})))
+    : (url.includes('/qoder/') || url.includes('/qoder-global/'))
+    ? (fetch.qoder ? fetch.qoder(url, options || {}) : Promise.resolve(jsonResponse({accounts: []})))
     : url.includes('/trae/')
     ? (fetch.trae ? fetch.trae(url, options || {}) : Promise.resolve(jsonResponse({accounts: [], auto_checkin_enabled: false})))
     : fetch(url, options);
@@ -292,6 +316,93 @@ function startPage(document, window, fetch, clock = Date) {
 }
 
 async function flush() { await new Promise((resolve) => setImmediate(resolve)); }
+
+async function verifyCooldownDetails() {
+  const elements=makePageElements(),document=makeDocument(elements),timers=makeTimers(),{window}=makeWindow(timers);
+  let fail=false,pending=null,late=false,calls=0,ready=false;
+  const snapshot=model=>({model,server_time:1000,catalog_at:999,catalog_failed:0,accounts:[{
+    provider:'loomy',account_id:'lm',label:'<img src=x onerror=alert(1)>',backend:'loomy',upstream_model:'vendor',status:ready?'ready':'excluded',
+    can_attempt:ready,cooling:!ready,probing:false,excluded:!ready,exclusion_active:!ready,
+    sources:[{source:'session',enabled:true,active:!ready,blocked_until:ready?999:1060,remaining_seconds:ready?0:60,failures:5,reason:'errors'}]
+  }]});
+  async function fetch(url,opts={}) {
+    if(url.includes('/model-routing/cooldowns?')) {
+      calls++; assert.equal(opts.method,'GET');assert.equal(opts.headers.get('X-Account-Manager'),null);
+      if(late){late=false;return new Promise(resolve=>pending=resolve);}
+      if(fail)return jsonResponse({detail:'local state unavailable'},false,500);
+      return jsonResponse(snapshot(url.includes('model=n')?'n':'m'));
+    }
+    if(url.endsWith('/model-routing'))return jsonResponse({models:{m:[],n:[]},routes:{}});
+    if(url.endsWith('/accounts'))return jsonResponse(snapshotFixture([]));
+    if(url.endsWith('/settings'))return jsonResponse(settingsFixture());
+    return jsonResponse({});
+  }
+  startPage(document,window,fetch);await flushMany();await elements['routing-tab'].dispatch('click');await flushMany();
+  const button=model=>walk(elements['routing-list']).find(n=>n.getAttribute('aria-label')===`${model} 账号冷却详情`);
+  const polling=()=>[...timers.timeouts.entries()].filter(([,row])=>row.fn.name==='loadCooldowns');
+  await button('m').dispatch('click');await flushMany();
+  assert.equal(elements['cooldown-dialog'].open,true);assert.equal(calls,1);
+  assert.match(walk(elements['cooldown-list']).map(n=>n.textContent).join(' '),/已排除/);
+  assert.ok(walk(elements['cooldown-list']).some(n=>n.textContent.includes('<img src=x')),'account label must stay plain text');
+  assert.equal(walk(elements['cooldown-list']).some(n=>n.tagName==='IMG'),false);
+  ready=true;const [id,row]=polling()[0];timers.timeouts.delete(id);await row.fn();
+  assert.match(walk(elements['cooldown-list']).map(n=>n.textContent).join(' '),/可尝试/);
+  fail=true;await elements['cooldown-refresh'].dispatch('click');
+  assert.match(elements['cooldown-status'].textContent,/上次状态/);assert.equal(elements['cooldown-list'].children.length,1);
+  fail=false;document.hidden=true;await document.dispatch('visibilitychange');assert.equal(polling().length,0);
+  document.hidden=false;await document.dispatch('visibilitychange');await flushMany();assert.equal(polling().length,1);
+  late=true;const oldRequest=elements['cooldown-refresh'].dispatch('click');await flushMany();
+  await elements['cooldown-close'].dispatch('click');assert.equal(polling().length,0);
+  await button('n').dispatch('click');await flushMany();pending(jsonResponse(snapshot('m')));await oldRequest;
+  assert.match(elements['cooldown-title'].textContent,/^n ·/,'late response cannot replace a different model');
+  elements['language-select'].value='en';await elements['language-select'].dispatch('change');
+  assert.match(elements['cooldown-title'].textContent,/Account cooldowns/);
+  await elements['cooldown-dialog'].dispatch('cancel');assert.equal(elements['cooldown-dialog'].open,false);assert.equal(polling().length,0);
+}
+
+async function verifyProviderPolicies() {
+  const elements=makePageElements(), document=makeDocument(elements), {window}=makeWindow(makeTimers());
+  const rule={id:'loomy-429',enabled:true,provider:'loomy',match:{http_status:429},kind:'rate_limit',check_balance:true,retry:{enabled:true,interval_seconds:1,max_retries:3,max_wait_seconds:10,respect_retry_after:true},on_exhausted:'return_error'};
+  let stored={rules:[rule],revision:0}, conflict=false; const calls=[];
+  async function fetch(url,options={}) {
+    if(url.includes('/provider-error-policies')) {
+      calls.push({url,options}); const body=options.body&&JSON.parse(options.body);
+      if(options.method && options.method !== 'GET') assert.equal(options.headers.get('X-Account-Manager'),'1');
+      if(url.endsWith('/preview')) return jsonResponse({rule_id:body.rules[0]?.id,business_kind:'rate_limit',basis:'custom_rule',normalized_status:429,transport_status:429,check_balance:true,retry:body.rules[0]?.retry,on_exhausted:'return_error',retry_after_seconds:2});
+      if(options.method==='PUT') {
+        if(conflict) return jsonResponse({detail:'策略已被其他操作修改'},false,409);
+        stored={rules:body.rules,revision:body.revision+1}; return jsonResponse(JSON.parse(JSON.stringify(stored)));
+      }
+      return jsonResponse(JSON.parse(JSON.stringify({...stored,default_rules:[rule]})));
+    }
+    if(url.endsWith('/accounts')) return jsonResponse(snapshotFixture([]));
+    if(url.endsWith('/settings')) return jsonResponse(settingsFixture());
+    return jsonResponse({});
+  }
+  startPage(document,window,fetch); await flush();
+  await elements['policy-open'].dispatch('click'); await flush();
+  assert.equal(elements['policy-dialog'].open,true); assert.equal(elements['policy-interval'].value,'1');
+  assert.equal(elements['policy-balance'].checked,true);
+  elements['policy-interval'].value='2'; await elements['policy-interval'].dispatch('input');
+  elements['policy-test-http'].value='429'; elements['policy-test-provider'].value='loomy';
+  await elements['policy-preview'].dispatch('click');
+  assert.match(elements['policy-preview-result'].textContent,/每 2 秒/);
+  assert.equal(stored.revision,0);
+  await elements['policy-save'].dispatch('click');
+  assert.equal(stored.rules[0].retry.interval_seconds,2); assert.equal(stored.revision,1);
+  await elements['policy-add'].dispatch('click'); assert.equal(elements['policy-id'].value,'rule-1');
+  await elements['policy-delete'].dispatch('click'); assert.equal(elements['policy-id'].value,'loomy-429');
+  elements['policy-interval'].value='0'; await elements['policy-save'].dispatch('click');
+  assert.match(elements['policy-status'].textContent,/数字范围/); assert.equal(stored.revision,1);
+  elements['policy-interval'].value='3'; conflict=true; await elements['policy-save'].dispatch('click');
+  assert.match(elements['policy-status'].textContent,/其他操作/); assert.equal(elements['policy-interval'].value,'3');
+  await elements['policy-reload'].dispatch('click'); assert.equal(elements['policy-interval'].value,'2');
+  await elements['policy-defaults'].dispatch('click'); assert.equal(elements['policy-interval'].value,'1');
+  await elements['policy-delete'].dispatch('click'); conflict=false; await elements['policy-save'].dispatch('click');
+  assert.deepEqual(stored.rules,[]); assert.equal(elements['policy-fields'].disabled,true);
+  await elements['policy-close'].dispatch('click'); assert.equal(elements['policy-dialog'].open,false);
+  assert.equal(calls.filter(c=>c.url.endsWith('/preview')).length,1);
+}
 
 async function verifyModelRoutingTab() {
   const elements = makePageElements(), document = makeDocument(elements), {window} = makeWindow(makeTimers());
@@ -411,6 +522,28 @@ async function verifyUnifiedAddDialog() {
     assert.equal(opened.length, 1);
     assert.equal(expected === 'trae' ? writes[0].provider : writes[0].backend, expected);
   }
+}
+
+async function verifyTraeLoginFailureKeepsPopupVisible() {
+  const elements = makePageElements(), document = makeDocument(elements);
+  const { window, popup } = makeWindow(makeTimers());
+  async function fetch(url) {
+    if (url.endsWith('/accounts')) return jsonResponse(snapshotFixture([]));
+    if (url.endsWith('/settings')) return jsonResponse(settingsFixture());
+    return jsonResponse({});
+  }
+  fetch.trae = async (url, options = {}) => {
+    if (url.endsWith('/logins') && options.method === 'POST') return jsonResponse({id:'trae-job', status:'pending'});
+    if (url.endsWith('/logins/trae-job')) return jsonResponse({id:'trae-job', status:'failed', error:'Trae 设备激活未确认'});
+    return jsonResponse({accounts:[], auto_checkin_enabled:false});
+  };
+  startPage(document, window, fetch);
+  await flush(); await flush();
+  await elements['trae-add'].dispatch('click');
+  await flush(); await flush();
+  assert.equal(popup.closed, false);
+  assert.match(popup.document.body.textContent, /登录未完成/);
+  assert.match(elements['trae-login-status'].textContent, /设备激活未确认/);
 }
 
 async function verifyProviderModelLists() {
@@ -996,13 +1129,14 @@ async function verifyHttpErrorNoticeRelocalizes() {
   startPage(document, window, fetch);
   await flush();
   assert.match(elements.notice.textContent, /Request failed.*503/);
+  const requestCount = requests.length;
   elements['language-select'].value = 'zh-CN';
   await elements['language-select'].dispatch('change');
   assert.match(elements.notice.textContent, /请求失败.*503/);
   elements['language-select'].value = 'en';
   await elements['language-select'].dispatch('change');
   assert.match(elements.notice.textContent, /Request failed.*503/);
-  assert.equal(requests.length, 2, 'language changes must not retry failed requests');
+  assert.equal(requests.length, requestCount, 'language changes must not retry failed requests');
 }
 
 async function verifyLanguageFallbackAndUnavailableStorage() {
@@ -1407,6 +1541,409 @@ async function verifyAutoCheckinIsBackendOwned() {
   assert.deepEqual(signWrites, ['existing']);
 }
 
+async function verifyModelMappingControls() {
+  const elements = makePageElements(), document = makeDocument(elements), {window} = makeWindow(makeTimers());
+  let saved = {};
+  async function fetch(url, options = {}) {
+    if (url.endsWith('/model-mappings')) {
+      assert.equal(options.headers.get('X-Account-Manager'), '1');
+      const body = JSON.parse(options.body);
+      if (body.name === null) saved = {}; else saved = {[body.scope]: {[body.upstream]: body.name}};
+      return jsonResponse({mappings:saved});
+    }
+    if (url.includes('/model-routing')) return jsonResponse({models:{},routes:{},mappings:saved});
+    if (url.endsWith('/accounts')) return jsonResponse(snapshotFixture([]));
+    if (url.endsWith('/settings')) return jsonResponse(settingsFixture());
+    return jsonResponse({});
+  }
+  startPage(document, window, fetch); await flushMany();
+  await elements['routing-tab'].dispatch('click'); await flushMany();
+  assert.equal(elements['mapping-dialog'].open, false);
+  await elements['mapping-open'].dispatch('click');
+  assert.equal(elements['mapping-dialog'].open, true);
+  assert.ok(walk(elements['mapping-list']).some(node => node.textContent === '暂无模型名称映射。'));
+  elements['mapping-scope'].value='loomy'; elements['mapping-upstream'].value='fake'; elements['mapping-name'].value='separate';
+  await elements['mapping-save'].dispatch('click'); await flushMany();
+  assert.equal(elements['mapping-status'].textContent, '模型映射已保存');
+  assert.equal(elements['mapping-dialog'].open, true, 'saving keeps the mapping dialog open');
+  assert.ok(walk(elements['mapping-list']).some(node => node.textContent === 'loomy · fake → separate'));
+  await elements['mapping-close'].dispatch('click');
+  assert.equal(elements['mapping-dialog'].open, false);
+  await elements['mapping-open'].dispatch('click');
+  assert.ok(walk(elements['mapping-list']).some(node => node.textContent === 'loomy · fake → separate'));
+  await walk(elements['mapping-list']).find(node => node.textContent === '删除映射').dispatch('click'); await flushMany();
+  assert.deepEqual(saved, {});
+  await elements['mapping-dialog'].dispatch('click');
+  assert.equal(elements['mapping-dialog'].open, false);
+}
+
+async function verifyRecentOverviewRows() {
+  const elements=makePageElements(),document=makeDocument(elements),timers=makeTimers(),{window}=makeWindow(timers);
+  let rows=[{provider:'trae',account_id:'one',requests:1,models:{m:1},recent_models:['m'],started_at:100,last_token_at:100,last_output_at:100,active_last_output_at:100,usage_source:'upstream'}];
+  async function fetch(url) {
+    if(url.endsWith('/overview'))return jsonResponse({pid:42,server_time:110,active_requests:rows.reduce((n,r)=>n+r.requests,0),active_accounts:rows.filter(r=>r.requests>0).length,excluded_nontext_parts:0,tokens:{input_tokens:3,output_tokens:1},usage_sources:{upstream:1,estimated:0,mixed:0},average_output_tps:null,series:[],accounts:rows});
+    if(url.endsWith('/accounts'))return jsonResponse(snapshotFixture([]));
+    if(url.endsWith('/settings'))return jsonResponse(settingsFixture());return jsonResponse({});
+  }
+  startPage(document,window,fetch);await flushMany();await elements['overview-tab'].dispatch('click');await flushMany();
+  const original=elements['overview-accounts'].children[0];
+  const poll=async()=>{const timer=[...timers.timeouts.values()].filter(t=>t.delay===1000).at(-1);await timer.fn();await flushMany();};
+  rows=[{...rows[0],requests:0,models:{},recent_models:['m','constructor'],started_at:null,active_last_output_at:null}];await poll();
+  assert.equal(elements['overview-accounts'].children[0],original,'idle account must retain the same DOM row');
+  assert.equal(elements['overview-account-count'].textContent,0);
+  assert.ok(walk(original).some(n=>n.textContent==='暂无进行中请求'));
+  assert.ok(walk(original).some(n=>n.textContent==='近期有用量'));
+  assert.ok(walk(original).some(n=>n.textContent==='m · constructor'));
+  rows=[{...rows[0],requests:1,models:{m:1},started_at:110,active_last_output_at:null}];await poll();
+  assert.equal(elements['overview-accounts'].children[0],original);
+  assert.ok(walk(original).some(n=>n.textContent==='等待输出'),'past output must not mark a new request as receiving');
+  rows=[];await poll();await poll();
+  assert.equal(elements['overview-accounts'].children.length,1,'empty placeholder must not accumulate on every refresh');
+}
+
+async function verifyOverviewPolling() {
+  const elements = makePageElements(), document = makeDocument(elements), timers = makeTimers(), {window} = makeWindow(timers);
+  let reads = 0, pending = null;
+  const snapshot = {server_time:200, active_requests:2, excluded_nontext_parts:1,
+    tokens:{input_tokens:100,output_tokens:1234,total_tokens:1334}, usage_sources:{upstream:1,estimated:0,mixed:1}, average_output_tps:20,
+    series:[{timestamp:198,input_tokens:0,output_tokens:0},{timestamp:199,input_tokens:100,output_tokens:1234}],
+    accounts:[{provider:'trae',account_id:'account-one',requests:2,models:{'model-one':2},started_at:190,last_output_at:199,usage_source:'mixed'}]};
+  async function fetch(url) {
+    if (url.endsWith('/overview')) { reads++; if (pending) return await pending; return jsonResponse(snapshot); }
+    if (url.endsWith('/accounts')) return jsonResponse(snapshotFixture([]));
+    if (url.endsWith('/settings')) return jsonResponse(settingsFixture());
+    return jsonResponse({});
+  }
+  startPage(document, window, fetch); await flushMany();
+  assert.equal(reads, 0, 'other tabs do not poll traffic');
+  await elements['overview-tab'].dispatch('click'); await flushMany();
+  assert.equal(elements['overview-panel'].hidden, false);
+  assert.equal(elements['accounts-panel'].hidden, true);
+  assert.equal(elements['overview-request-count'].textContent, 2);
+  assert.ok(walk(elements['overview-accounts']).some(node => node.textContent === 'model-one × 2'));
+  assert.match(elements['overview-chart-path'].getAttribute('d'), /^M52.0,166.0 L740.0,22.0$/);
+  assert.match(elements['overview-chart-input'].getAttribute('d'), /^M52.0,166.0 L740.0,22.0$/);
+  assert.equal(elements['overview-excluded'].hidden, false);
+  assert.match(elements['overview-speed'].textContent, /20 token\/s/);
+  assert.match(elements['overview-source'].textContent, /1 个请求采用上游/);
+  const poll = [...timers.timeouts.values()].find(timer => timer.delay === 1000);
+  assert.ok(poll); await poll.fn();
+  assert.equal(reads, 2);
+  document.visibilityState='hidden'; await document.dispatch('visibilitychange');
+  await poll.fn(); assert.equal(reads, 2, 'hidden page stops polling');
+  document.visibilityState='visible'; await document.dispatch('visibilitychange'); await flushMany();
+  assert.equal(reads, 3, 'returning to the page refreshes immediately');
+  let resolve;
+  pending = new Promise(done => {resolve=done;});
+  const next = [...timers.timeouts.values()].filter(timer => timer.delay === 1000).at(-1).fn();
+  await flushMany();
+  await elements['accounts-tab'].dispatch('click');
+  resolve(jsonResponse({...snapshot,active_requests:99})); await next;
+  assert.equal(elements['overview-request-count'].textContent, 2, 'late response cannot repaint a hidden tab');
+  assert.equal(elements['overview-panel'].hidden, true);
+}
+
+async function verifySwitchOrderPopover() {
+  const elements=makePageElements(),document=makeDocument(elements),timers=makeTimers(),{window}=makeWindow(timers);
+  let orders={}, writes=[], fail=false;
+  const options=[{provider:'workbuddy',account_id:'a',label:'Alpha'},{provider:'workbuddy',account_id:'b',label:'Beta'},{provider:'loomy',account_id:'lm',label:'Loomy account'}];
+  async function fetch(url,opts={}) {
+    if(url.endsWith('/model-routing/switch-order')){
+      const body=JSON.parse(opts.body);writes.push(body);
+      if(fail)return jsonResponse({detail:'保存失败'},false,500);
+      orders=body.order.length?{m:body.order}:{};return jsonResponse({switch_order:orders});
+    }
+    if(url.endsWith('/model-routing'))return jsonResponse({models:{m:options,off:options},routes:{m:{provider:'loomy',account_id:'lm'}},auto_switch:{m:true},switch_order:orders});
+    if(url.endsWith('/accounts'))return jsonResponse(snapshotFixture([]));
+    if(url.endsWith('/settings'))return jsonResponse(settingsFixture());
+    return jsonResponse({});
+  }
+  startPage(document,window,fetch);await flushMany();await elements['routing-tab'].dispatch('click');await flushMany();
+  const toggle=walk(elements['routing-list']).find(n=>n.getAttribute('aria-label')==='m 自动切换账号');
+  const label=walk(elements['routing-list']).find(n=>n.tagName==='LABEL'&&n.children.includes(toggle));
+  const off=walk(elements['routing-list']).find(n=>n.getAttribute('aria-label')==='off 自动切换账号');
+  const offLabel=walk(elements['routing-list']).find(n=>n.tagName==='LABEL'&&n.children.includes(off));
+  await offLabel.dispatch('mouseenter');assert.equal(elements['switch-order-popover'].hidden,true);
+  await label.dispatch('mouseenter');assert.equal(elements['switch-order-popover'].hidden,false);
+  const keys=()=>elements['switch-order-list'].children.map(n=>JSON.parse(n.dataset.accountKey)[1]);
+  assert.deepEqual(keys(),['lm','a','b']);
+  const rows=elements['switch-order-list'].children;
+  await rows[2].dispatch('dragstart');await rows[0].dispatch('drop');
+  assert.deepEqual(keys(),['b','lm','a']);
+  await elements['switch-order-save'].dispatch('click');await flushMany();
+  assert.deepEqual(writes[0],{model:'m',order:[{provider:'workbuddy',account_id:'b'},{provider:'loomy',account_id:'lm'},{provider:'workbuddy',account_id:'a'}]});
+  assert.equal(elements['switch-order-status'].textContent,'切换顺序已保存');
+  await document.dispatch('keydown',{key:'Escape'});assert.equal(elements['switch-order-popover'].hidden,true);
+  await label.dispatch('mouseenter');assert.deepEqual(keys(),['b','lm','a']);
+  await elements['switch-order-list'].children[0].children.at(-1).dispatch('click');
+  assert.deepEqual(keys(),['lm','b','a']);
+  fail=true;await elements['switch-order-save'].dispatch('click');await flushMany();
+  assert.equal(elements['switch-order-status'].textContent,'保存失败');
+  await elements['switch-order-close'].dispatch('click');await label.dispatch('mouseenter');assert.deepEqual(keys(),['b','lm','a']);
+  fail=false;await elements['switch-order-reset'].dispatch('click');assert.deepEqual(keys(),['lm','a','b']);
+  await elements['switch-order-save'].dispatch('click');await flushMany();assert.deepEqual(writes.at(-1).order,[]);
+  await elements['accounts-tab'].dispatch('click');assert.equal(elements['switch-order-popover'].hidden,true);
+}
+
+async function verifyAllHistorySources() {
+  const elements=makePageElements(),document=makeDocument(elements),timers=makeTimers(),{window}=makeWindow(timers);const urls=[];
+  const totals=n=>({input_tokens:n,output_tokens:0,cache_write_tokens:0,total_tokens:n,records:1,estimated_records:0,incomplete_records:0});
+  const sources=[{id:'proxy-trae',provider:'trae',kind:'proxy',status:'ok',coverage_start:'2026-11-20',coverage_end:'2026-11-20',range_tokens:200},
+    {id:'.workbuddy',provider:'workbuddy',kind:'client',status:'ok',coverage_start:'2026-11-19',coverage_end:'2026-11-20',range_tokens:100}];
+  async function fetch(url) {
+    if(url.includes('/overview/history?')){
+      urls.push(url);const q=new URL(url,'http://localhost').searchParams,source=q.get('source')||'all',provider=q.get('provider');
+      const all=source==='all',amount=provider||!all?200:300;
+      return jsonResponse({start:'2026-11-19',end:'2026-11-20',source,sources,included_sources:provider?['proxy-trae']:sources.map(s=>s.id),potential_overlap:all&&!provider,cache_hit:true,cache_ttl_seconds:30,cache_expires_at:9999,totals:totals(amount),series:[],models:[],accounts:[{provider:'trae',account_id:'unknown',...totals(amount)}]});
+    }
+    if(url.endsWith('/accounts'))return jsonResponse(snapshotFixture([]));if(url.endsWith('/settings'))return jsonResponse(settingsFixture());return jsonResponse({});
+  }
+  startPage(document,window,fetch);await flushMany();await elements['overview-tab'].dispatch('click');await elements['overview-history-tab'].dispatch('click');await flushMany();
+  assert.equal(elements['history-source'].children[0].value,'all');assert.equal(elements['history-source'].value,'all');
+  assert.equal(elements['history-total'].textContent,'300');assert.equal(elements['history-merge-note'].hidden,false);
+  assert.match(elements['history-coverage'].textContent,/合并 2/);assert.match(elements['history-cache-status'].textContent,/30 秒/);
+  await elements['history-refresh'].dispatch('click');await flushMany();assert.ok(urls.at(-1).includes('refresh=true'));
+  elements['history-provider'].value='trae';await elements['history-provider'].dispatch('change');await flushMany();
+  assert.equal(elements['history-total'].textContent,'200');assert.equal(elements['history-source'].value,'all');assert.equal(elements['history-source'].children.length,2);
+  elements['history-source'].value='proxy-trae';await elements['history-source'].dispatch('change');await flushMany();
+  assert.equal(elements['history-merge-note'].hidden,true);assert.ok(urls.at(-1).includes('source=proxy-trae'));
+  elements['language-select'].value='en';await elements['language-select'].dispatch('change');
+  assert.equal(elements['history-source'].children[0].textContent,'All sources');assert.match(elements['history-status'].textContent,/Updated/);
+}
+
+async function verifyHistoryOverview() {
+  const elements = makePageElements(), document = makeDocument(elements), timers = makeTimers(), {window} = makeWindow(timers);
+  let reads = 0, live = 0, pending = null;
+  const totals = {input_tokens:100, output_tokens:20, cache_write_tokens:5, total_tokens:125, records:2,estimated_records:1,incomplete_records:0};
+  const sources = [
+    {id:'.workbuddy',provider:'workbuddy',kind:'client',status:'ok',coverage_start:'2026-11-20',coverage_end:'2026-11-20',range_tokens:125},
+    {id:'trae-client',provider:'trae',kind:'client',status:'unavailable',reason:'trae_plaintext_required',coverage_start:null,coverage_end:null,range_tokens:0}];
+  const snapshot = {start:'2026-11-20',end:'2026-11-20',source:'.workbuddy',sources,totals,series:[{day:'2026-11-20',...totals}],
+    accounts:[{account_id:'unknown',...totals}],models:[{model:'<unsafe-model>',...totals}]};
+  async function fetch(url) {
+    if (url.includes('/overview/history?')) { reads++; if (pending) return await pending; return jsonResponse(snapshot); }
+    if (url.endsWith('/overview')) { live++; return jsonResponse({}); }
+    if (url.endsWith('/accounts')) return jsonResponse(snapshotFixture([]));
+    if (url.endsWith('/settings')) return jsonResponse(settingsFixture());
+    return jsonResponse({});
+  }
+  startPage(document, window, fetch); await flushMany();
+  assert.equal(reads, 0);
+  await elements['overview-tab'].dispatch('click'); await flushMany();
+  await elements['overview-history-tab'].dispatch('click'); await flushMany();
+  assert.equal(elements['overview-live-panel'].hidden, true);
+  assert.equal(elements['overview-history-panel'].hidden, false);
+  assert.equal(reads, 1);
+  assert.equal(elements['history-total'].textContent, '125');
+  assert.equal(elements['history-chart'].children.filter(n => n.tagName === 'RECT').length, 3);
+  assert.ok(walk(elements['history-models']).some(n => n.textContent === '<unsafe-model>'));
+  assert.ok(walk(elements['history-sources']).some(n => n.textContent.includes('明文会话库')));
+  assert.equal([...timers.timeouts.values()].filter(t => t.delay === 1000).length, 0, 'live polling stops in history view');
+  const poll = [...timers.timeouts.values()].find(t => t.delay === 60000);
+  assert.ok(poll); await poll.fn(); await flushMany(); assert.equal(reads, 2);
+  elements['history-start'].value='2026-11-25'; elements['history-end'].value='2026-11-01';
+  await elements['history-refresh'].dispatch('click'); await flushMany();
+  assert.equal(reads, 2, 'invalid dates do not query');
+  assert.match(elements['history-status'].textContent, /366/);
+  elements['history-start'].value='2026-11-01'; elements['history-end'].value='2026-11-28';
+  let resolve; pending = new Promise(done => {resolve=done;});
+  await elements['history-refresh'].dispatch('click'); await flushMany();
+  await elements['accounts-tab'].dispatch('click');
+  resolve(jsonResponse({...snapshot,totals:{...totals,total_tokens:999}})); await flushMany();
+  assert.equal(elements['history-total'].textContent, '125', 'late response cannot paint another view');
+  const previous = reads; document.visibilityState='hidden'; await document.dispatch('visibilitychange');
+  await poll.fn(); assert.equal(reads, previous);
+}
+
+async function verifyLoomyLoginDialog() {
+  const elements = makePageElements(), document = makeDocument(elements), {window} = makeWindow(makeTimers());
+  const requests = [];
+  let resolveSms;
+  async function fetch(url) {
+    if (url.endsWith('/accounts')) return jsonResponse(snapshotFixture([]));
+    if (url.endsWith('/settings')) return jsonResponse(settingsFixture());
+    return jsonResponse({});
+  }
+  fetch.loomy = async (url, options = {}) => {
+    if (url.endsWith('/loomy/accounts')) return jsonResponse({accounts:[{id:'linked',uid:'u1',phone:'138****0000'}]});
+    requests.push({url, body: JSON.parse(options.body)});
+    if (url.endsWith('/sms')) return await new Promise(resolve => { resolveSms = resolve; });
+    if (url.endsWith('/login')) return jsonResponse({initialized:true});
+    throw new Error('unexpected request');
+  };
+  startPage(document, window, fetch); await flushMany();
+  await elements['add-account-button'].dispatch('click');
+  await elements['loomy-add'].dispatch('click');
+  assert.equal(elements['add-account-dialog'].hidden, true);
+  assert.equal(elements['loomy-login'].hidden, false);
+  elements['loomy-phone'].value = '13800138000';
+  const sending = elements['loomy-send'].dispatch('click');
+  await flush();
+  assert.equal(elements['loomy-send'].disabled, true);
+  assert.equal(elements['loomy-send'].textContent, '发送中…');
+  resolveSms(jsonResponse({job_id:'job-1'})); await sending;
+  assert.equal(elements['loomy-status'].textContent, '验证码已发送，请查收短信。');
+  elements['loomy-code'].value = '123456';
+  await elements['loomy-submit'].dispatch('click');
+  assert.equal(elements['loomy-login'].hidden, true);
+  assert.equal(elements['loomy-code'].value, '');
+  assert.equal(elements.notice.textContent, 'Loomy 账号关联成功。');
+  assert.equal(requests[1].body.job_id, 'job-1');
+  const relogin = walk(elements['loomy-list']).find(node => node.textContent === '重新登录');
+  await relogin.dispatch('click');
+  assert.equal(elements['loomy-login'].hidden, false);
+  elements['loomy-phone'].value = '13800138000';
+  const stale = elements['loomy-send'].dispatch('click'); await flush();
+  assert.equal(requests[2].body.account_id, 'linked');
+  await elements['loomy-close'].dispatch('click');
+  assert.equal(elements['loomy-login'].hidden, true);
+  await elements['loomy-add'].dispatch('click');
+  resolveSms(jsonResponse({job_id:'stale'})); await stale;
+  await elements['loomy-submit'].dispatch('click');
+  assert.equal(elements['loomy-status'].textContent, '请先获取验证码。');
+  await document.dispatch('keydown', {key:'Escape'});
+  assert.equal(elements['loomy-login'].hidden, true);
+}
+
+async function verifyLoomyStatusFeedback() {
+  const elements = makePageElements(), document = makeDocument(elements), {window} = makeWindow(makeTimers());
+  elements['loomy-login'].hidden = true;
+  async function fetch(url) {
+    if (url.endsWith('/accounts')) return jsonResponse(snapshotFixture([]));
+    if (url.endsWith('/settings')) return jsonResponse(settingsFixture());
+    return jsonResponse({});
+  }
+  let resolveQuery;
+  let fail = false;
+  const modelCalls = [];
+  fetch.loomy = async (url, options = {}) => {
+    if (url.endsWith('/loomy/accounts')) return jsonResponse({accounts:[{id:'one',uid:'u1',phone:'138****0000'}, {id:'two',uid:'u2',phone:'139****0000'}]});
+    if (url.endsWith('/loomy/v1/models')) {
+      const accountId = options.headers.get('X-Loomy-Account-Id');
+      modelCalls.push(accountId);
+      return jsonResponse({data: [{id: accountId + '-model', name: '模型 ' + accountId}]});
+    }
+    if (url.endsWith('/credits')) return jsonResponse({remaining:18804,packages:[{name:'长期积分',remaining:14000},{name:'每日赠送积分',remaining:4804}]});
+    if (url.endsWith('/checkin')) { assert.equal(options.headers.get('X-Account-Manager'), '1'); return jsonResponse({status:'unknown',message:'服务端每日积分周期已返回，签到结果尚未确认'}); }
+    if (fail) return jsonResponse({detail:'积分查询失败'}, false, 502);
+    return await new Promise(resolve => { resolveQuery = resolve; });
+  };
+  startPage(document, window, fetch);
+  await flushMany();
+  const first = () => walk(elements['loomy-list'].children[0]);
+  const second = () => walk(elements['loomy-list'].children[1]);
+  const button = first().find(node => node.textContent === '查询每日积分状态');
+  assert.ok(button && first().some(node => node.textContent === '每日积分状态尚未查询'));
+  const pending = button.dispatch('click');
+  await flush();
+  assert.ok(first().some(node => node.textContent === '正在查询积分记录…'));
+  assert.equal(first().find(node => node.textContent === '查询每日积分状态').disabled, true);
+  assert.equal(elements['loomy-login'].hidden, true);
+  resolveQuery(jsonResponse({status:'unknown',message:'积分查询成功；每日刷新状态尚无法确认'}));
+  await pending;
+  assert.equal(first().find(node => node.textContent === '查询每日积分状态').disabled, false);
+  assert.ok(first().some(node => node.textContent === '积分查询成功；每日刷新状态尚无法确认'));
+  assert.ok(second().some(node => node.textContent === '每日积分状态尚未查询'));
+  await first().find(node => node.textContent === '查询积分').dispatch('click');
+  assert.ok(first().some(node => node.textContent === '剩余积分：18804'));
+  assert.ok(first().some(node => node.textContent === '每日赠送积分: 4804'));
+  await first().find(node => node.textContent === '签到').dispatch('click');
+  assert.ok(first().some(node => node.textContent.includes('签到结果尚未确认')));
+  await first().find(node => node.textContent === '查看模型').dispatch('click');
+  await flushMany();
+  assert.deepEqual(modelCalls, ['one']);
+  assert.ok(first().some(node => node.textContent === '模型 one (one-model)'));
+  assert.ok(!second().some(node => node.textContent === '模型 one (one-model)'));
+  await second().find(node => node.textContent === '查看模型').dispatch('click');
+  await flushMany();
+  assert.deepEqual(modelCalls, ['one', 'two']);
+  assert.ok(second().some(node => node.textContent === '模型 two (two-model)'));
+  await first().find(node => node.textContent === '刷新模型').dispatch('click');
+  await flushMany();
+  assert.deepEqual(modelCalls, ['one', 'two', 'one']);
+  fail = true;
+  await first().find(node => node.textContent === '查询每日积分状态').dispatch('click');
+  assert.ok(first().some(node => node.textContent === '积分查询失败'));
+  assert.equal(first().find(node => node.textContent === '查询每日积分状态').disabled, false);
+}
+
+async function verifyQoderProviderControls() {
+  const elements = makePageElements(), document = makeDocument(elements), {window} = makeWindow(makeTimers());
+  document.body = new Element('body');
+  let credits = null, checkin = null, active = null;
+  const settings = {auto_checkin_enabled:false, keepalive_enabled:true}, calls = [];
+  async function fetch(url) {
+    if (url.endsWith('/accounts')) return jsonResponse(snapshotFixture([]));
+    if (url.endsWith('/settings')) return jsonResponse(settingsFixture());
+    return jsonResponse({});
+  }
+  fetch.qoder = async (url, options = {}) => {
+    calls.push({url, method:options.method || 'GET'});
+    if (url.endsWith('/qoder/accounts')) return jsonResponse({accounts:[],settings});
+    if (url.endsWith('/qoder-global/accounts')) return jsonResponse({accounts:[{id:'qg',uid:'u',nickname:'Qoder provider',credits,checkin}],settings,active_account_id:active,logs:[{timestamp:1,operation:'checkin',status:'unavailable',message:'当前无每日活动'}]});
+    if (url.endsWith('/credits')) {
+      credits = {status:'ok',remaining:100,total:700,used:600,checked_at:Date.now()/1000,buckets:[{kind:'addOnQuota',remaining:100,total:700}]};
+      return jsonResponse(credits);
+    }
+    if (url.endsWith('/checkin-status')) {
+      checkin = {status:'unavailable',message:'当前无每日活动',checked_at:Date.now()/1000,next_available_at:Date.now()/1000+3600};
+      return jsonResponse(checkin);
+    }
+    if (url.endsWith('/models')) return jsonResponse({data:[{id:'qfmodel',display_name:'Qoder model'}],source:'live'});
+    assert.equal(options.headers.get('X-Account-Manager'),'1');
+    if (url.endsWith('/settings')) Object.assign(settings,JSON.parse(options.body));
+    if (url.endsWith('/active')) active='qg';
+    return jsonResponse({ok:true});
+  };
+  startPage(document,window,fetch); await flushMany(15);
+  const nodes = () => walk(elements['qoder-list']);
+  assert.ok(nodes().some(n=>n.textContent.includes('剩余 100 / 总计 700')));
+  assert.ok(nodes().some(n=>n.textContent==='当前无每日活动'));
+  const automatic = nodes().find(n=>n.tagName==='LABEL' && walk(n).some(c=>c.textContent.includes('自动签到')));
+  const checkbox = walk(automatic).find(n=>n.tagName==='INPUT');
+  checkbox.checked=true; await checkbox.dispatch('change'); assert.equal(settings.auto_checkin_enabled,true);
+  await nodes().find(n=>n.textContent==='设为默认').dispatch('click'); await flushMany();
+  assert.equal(active,'qg');
+  await nodes().find(n=>n.textContent==='查看模型').dispatch('click'); await flushMany();
+  assert.ok(nodes().some(n=>n.textContent==='Qoder model (qfmodel)'));
+  await nodes().filter(n=>n.textContent==='运行记录')[1].dispatch('click');
+  assert.ok(walk(document.body).some(n=>n.tagName==='DIALOG' && n.open));
+  assert.ok(walk(document.body).some(n=>n.textContent.includes('当前无每日活动')));
+  assert.ok(!calls.some(c=>c.method==='POST' && c.url.endsWith('/checkin')));
+}
+
+async function verifyQoderGlobalControls() {
+  const elements = makePageElements(), document = makeDocument(elements), {window, popup} = makeWindow(makeTimers());
+  const calls = [];
+  async function fetch(url) {
+    if (url.endsWith('/accounts')) return jsonResponse(snapshotFixture([]));
+    if (url.endsWith('/settings')) return jsonResponse(settingsFixture());
+    return jsonResponse({});
+  }
+  fetch.qoder = async (url, options = {}) => {
+    calls.push({url, method: options.method || 'GET'});
+    if (url.endsWith('/qoder-global/accounts')) return jsonResponse({accounts:[{id:'global-id', uid:'123', nickname:'Global user'}]});
+    if (url.endsWith('/qoder/accounts')) return jsonResponse({accounts:[]});
+    assert.equal(options.headers.get('X-Account-Manager'), '1');
+    if (url.endsWith('/logins')) return jsonResponse({id:'global-job', auth_url:'https://qoder.com/device/selectAccounts'});
+    if (url.endsWith('/poll')) return jsonResponse({status:'pending'});
+    if (url.endsWith('/checkin')) return jsonResponse({status:'checked', message:'ok'});
+    return jsonResponse({status:'cancelled'});
+  };
+  startPage(document, window, fetch);
+  await flushMany();
+  assert.ok(walk(elements['qoder-list']).some(node => node.textContent === 'Global user'));
+  const checkin = walk(elements['qoder-list']).find(node => node.textContent === '签到');
+  assert.ok(checkin); await checkin.dispatch('click');
+  assert.ok(calls.some(call => call.url.endsWith('/qoder-global/accounts/global-id/checkin') && call.method === 'POST'));
+  await elements['qoder-global-add'].dispatch('click');
+  await flushMany();
+  assert.equal(popup.location.href, 'https://qoder.com/device/selectAccounts');
+  assert.ok(calls.some(call => call.url.endsWith('/qoder-global/logins/global-job/poll')));
+  await elements['qoder-cancel'].dispatch('click');
+  assert.ok(calls.some(call => call.url.endsWith('/qoder-global/logins/global-job') && call.method === 'DELETE'));
+}
+
 async function verifyCatTravelControls() {
   const elements = makePageElements(), document = makeDocument(elements), {window} = makeWindow(makeTimers());
   let enabled = false;
@@ -1448,9 +1985,22 @@ async function verifyCatTravelControls() {
 }
 
 (async () => {
+  await verifyOverviewPolling();
+  await verifyRecentOverviewRows();
+  await verifyAllHistorySources();
+  await verifySwitchOrderPopover();
+  await verifyProviderPolicies();
+  await verifyCooldownDetails();
+  await verifyHistoryOverview();
+  await verifyModelMappingControls();
+  await verifyLoomyLoginDialog();
+  await verifyLoomyStatusFeedback();
+  await verifyQoderGlobalControls();
+  await verifyQoderProviderControls();
   await verifyCatTravelControls();
   await verifyModelRoutingTab();
   await verifyUnifiedAddDialog();
+  await verifyTraeLoginFailureKeepsPopupVisible();
   await verifyProviderModelLists();
   await verifyTraeControlsInitialize();
   await verifyReloginButtons();
@@ -1487,7 +2037,7 @@ def test_admin_inline_script_syntax_and_terminal_controls(tmp_path: Path) -> Non
     translations_path = tmp_path / "admin-translations.json"
     translations_path.write_text(json.dumps(translation_parser.nodes), encoding="utf-8")
 
-    subprocess.run([node, "--check", str(script_path)], check=True, capture_output=True, text=True)
+    subprocess.run([node, "--check", str(script_path)], check=True, capture_output=True, text=True, encoding="utf-8")
     harness_path = tmp_path / "admin-page-mock.cjs"
     harness_path.write_text(_DOM_HARNESS, encoding="utf-8")
     subprocess.run(
@@ -1495,6 +2045,7 @@ def test_admin_inline_script_syntax_and_terminal_controls(tmp_path: Path) -> Non
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
 
 
@@ -1504,23 +2055,35 @@ def test_unified_account_list_and_provider_dialog():
             super().__init__()
             self.sections = []
             self.controls = {}
+            self.dialogs = []
+            self.dialog_controls = {}
             self.void_tags = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
 
         def handle_starttag(self, tag, attrs):
             attrs = dict(attrs)
             if tag == "section":
                 self.sections.append(attrs.get("aria-labelledby"))
+            if tag == "dialog":
+                self.dialogs.append(attrs.get("id"))
+            if attrs.get("id") and self.dialogs:
+                self.dialog_controls[attrs["id"]] = self.dialogs[-1]
             if attrs.get("id") and self.sections:
                 self.controls[attrs["id"]] = self.sections[-1]
 
         def handle_endtag(self, tag):
             if tag == "section":
                 self.sections.pop()
+            if tag == "dialog":
+                self.dialogs.pop()
 
     parser = PanelParser()
     parser.feed(ADMIN_HTML.read_text(encoding="utf-8"))
     for control in ("add-account-button", "login-progress", "account-list", "trae-list", "auto-switch-toggle", "auto-checkin-toggle", "trae-auto"):
         assert parser.controls[control] == "accounts-heading"
+    assert parser.controls["mapping-open"] == "routing-heading"
+    for control in ("mapping-scope", "mapping-upstream", "mapping-name", "mapping-save", "mapping-list"):
+        assert parser.dialog_controls[control] == "mapping-dialog"
+        assert control not in parser.controls
     text = ADMIN_HTML.read_text(encoding="utf-8")
     assert 'id="add-account-dialog"' in text
     assert 'role="dialog"' in text

@@ -93,11 +93,16 @@ class ResponsesFormatter:
             ]})
         response = {"id": "resp_" + uuid.uuid4().hex, "object": "response",
                     "created_at": now_s(), "status": "completed", "output": output}
+        reason = {"length": "max_output_tokens", "content_filter": "content_filter"}.get(
+            (data.get("choices") or [{}])[0].get("finish_reason"))
+        if reason:
+            response.update(status="incomplete", incomplete_details={"reason": reason})
         if data.get("usage"):
             usage = data["usage"]
             response["usage"] = {"input_tokens": usage.get("prompt_tokens", 0),
                                  "output_tokens": usage.get("completion_tokens", 0),
                                  "total_tokens": usage.get("total_tokens", 0),
+                                 "input_tokens_details": {"cached_tokens": (usage.get("prompt_tokens_details") or {}).get("cached_tokens", 0)},
                                  "output_tokens_details": {"reasoning_tokens": reasoning_tokens(usage)}}
         try:
             for call in message.get("tool_calls") or []:

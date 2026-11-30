@@ -52,6 +52,46 @@ def test_session_bindings_survive_restart_and_quota_switch(tmp_path):
         store.resolve('s1', 'm', [first, second])
 
 
+def test_session_routing_logs_quota_and_rebinding_after_commit(tmp_path, monkeypatch):
+    from codebuddy_proxy.session_routing import SessionRouting, SessionRoutingError, session_key
+    import codebuddy_proxy.session_routing as session_routing
+    monkeypatch.setattr(session_routing.time, 'time', lambda: 10000.0)
+    events = []
+    store = SessionRouting(tmp_path, lambda event, **fields: events.append((event, fields)))
+    a = {'provider': 'workbuddy', 'account_id': 'a'}
+    b = {'provider': 'trae', 'account_id': 'b'}
+    session = session_key({'session_id': 'private-session'}, {})
+    assert store.resolve(session, 'm', [a, b]) == a
+    assert store.resolve(session, 'm', [a, b]) == a
+    store.record('m', a, 'quota', False, session=session)
+    assert store.resolve(session, 'm', [a, b]) == b
+    assert [event for event, _ in events] == ['session_binding_changed', 'session_account_outcome', 'session_binding_changed']
+    assert events[1][1]['session_hash'] == session
+    assert events[1][1]['blocked_until'] == 13600
+    assert events[2][1]['reason'] == 'blocked'
+    assert events[2][1]['previous_block_reason'] == 'quota'
+    assert events[2][1]['previous_account_id'] == 'a'
+    assert events[2][1]['account_id'] == 'b'
+    assert 'private-session' not in repr(events)
+    store.record('m', b, 'quota', False, session=session)
+    with pytest.raises(SessionRoutingError):
+        store.resolve(session, 'm', [a, b])
+    assert events[-1][0] == 'session_assignment_failed'
+    assert events[-1][1]['blocked_count'] == 2
+
+
+def test_session_routing_logging_failure_does_not_change_routing(tmp_path):
+    from codebuddy_proxy.session_routing import SessionRouting
+    def fail(*args, **kwargs):
+        raise RuntimeError('logger unavailable')
+    store = SessionRouting(tmp_path, fail)
+    a = {'provider': 'workbuddy', 'account_id': 'a'}
+    b = {'provider': 'trae', 'account_id': 'b'}
+    assert store.resolve('hash', 'm', [a, b]) == a
+    store.record('m', a, 'quota', False, session='hash')
+    assert store.resolve('hash', 'm', [a, b]) == b
+
+
 def test_session_allocation_concurrent_requests_are_sticky(tmp_path):
     from concurrent.futures import ThreadPoolExecutor
     from codebuddy_proxy.session_routing import SessionRouting
@@ -200,11 +240,13 @@ def test_session_auto_assign_routes_independent_sessions_and_switches(tmp_path, 
         if limit[0]: return JSONResponse({'error':{'type':'insufficient_quota'}}, status_code=429)
         return JSONResponse({'selected':'workbuddy'})
     async def trae(*args): return JSONResponse({'selected':'trae'})
+    events = []
     monkeypatch.setattr(routing, 'list_candidates', candidates)
     monkeypatch.setattr(proxy, 'forward_chat', wb)
     monkeypatch.setattr(gateway, 'forward_trae', trae)
     async def run():
-        token = proxy._request_state.set(SimpleNamespace(account_runtime=manager, inbound_headers={}))
+        token = proxy._request_state.set(SimpleNamespace(account_runtime=manager, inbound_headers={},
+            write_log=lambda event, **fields: events.append((event, fields))))
         try:
             async def request(session): return await proxy.route_model_chat({'model':'m','session_id':session}, 'openai')
             assert json.loads((await request('a')).body)['selected'] == 'workbuddy'
@@ -217,6 +259,14 @@ def test_session_auto_assign_routes_independent_sessions_and_switches(tmp_path, 
         finally:
             proxy._request_state.reset(token)
     asyncio.run(run())
+    from codebuddy_proxy.session_routing import session_key
+    session = session_key({'session_id': 'a'}, {})
+    account_events = [fields for event, fields in events if event == 'session_account_outcome']
+    changes = [fields for event, fields in events if event == 'session_binding_changed' and fields['session_hash'] == session]
+    assert account_events[0]['outcome'] == 'quota'
+    assert account_events[0]['session_hash'] == session
+    assert [change['reason'] for change in changes] == ['initial', 'blocked']
+    assert changes[-1]['previous_block_reason'] == 'quota'
 
 
 def test_session_auto_assign_observes_stream_errors(tmp_path):
@@ -303,7 +353,7 @@ def test_enabled_model_switches_only_after_five_errors(tmp_path, monkeypatch):
     asyncio.run(run())
 
 
-def test_trae_stream_quota_switches_next_responses_request(tmp_path, monkeypatch):
+def test_trae_stream_quota_switches_before_first_response(tmp_path, monkeypatch):
     from fastapi.responses import JSONResponse, StreamingResponse
     import codebuddy_proxy.__main__ as proxy
     import codebuddy_proxy.model_routing as routing
@@ -328,8 +378,7 @@ def test_trae_stream_quota_switches_next_responses_request(tmp_path, monkeypatch
         token = proxy._request_state.set(SimpleNamespace(account_runtime=manager))
         try:
             first_result = await proxy.route_model_chat({'model':'m', 'messages':[], 'stream':True}, 'responses', original={'model':'m'})
-            output = ''.join([part async for part in first_result.body_iterator])
-            assert 'response.failed' in output
+            assert json.loads(first_result.body)['selected'] == 'workbuddy'
             next_result = await proxy.route_model_chat({'model':'m'}, 'openai')
             assert json.loads(next_result.body)['selected'] == 'workbuddy'
         finally:
@@ -568,4 +617,379 @@ def test_trae_routed_nonstream_converts_protocol(tmp_path, monkeypatch, protocol
             assert data['object'] == 'response' if protocol == 'responses' else data['type'] == 'message'
         finally:
             proxy._request_state.reset(token)
+    asyncio.run(run())
+
+
+def test_auto_assign_tries_all_candidates_for_explicit_rejections(tmp_path, monkeypatch):
+    from fastapi.responses import JSONResponse
+    import codebuddy_proxy.__main__ as proxy
+    import codebuddy_proxy.model_routing as routing
+    options = [{'provider':'workbuddy','account_id':f'w{i}'} for i in range(7)]
+    config = ModelRouting(tmp_path)
+    config.set_auto_assign('m', True)
+    config.set_auto_switch('m', True)
+    manager = SimpleNamespace(store=SimpleNamespace(root=tmp_path, get_client=lambda account_id: account_id), trae_accounts=None)
+    calls = []
+    async def candidates(*args, **kwargs): return {'m':options}, 0
+    async def wb(*args, **kwargs):
+        account = proxy.get_request_state()._client
+        calls.append(account)
+        if account == 'w6': return JSONResponse({'selected':account})
+        if account == 'w5': return JSONResponse({'error':{'code':11140, 'message':'request illegal'}}, status_code=403)
+        return JSONResponse({'error':{'code':6004, 'message':'rate limit'}}, status_code=429)
+    monkeypatch.setattr(routing, 'list_candidates', candidates)
+    monkeypatch.setattr(proxy, 'forward_chat', wb)
+    async def run():
+        token = proxy._request_state.set(SimpleNamespace(account_runtime=manager, inbound_headers={}, write_log=lambda *a, **k: None))
+        try:
+            result = await proxy.route_model_chat({'model':'m', 'session_id':'session'}, 'openai')
+            assert json.loads(result.body)['selected'] == 'w6'
+            assert calls == [f'w{i}' for i in range(7)]
+            calls.clear()
+            result = await proxy.route_model_chat({'model':'m', 'session_id':'another'}, 'openai')
+            assert json.loads(result.body)['selected'] == 'w6'
+            assert calls == ['w6']
+        finally:
+            proxy._request_state.reset(token)
+    asyncio.run(run())
+
+
+def test_explicit_rejections_cooldown_expiry(tmp_path, monkeypatch):
+    import codebuddy_proxy.session_routing as routing
+    from codebuddy_proxy.model_failover import error_outcome
+    now = [10000.0]
+    monkeypatch.setattr(routing.time, 'time', lambda: now[0])
+    store = routing.SessionRouting(tmp_path)
+    a = {'provider':'workbuddy', 'account_id':'a'}
+    b = {'provider':'workbuddy', 'account_id':'b'}
+    assert error_outcome({'code':6004, 'message':'rate limit'}, 'workbuddy') == 'quota'
+    assert error_outcome({'code':11140, 'message':'request illegal'}, 'workbuddy') == 'auth'
+    assert store.resolve('session', 'm', [a,b]) == a
+    store.record('m', a, 'quota', True)
+    assert store.resolve('session', 'm', [a,b]) == b
+    store.record('m', b, 'auth', True)
+    with pytest.raises(routing.SessionRoutingError): store.resolve('session', 'm', [a,b])
+    now[0] += 301
+    assert store.resolve('session', 'm', [a,b]) == b
+    now[0] += 3300
+    assert store.resolve('other', 'm', [a,b]) == a
+
+
+def test_preflight_stream_never_retries_after_content():
+    from fastapi.responses import StreamingResponse, JSONResponse
+    from codebuddy_proxy.model_failover import preflight_stream
+    async def run():
+        async def early():
+            yield 'data: {"choices":[{"delta":{"role":"assistant"}}]}\n\n'
+            yield 'data: {"error":{"code":4008}}\n\n'
+        response = await preflight_stream(StreamingResponse(early()), 'trae')
+        assert isinstance(response, JSONResponse) and response.status_code == 429
+        async def late():
+            yield 'data: {"choices":[{"delta":{"content":"hello"}}]}\n\n'
+            yield 'data: {"error":{"code":4008}}\n\n'
+        response = await preflight_stream(StreamingResponse(late()), 'trae')
+        assert isinstance(response, StreamingResponse)
+        output = ''.join([chunk async for chunk in response.body_iterator])
+        assert 'hello' in output and '4008' in output
+    asyncio.run(run())
+
+
+def test_quota_cooldown_uses_retry_after_or_provider_reset(monkeypatch):
+    from datetime import datetime, timezone
+    from fastapi.responses import JSONResponse
+    import codebuddy_proxy.model_failover as failover
+    now = datetime(2026, 11, 26, 15, 5, 0, tzinfo=timezone.utc).timestamp()
+    monkeypatch.setattr(failover.time, 'time', lambda: now)
+    response = JSONResponse({}, status_code=429, headers={'Retry-After':'120'})
+    assert failover.cooldown_seconds(response, {'code':6004}, 'quota') == 120
+    response = JSONResponse({}, status_code=429)
+    error = {'code':6004, 'message':'将在 2026-11-27 09:08:05 UTC+8 重置'}
+    assert failover.cooldown_seconds(response, error, 'quota') == 10*3600+3*60+5
+    assert failover.cooldown_seconds(response, {}, 'quota') == 3600
+    assert failover.cooldown_seconds(response, {}, 'auth') == 300
+
+
+def test_all_candidates_cool_then_retry_after_expiry(tmp_path, monkeypatch):
+    from fastapi import HTTPException
+    from fastapi.responses import JSONResponse
+    import codebuddy_proxy.__main__ as proxy
+    import codebuddy_proxy.model_routing as routing
+    import codebuddy_proxy.session_routing as sessions
+    import codebuddy_proxy.trae_gateway as gateway
+    now = [1795700000.0]
+    monkeypatch.setattr(sessions.time, 'time', lambda: now[0])
+    wb = {'provider':'workbuddy','account_id':'wb'}
+    trae = {'provider':'trae','account_id':'tr'}
+    config = ModelRouting(tmp_path)
+    config.set_auto_assign('m', True); config.set_auto_switch('m', True)
+    manager = SimpleNamespace(store=SimpleNamespace(root=tmp_path, get_client=lambda value: value),
+        trae_accounts=SimpleNamespace(lock=threading.RLock(), _records=lambda: [{'id':'tr'}]))
+    calls = []
+    async def candidates(*args, **kwargs): return {'m':[wb,trae]}, 0
+    async def reject_wb(*args, **kwargs):
+        calls.append('wb'); return JSONResponse({'error':{'code':6004}}, status_code=429, headers={'Retry-After':'120'})
+    async def reject_trae(*args):
+        calls.append('tr'); return JSONResponse({'error':{'code':4008}}, status_code=429)
+    monkeypatch.setattr(routing, 'list_candidates', candidates)
+    monkeypatch.setattr(proxy, 'forward_chat', reject_wb)
+    monkeypatch.setattr(gateway, 'forward_trae', reject_trae)
+    async def run():
+        token = proxy._request_state.set(SimpleNamespace(account_runtime=manager, inbound_headers={}, write_log=lambda *a, **k:None))
+        try:
+            response = await proxy.route_model_chat({'model':'m','session_id':'s'}, 'openai')
+            assert response.status_code == 429 and calls == ['wb','tr']
+            calls.clear()
+            with pytest.raises(HTTPException) as exc:
+                await proxy.route_model_chat({'model':'m','session_id':'s'}, 'openai')
+            assert exc.value.status_code == 409 and calls == []
+            now[0] += 121
+            response = await proxy.route_model_chat({'model':'m','session_id':'s'}, 'openai')
+            assert response.status_code == 429 and calls == ['wb']
+        finally: proxy._request_state.reset(token)
+    asyncio.run(run())
+
+
+def test_exhausted_candidates_report_switch_attempts_and_real_last_error(tmp_path,monkeypatch):
+    import json
+    from fastapi.responses import JSONResponse
+    import codebuddy_proxy.__main__ as proxy
+    import codebuddy_proxy.model_routing as routing
+    from codebuddy_proxy.session_routing import SessionRouting,session_key
+    lm={'provider':'loomy','account_id':'lm'}
+    trae=[{'provider':'trae','account_id':f'tr{i}'} for i in range(4)]
+    wb=[{'provider':'workbuddy','account_id':f'wb{i}'} for i in range(4)]
+    options=[lm,*trae,*wb];config=ModelRouting(tmp_path)
+    config.set('m',lm);config.set_auto_assign('m',True);config.set_auto_switch('m',True);config.set_switch_order('m',options)
+    sessions=SessionRouting(tmp_path);session=session_key({'session_id':'s'},{})
+    sessions.resolve(session,'m',[lm])
+    for target in [lm,trae[1],wb[1],wb[2]]:sessions.record('m',target,'quota',True)
+    sessions.set_assignment_excluded('m','workbuddy','wb3',True)
+    manager=SimpleNamespace(store=SimpleNamespace(root=tmp_path));calls=[];events=[]
+    async def candidates(*args,**kwargs):return {'m':options},0
+    async def dispatch(body,protocol,original,state,manager,target):
+        calls.append(target)
+        if target['provider']=='trae':error={'code':4008,'type':'rate_limit_error','message':'Your requests have exceeded the quota.'}
+        else:error={'type':'upstream_error','code':429,'message':json.dumps({'error':{'data':{'code':14018,'msg':'额度已用尽','requestId':'real-request'}}})}
+        return JSONResponse({'error':error},status_code=429)
+    monkeypatch.setattr(routing,'list_candidates',candidates);monkeypatch.setattr(proxy,'_dispatch_routed_attempt',dispatch)
+    async def run():
+        token=proxy._request_state.set(SimpleNamespace(account_runtime=manager,inbound_headers={},write_log=lambda event,**fields:events.append({'event':event,**fields})))
+        try:response=await proxy.route_model_chat({'model':'m','session_id':'s'},'openai')
+        finally:proxy._request_state.reset(token)
+        assert response.status_code==429
+        result=json.loads(response.body)
+        assert result['error']['code']=='14018' and result['error']['request_id']=='real-request'
+        assert '已尝试 4 个账号' in result['error']['message'] and '额度已用尽' in result['error']['message']
+        assert result['routing']['attempted_count']==4 and result['routing']['candidate_count']==9
+        assert result['routing']['reason']=='no_remaining_candidate' and result['routing']['upstream_error']['message']=='额度已用尽'
+    asyncio.run(run())
+    assert calls==[trae[0],trae[2],trae[3],wb[0]]
+    unavailable=next(e for e in events if e['event']=='model_route_unavailable')
+    assert unavailable['attempted_count']==4 and unavailable['candidate_count']==9
+
+
+def test_route_does_not_replay_stream_after_content(tmp_path, monkeypatch):
+    from fastapi.responses import StreamingResponse, JSONResponse
+    import codebuddy_proxy.__main__ as proxy
+    import codebuddy_proxy.model_routing as routing
+    import codebuddy_proxy.trae_gateway as gateway
+    first = {'provider':'trae','account_id':'t'}; second = {'provider':'workbuddy','account_id':'w'}
+    config = ModelRouting(tmp_path); config.set('m', first); config.set_auto_switch('m', True)
+    manager = SimpleNamespace(store=SimpleNamespace(root=tmp_path, get_client=lambda value: value),
+        trae_accounts=SimpleNamespace(lock=threading.RLock(), _records=lambda: [{'id':'t'}]))
+    calls = []
+    async def candidates(*args, **kwargs): return {'m':[first,second]}, 0
+    async def upstream(*args):
+        calls.append('trae')
+        async def stream():
+            yield 'data: {"choices":[{"delta":{"content":"already delivered"}}]}\n\n'
+            yield 'data: {"error":{"code":4008}}\n\n'
+        return StreamingResponse(stream())
+    async def wb(*args, **kwargs): calls.append('workbuddy'); return JSONResponse({'selected':'workbuddy'})
+    monkeypatch.setattr(routing, 'list_candidates', candidates)
+    monkeypatch.setattr(proxy, 'forward_chat', wb)
+    monkeypatch.setattr(gateway, 'forward_trae', upstream)
+    async def run():
+        token=proxy._request_state.set(SimpleNamespace(account_runtime=manager))
+        try:
+            result=await proxy.route_model_chat({'model':'m','stream':True}, 'openai')
+            content=''.join([part async for part in result.body_iterator])
+            assert 'already delivered' in content and '4008' in content and calls == ['trae']
+            next_result=await proxy.route_model_chat({'model':'m'}, 'openai')
+            assert json.loads(next_result.body)['selected'] == 'workbuddy'
+        finally: proxy._request_state.reset(token)
+    asyncio.run(run())
+
+
+def test_provider_mappings_group_real_models_and_isolate_other(tmp_path, monkeypatch):
+    from buddy_agent_auth.providers.codebuddy.account_store import _atomic_json
+    from codebuddy_proxy.model_mappings import ModelMappings
+    import codebuddy_proxy.model_routing as routing
+    import codebuddy_proxy.trae_models as trae_models
+    import codebuddy_proxy.loomy_gateway as loomy_gateway
+    from codebuddy_proxy.loomy_accounts import LoomyAccounts
+    mappings = ModelMappings(tmp_path)
+    mappings.set('trae','Trae-Real','real-name')
+    mappings.set('loomy','same-name-but-other','loomy-other')
+    mappings.set('loomy','Loomy-Actual','real-name')
+    loomy = LoomyAccounts(tmp_path)
+    _atomic_json(loomy.path,[{'id':'l','uid':'l','phone':'13800138000','session':'private'}])
+    manager = SimpleNamespace(store=SimpleNamespace(root=tmp_path, list_accounts=lambda:[{'id':'w','backend':'domestic'}],get_client=lambda value:value),
+        trae_accounts=SimpleNamespace(snapshot=lambda:{'accounts':[{'id':'t'}]}), loomy_accounts=loomy)
+    async def wb(*args): return {'models':[{'id':'real-name'}, {'id':'untouched'}], 'catalog':{'source':'live'}}
+    async def tr(*args): return {'data':[{'id':'Trae-Real'}], 'source':'live'}
+    async def lm(*args): return {'data':[{'id':'same-name-but-other'}, {'id':'Loomy-Actual'}]}
+    monkeypatch.setattr(trae_models,'models_for_account',tr)
+    monkeypatch.setattr(loomy_gateway,'models_for_account',lm)
+    models, failed = asyncio.run(routing.list_candidates(SimpleNamespace(state=SimpleNamespace(admin_workbuddy_models=wb)),manager))
+    assert failed == 0
+    assert [(x['provider'],x.get('upstream_model','real-name')) for x in models['real-name']] == [('workbuddy','real-name'),('trae','Trae-Real'),('loomy','Loomy-Actual')]
+    assert models['loomy-other'][0]['upstream_model'] == 'same-name-but-other'
+    assert 'untouched' in models and 'same-name-but-other' not in models
+
+
+def test_mapping_switch_uses_each_native_id_and_returns_public_name(tmp_path, monkeypatch):
+    from fastapi.responses import JSONResponse
+    from codebuddy_proxy.model_mappings import ModelMappings
+    import codebuddy_proxy.__main__ as proxy
+    import codebuddy_proxy.model_routing as routing
+    import codebuddy_proxy.loomy_gateway as loomy_gateway
+    config = ModelRouting(tmp_path); config.set_auto_assign('real',True); config.set_auto_switch('real',True)
+    ModelMappings(tmp_path).set('loomy','loomy-native','real')
+    manager=SimpleNamespace(store=SimpleNamespace(root=tmp_path,get_client=lambda x:x),trae_accounts=None,loomy_accounts=object())
+    options=[{'provider':'workbuddy','account_id':'a','upstream_model':'wb-native'}, {'provider':'loomy','account_id':'b','upstream_model':'loomy-native'}]
+    async def candidates(*args, **kwargs): return {'real':options},0
+    calls=[]
+    async def wb(body,*args,**kwargs):
+        calls.append(('workbuddy',body['model']))
+        return JSONResponse({'error':{'code':6004}}, status_code=429)
+    async def lm(body,accounts,account_id):
+        calls.append(('loomy',body['model']))
+        return JSONResponse({'model':'loomy-native','choices':[{'message':{'content':'ok'}}]})
+    monkeypatch.setattr(routing,'list_candidates',candidates)
+    monkeypatch.setattr(proxy,'forward_chat',wb)
+    monkeypatch.setattr(loomy_gateway,'forward_loomy',lm)
+    async def run():
+        token=proxy._request_state.set(SimpleNamespace(account_runtime=manager,inbound_headers={},write_log=lambda *a,**k:None))
+        try:
+            result=await proxy.route_model_chat({'model':'real','session_id':'s','messages':[]},'openai')
+            assert json.loads(result.body)['model']=='real'
+            assert calls == [('workbuddy','wb-native'),('loomy','loomy-native')]
+        finally: proxy._request_state.reset(token)
+    asyncio.run(run())
+
+
+def test_mapping_preserves_other_bindings(tmp_path):
+    from codebuddy_proxy.model_mappings import ModelMappings
+    from codebuddy_proxy.session_routing import SessionRouting
+    m=ModelMappings(tmp_path); m.set('loomy','a','real')
+    m.set('loomy','b','real')
+    assert m.read()=={'loomy':{'a':'real','b':'real'}}
+    s=SessionRouting(tmp_path)
+    a={'provider':'loomy','account_id':'a'}; b={'provider':'workbuddy','account_id':'b'}
+    assert s.resolve('s1','real',[a])==a
+    assert s.resolve('s2','real',[b])==b
+    s.record('real',a,'quota',True); s.record('real',b,'quota',True)
+    s.clear_mapping_state({'real'},'loomy',['a'])
+    import sqlite3
+    with sqlite3.connect(s.path) as db:
+        assert db.execute('select provider from bindings').fetchall()==[('workbuddy',)]
+        assert db.execute('select provider from availability').fetchall()==[('workbuddy',)]
+
+
+def test_mapping_api_persists_without_overwriting_routing(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from codebuddy_proxy.admin_api import create_admin_router
+    import codebuddy_proxy.model_routing as routing
+    store=SimpleNamespace(root=tmp_path,list_accounts=lambda:[{'id':'w','backend':'domestic'}])
+    manager=SimpleNamespace(store=store,_lock=threading.RLock(),trae_accounts=None)
+    config=ModelRouting(tmp_path); config.set_auto_switch('existing',True)
+    async def candidates(*args,**kwargs): return {},0
+    monkeypatch.setattr(routing,'list_candidates',candidates)
+    app=FastAPI(); app.include_router(create_admin_router(lambda:manager))
+    with TestClient(app,client=('127.0.0.1',12345),base_url='http://localhost') as client:
+        payload={'scope':'workbuddy-domestic','upstream':'native','name':'real'}
+        assert client.put('/admin/api/model-mappings',json=payload).status_code == 403
+        r=client.put('/admin/api/model-mappings',json=payload,headers={'X-Account-Manager':'1'})
+        assert r.status_code==200 and r.json()['mappings']=={'workbuddy-domestic':{'native':'real'}}
+        assert config.read_auto_switch()=={'existing':True}
+        invalid={'scope':'bad','upstream':'native','name':'real'}
+        assert client.put('/admin/api/model-mappings',json=invalid,headers={'X-Account-Manager':'1'}).status_code==400
+        payload['name']=None
+        assert client.put('/admin/api/model-mappings',json=payload,headers={'X-Account-Manager':'1'}).json()['mappings']=={}
+
+
+def test_mapping_rejects_collision_with_unmapped_native_model(tmp_path):
+    from codebuddy_proxy.model_mappings import ModelMappings, MappingError
+    from codebuddy_proxy.model_routing import list_candidates
+    mappings=ModelMappings(tmp_path); mappings.set('workbuddy-domestic','native','real')
+    manager=SimpleNamespace(store=SimpleNamespace(root=tmp_path,list_accounts=lambda:[{'id':'w','backend':'domestic'}],get_client=lambda x:x),trae_accounts=None)
+    async def catalog(*args): return {'models':[{'id':'native'},{'id':'real'}], 'catalog':{'source':'live'}}
+    with pytest.raises(MappingError):
+        asyncio.run(list_candidates(SimpleNamespace(state=SimpleNamespace(admin_workbuddy_models=catalog)),manager))
+
+
+def test_mapping_collision_keeps_admin_configuration_recoverable(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from codebuddy_proxy.admin_api import create_admin_router
+    from codebuddy_proxy.model_mappings import ModelMappings, MappingError
+    import codebuddy_proxy.model_routing as routing
+    ModelMappings(tmp_path).set('workbuddy-domestic', 'native', 'real')
+    store = SimpleNamespace(root=tmp_path, list_accounts=lambda: [{'id': 'w', 'backend': 'domestic'}])
+    manager = SimpleNamespace(store=store, _lock=threading.RLock(), trae_accounts=None)
+    async def candidates(*args, **kwargs):
+        if kwargs.get('mappings') is None:
+            raise MappingError('模型映射冲突')
+        return {}, 0
+    monkeypatch.setattr(routing, 'list_candidates', candidates)
+    app = FastAPI(); app.include_router(create_admin_router(lambda: manager))
+    with TestClient(app, client=('127.0.0.1', 12345), base_url='http://localhost') as client:
+        response = client.get('/admin/api/model-routing')
+        assert response.status_code == 200
+        assert response.json()['catalog_error'] == '模型映射冲突'
+        assert response.json()['mappings']['workbuddy-domestic'] == {'native': 'real'}
+        response = client.put('/admin/api/model-mappings', json={'scope':'workbuddy-domestic', 'upstream':'native', 'name':None}, headers={'X-Account-Manager':'1'})
+        assert response.status_code == 200 and response.json()['mappings'] == {}
+
+
+def test_mapped_stream_preserves_utf8_and_public_model():
+    from fastapi.responses import StreamingResponse
+    from codebuddy_proxy.model_failover import expose_model
+    async def run():
+        raw='data: {"model":"native","choices":[{"delta":{"content":"你好"}}]}\n\n'.encode()
+        at=raw.index('你'.encode())+1
+        async def source(): yield raw[:at]; yield raw[at:]
+        response=expose_model(StreamingResponse(source()),'native','public')
+        chunks=[part async for part in response.body_iterator]
+        data=''.join(chunks)
+        assert json.loads(data.split('data: ',1)[1])['model']=='public'
+        assert '你好' in data
+    asyncio.run(run())
+
+
+def test_loomy_routing_catalog_cache_tracks_session_and_refresh(tmp_path, monkeypatch):
+    from buddy_agent_auth.providers.codebuddy.account_store import _atomic_json
+    from codebuddy_proxy.loomy_accounts import LoomyAccounts
+    import codebuddy_proxy.loomy_gateway as gateway
+    accounts = LoomyAccounts(tmp_path)
+    record = {'id': 'l', 'uid': 'l', 'phone': '13800138000', 'session': 'first'}
+    _atomic_json(accounts.path, [record])
+    calls = []
+    async def fetch(accounts, account_id):
+        calls.append(account_id)
+        return {'data': [{'id': 'model'}]}
+    monkeypatch.setattr(gateway, 'models_for_account', fetch)
+    async def run():
+        await gateway.routing_models_for_account(accounts, 'l')
+        await gateway.routing_models_for_account(accounts, 'l')
+        assert len(calls) == 1
+        await gateway.routing_models_for_account(accounts, 'l', refresh=True)
+        assert len(calls) == 2
+        _atomic_json(accounts.path, [{**record, 'session': 'second'}])
+        await gateway.routing_models_for_account(accounts, 'l')
+        assert len(calls) == 3
+        await accounts.delete('l')
+        assert not accounts.model_cache
     asyncio.run(run())

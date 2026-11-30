@@ -1,18 +1,28 @@
 # WorkBuddy2API
 
-> 开发集成：`packages/buddy-agent-auth` 是独立认证包，签到和旅行逻辑由 DailyCheckin 提供。两个基础包已发布到 PyPI，但当前发布版不包含本工作区的旅行实现。
+> 认证由 `buddy-agent-auth` 提供，签到和旅行逻辑由 `buddy-agent-checkin`（DailyCheckin）提供。
 
-> 一个本地 API 代理，将 WorkBuddy 和 Trae CN 模型接入 OpenAI、Anthropic 和 Responses 兼容接口。
+> 一个本地 API 代理，将 WorkBuddy、Trae CN、Loomy 和 Qoder CN / Global 模型接入 OpenAI、Anthropic 和 Responses 兼容接口。
 
 > **English version: see [README.md](README.md).**
 
 Windows 代理无异常记录却自动退出时，使用[独立进程监控](docs/external-process-monitor.md)，在不重启代理的情况下采集 uv/Python 生命周期、退出码、内存、探活和可读取的系统事件。
 
-Trae CN 的实验性 OpenAI 入口包括 `GET /trae/v1/models` 和 `POST /trae/v1/chat/completions`，使用账号管理页已关联的 Trae 账号。只有一个账号时自动选中；有多个时，独立 Trae 接口可通过 `X-Trae-Account-Id` 请求头指定账号 ID；统一入口可在管理页按模型配置路由，账号 ID 可从本机 `GET /admin/api/trae/accounts` 的 `accounts[].id` 获取。模型列表按账号缓存 6 小时，可用 `GET /trae/v1/models?refresh=true` 强制刷新；响应中的 `source` 与 `stale` 标明来源和是否回退到客户端缓存、过期缓存或内置清单。内置清单可能过时，不保证该账号可用。聊天请求需提供模型名和 `messages`，支持流式与非流式响应；暂不支持 Trae 的 Responses 或 Anthropic 接口。基本文本调用已用真实账号验证，工具调用仅经离线验证。此入口使用 Trae 服务额度，并且与 WorkBuddy 账号切换独立。
+Loomy 实验性短信登录与独立模型接口见 [Loomy 接入说明](docs/loomy-integration.md)；每日积分刷新机制尚待真实账号验证。
+
+Trae CN 的实验性 OpenAI 入口包括 `GET /trae/v1/models` 和 `POST /trae/v1/chat/completions`，使用账号管理页已关联的 Trae 账号。只有一个账号时自动选中；有多个时，独立 Trae 接口可通过 `X-Trae-Account-Id` 请求头指定账号 ID；统一入口可在管理页按模型配置路由，账号 ID 可从本机 `GET /admin/api/trae/accounts` 的 `accounts[].id` 获取。模型列表按账号缓存 6 小时，可用 `GET /trae/v1/models?refresh=true` 强制刷新；响应中的 `source` 与 `stale` 标明来源和是否回退到客户端缓存、过期缓存或内置清单。内置清单可能过时，不保证该账号可用。聊天请求需提供模型名和 `messages`，支持流式与非流式响应；独立 Trae 入口使用 Chat Completions；统一 /v1 入口也支持 Responses 和 Anthropic 格式转换。基本文本调用已用真实账号验证，工具调用仅经离线验证。此入口使用 Trae 服务额度，并且与 WorkBuddy 账号切换独立。
 
 账号管理页可按账号手动查询 WorkBuddy 和 Trae CN 剩余积分及积分包；查询失败或上游未提供可解析额度时显示未知，不当作零积分。
 
-账号管理页的“模型路由”标签按账号实际获取的模型列表配置供应商和账号。未配置模型从提供该模型的供应商默认账号中选择，双方都提供时优先 WorkBuddy；没有可用模型清单或路由账号失效时返回错误。按模型自动切换默认关闭。
+账号管理页也支持通过设备授权关联 Qoder CN 和 Qoder Global 账号，并手动查询及领取每日活动，两区账号独立保存。国际版签到会尝试读取本机官方客户端的机器身份；组件不可用时，活动可能被上游过滤。支持积分查询、手动签到、令牌保活、默认关闭的自动签到以及模型代理；活动未开放或上游未确认领取时会明确显示状态。国际版已验证模型和额度查询，真实领取及国内版调用尚未验收。详见 [Qoder 接入说明](docs/qoder-provider-integration.md)。
+
+账号管理页的“模型路由”标签按账号实际获取的模型列表配置供应商和账号。未配置模型从提供该模型的供应商默认账号中选择，多个供应商都提供时优先 WorkBuddy；没有可用模型清单或路由账号失效时返回错误。按模型自动切换默认关闭。
+
+“总览”包含实时与历史两个视图。实时视图每秒刷新请求中的账号与模型，优先采用聊天响应中的 `usage`，缺失或非法字段才用随包提供的 `cl100k_base` 词表估算；显示最近两分钟的上行、下行 token/s 曲线及 Harness 同口径的平均输出 TPS。实时曲线重启清零；已结束请求的用量持久化保存。历史视图按日查询 WorkBuddy CN/Global、CodeBuddy 客户端日志、BuddySwitch 网关账本及本代理记录，支持日期、供应商和来源筛选。可选择单一来源或全部来源合并；多来源可能包含重复记录，Trae 加密库及有限日志会明确显示覆盖限制，详见 [总览统计口径](docs/proxy-overview.md)。
+
+![账号管理页面示例](docs/images/account-manager-checkin.png)
+
+*截图使用模拟账号和积分。*
 
 ## ✨ 核心特性
 
@@ -23,7 +33,7 @@ Trae CN 的实验性 OpenAI 入口包括 `GET /trae/v1/models` 和 `POST /trae/v
 - **DSML 解析** - 自动识别和转换 DeepSeek 标记语言（DSML）格式的工具调用
 - **流式响应** - 支持 SSE 流式输出，实时返回生成内容，内置 60 秒超时保护
 - **国内版与国际版后端** - 默认连接国内版 CodeBuddy，通过 `--global` 切换国际版，并隔离登录态和模型列表
-- **多供应商账号管理** - 关联 WorkBuddy 和 Trae CN 账号，查看模型列表与积分
+- **多供应商账号管理** - 关联 WorkBuddy、Trae CN、Loomy 和 Qoder 账号，查看模型列表及可用积分
 - **模型路由与会话分配** - 按模型配置账号，可选启用会话绑定及账号自动切换
 - **每日签到** - 手动检查和签到，或分别启用供应商的后台自动签到
 ---
@@ -53,13 +63,10 @@ uv run --refresh-package workbuddy2api --with workbuddy2api \
 在项目根目录执行以下命令，使用当前工作区源码而不是 PyPI 中的已发布版本：
 
 ```bash
-# 从 PyPI 同步依赖，不使用本地 wheel 覆盖
-uv sync --no-sources
-
-# 如需使用仓库中的认证包源码（包括尚未发布的改动）
-uv pip install --no-deps -e packages/buddy-agent-auth
-
-# 启动本地源码，保留上面安装的认证包
+# 开发分支：使用仓库中的认证预发布版本和运行依赖
+uv venv
+uv pip install -e "packages/buddy-agent-auth[trae]" fastapi uvicorn "httpx[socks]" requests "tiktoken>=0.12,<1"
+uv pip install --no-deps "buddy-agent-checkin==0.1.3" -e .
 uv run --no-sync python -m codebuddy_proxy --desensitize
 ```
 
@@ -69,7 +76,7 @@ uv run --no-sync python -m codebuddy_proxy --desensitize
 uv run --no-sync python -m codebuddy_proxy --desensitize
 ```
 
-然后访问 `http://127.0.0.1:8787/admin`，添加 WorkBuddy 或 Trae CN 账号。
+然后访问 `http://127.0.0.1:8787/admin`，添加需要使用的供应商账号。
 
 ## 快速开始
 
@@ -416,7 +423,7 @@ uv run --with workbuddy2api python -m codebuddy_proxy --desensitize --optimize-c
 
 启动后访问 [http://127.0.0.1:8787/admin](http://127.0.0.1:8787/admin)。在账号列表点击添加账号，选择 WorkBuddy 或 Trae CN，完成相应的登录授权。页面支持重新登录、删除、积分查询、模型列表和签到；积分查询失败或无法解析时显示未知。
 
-在“模型路由”中设置各供应商的默认账号，也可为模型指定提供该模型的账号。没有显式路由时，从供应商默认账号的模型清单中选择；双方都提供时优先 WorkBuddy。无法确认模型可用性时返回错误。
+在“模型路由”中设置各供应商的默认账号，也可为模型指定提供该模型的账号。没有显式路由时，从供应商默认账号的模型清单中选择；多个供应商都提供时优先 WorkBuddy。无法确认模型可用性时返回错误。
 
 每个模型可分别开启以下选项，默认关闭：
 
