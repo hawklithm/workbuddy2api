@@ -38,7 +38,7 @@ def test_loomy_rejection_fallback_and_sticky_selection_are_correlated(tmp_path, 
     monkeypatch.setattr(proxy, 'forward_chat', wb)
     original_client = httpx.AsyncClient
     def handler(request):
-        return httpx.Response(429, json={'error': {'code':'rpm_limit', 'message':'Too many requests; token=private-session'}},
+        return httpx.Response(429, json={'error': {'code':'insufficient_quota', 'type':'insufficient_quota', 'message':'Credits exhausted; token=private-session'}},
                               headers={'Retry-After':'2', 'x-request-id':'upstream-123'})
     monkeypatch.setattr(gateway.httpx, 'AsyncClient', lambda **kw: original_client(transport=httpx.MockTransport(handler), **kw))
     monkeypatch.setattr(gateway.protocol, 'model_headers', lambda session: {'token':session})
@@ -57,7 +57,7 @@ def test_loomy_rejection_fallback_and_sticky_selection_are_correlated(tmp_path, 
     assert len(ids) == 2
     assert all(e['session_hash'] == session_key(original, {}) for e in events)
     upstream = next(e for e in events if e['event'] == 'loomy_upstream_error')
-    assert upstream['upstream_code'] == 'rpm_limit' and upstream['upstream_status'] == 429
+    assert upstream['upstream_code'] == 'insufficient_quota' and upstream['upstream_status'] == 429
     assert upstream['upstream_model'] == 'vendor-model' and upstream['public_model'] == 'public-model'
     assert upstream['retry_after'] == '2' and upstream['upstream_request_id'] == 'upstream-123'
     decision = next(e for e in events if e['event'] == 'model_route_retry_decision')

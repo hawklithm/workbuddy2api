@@ -620,7 +620,7 @@ def test_trae_routed_nonstream_converts_protocol(tmp_path, monkeypatch, protocol
     asyncio.run(run())
 
 
-def test_auto_assign_tries_all_candidates_for_explicit_rejections(tmp_path, monkeypatch):
+def test_auto_assign_limits_same_request_attempts_for_explicit_rejections(tmp_path, monkeypatch):
     from fastapi.responses import JSONResponse
     import codebuddy_proxy.__main__ as proxy
     import codebuddy_proxy.model_routing as routing
@@ -643,12 +643,14 @@ def test_auto_assign_tries_all_candidates_for_explicit_rejections(tmp_path, monk
         token = proxy._request_state.set(SimpleNamespace(account_runtime=manager, inbound_headers={}, write_log=lambda *a, **k: None))
         try:
             result = await proxy.route_model_chat({'model':'m', 'session_id':'session'}, 'openai')
-            assert json.loads(result.body)['selected'] == 'w6'
-            assert calls == [f'w{i}' for i in range(7)]
+            payload = json.loads(result.body)
+            assert payload['routing']['reason'] == 'attempt_budget'
+            assert payload['error']['code'] == '6004'
+            assert calls == [f'w{i}' for i in range(3)]
             calls.clear()
             result = await proxy.route_model_chat({'model':'m', 'session_id':'another'}, 'openai')
-            assert json.loads(result.body)['selected'] == 'w6'
-            assert calls == ['w6']
+            assert json.loads(result.body)['routing']['reason'] == 'attempt_budget'
+            assert calls == ['w3', 'w4', 'w5']
         finally:
             proxy._request_state.reset(token)
     asyncio.run(run())
@@ -662,8 +664,8 @@ def test_explicit_rejections_cooldown_expiry(tmp_path, monkeypatch):
     store = routing.SessionRouting(tmp_path)
     a = {'provider':'workbuddy', 'account_id':'a'}
     b = {'provider':'workbuddy', 'account_id':'b'}
-    assert error_outcome({'code':6004, 'message':'rate limit'}, 'workbuddy') == 'quota'
-    assert error_outcome({'code':11140, 'message':'request illegal'}, 'workbuddy') == 'auth'
+    assert error_outcome({'code':6004, 'message':'rate limit'}, 'workbuddy') == 'quota_window'
+    assert error_outcome({'code':11140, 'message':'request illegal'}, 'workbuddy') == 'restricted'
     assert store.resolve('session', 'm', [a,b]) == a
     store.record('m', a, 'quota', True)
     assert store.resolve('session', 'm', [a,b]) == b
@@ -673,6 +675,74 @@ def test_explicit_rejections_cooldown_expiry(tmp_path, monkeypatch):
     assert store.resolve('session', 'm', [a,b]) == b
     now[0] += 3300
     assert store.resolve('other', 'm', [a,b]) == a
+
+
+def test_session_switch_uses_load_before_priority_and_stays_bound(tmp_path):
+    from codebuddy_proxy.session_routing import SessionRouting
+    store = SessionRouting(tmp_path)
+    a, b, c = ({'provider':'workbuddy', 'account_id':name} for name in ('a','b','c'))
+    assert store.resolve('s1','m',[a,b,c]) == a
+    assert store.resolve('s2','m',[a,b,c]) == b
+    assert store.resolve('s3','m',[a,b,c]) == c
+    assert store.resolve('s4','m',[a,b,c]) == a
+    store.record('m', a, 'quota_window', True, cooldown=60)
+    assert store.resolve('s1','m',[a,b,c],switch_order=[b,c,a]) == b
+    assert store.resolve('s4','m',[a,b,c],switch_order=[b,c,a]) == c
+    assert store.resolve('s1','m',[a,b,c],switch_order=[c,b,a]) == b
+
+
+def test_parallel_new_sessions_are_balanced(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from collections import Counter
+    from codebuddy_proxy.session_routing import SessionRouting
+    options = [{'provider':'workbuddy', 'account_id':str(i)} for i in range(3)]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        selected = list(pool.map(lambda i: SessionRouting(tmp_path).resolve('s'+str(i), 'm', options), range(12)))
+    assert sorted(Counter(row['account_id'] for row in selected).values()) == [4,4,4]
+
+
+def test_failure_window_and_restricted_cooldown(tmp_path, monkeypatch):
+    import codebuddy_proxy.session_routing as routing
+    from codebuddy_proxy.model_failover import cooldown_details
+    from fastapi.responses import JSONResponse
+    clock=[1000.0];monkeypatch.setattr(routing.time,'time',lambda:clock[0])
+    store=routing.SessionRouting(tmp_path);target={'provider':'workbuddy','account_id':'a'}
+    for _ in range(4):store.record('m',target,'error',True)
+    clock[0]+=301
+    store.record('m',target,'error',True)
+    rows,_=store.model_status('m');assert rows[0]['failures']==1 and rows[0]['blocked_until']==0
+    delay=cooldown_details(JSONResponse({},status_code=403),{'code':'11140'},'restricted')
+    assert delay['cooldown_seconds']==86400
+    store.record('other',target,'restricted',True,cooldown=delay['cooldown_seconds'])
+    rows,_=store.model_status('other');assert rows[0]['reason']=='restricted' and rows[0]['blocked_until']==clock[0]+86400
+
+
+def test_existing_availability_database_is_migrated_without_losing_cooldown(tmp_path):
+    import sqlite3
+    from codebuddy_proxy.session_routing import SessionRouting
+    path = tmp_path / 'session-routing.sqlite3'
+    with sqlite3.connect(path) as db:
+        db.execute('CREATE TABLE availability (model TEXT NOT NULL, provider TEXT NOT NULL, account TEXT NOT NULL, failures INTEGER NOT NULL DEFAULT 0, blocked_until REAL NOT NULL DEFAULT 0, reason TEXT, PRIMARY KEY(model,provider,account))')
+        db.execute("INSERT INTO availability VALUES ('m','workbuddy','a',0,9999999999,'quota')")
+    store = SessionRouting(tmp_path)
+    with store.connect() as db:
+        assert db.execute("SELECT blocked_until,reason,failure_window_start FROM availability WHERE model='m'").fetchone() == (9999999999, 'quota', 0)
+
+
+def test_session_switch_budget_expires(tmp_path, monkeypatch):
+    import codebuddy_proxy.session_routing as routing
+    clock=[1000.0];monkeypatch.setattr(routing.time,'time',lambda:clock[0])
+    store=routing.SessionRouting(tmp_path)
+    opts=[{'provider':'workbuddy','account_id':str(i)} for i in range(5)]
+    target=store.resolve('s','m',opts)
+    for _ in range(3):
+        store.record('m',target,'quota',True,cooldown=3600)
+        target=store.resolve('s','m',opts)
+    store.record('m',target,'quota',True,cooldown=3600)
+    with pytest.raises(routing.SessionRoutingError,match='切换过于频繁'):
+        store.resolve('s','m',opts)
+    clock[0]+=61
+    assert store.resolve('s','m',opts)==opts[4]
 
 
 def test_preflight_stream_never_retries_after_content():
@@ -778,14 +848,14 @@ def test_exhausted_candidates_report_switch_attempts_and_real_last_error(tmp_pat
         finally:proxy._request_state.reset(token)
         assert response.status_code==429
         result=json.loads(response.body)
-        assert result['error']['code']=='14018' and result['error']['request_id']=='real-request'
-        assert '已尝试 4 个账号' in result['error']['message'] and '额度已用尽' in result['error']['message']
-        assert result['routing']['attempted_count']==4 and result['routing']['candidate_count']==9
-        assert result['routing']['reason']=='no_remaining_candidate' and result['routing']['upstream_error']['message']=='额度已用尽'
+        assert result['error']['code']=='4008'
+        assert '已尝试 3 个账号' in result['error']['message'] and '尝试上限' in result['error']['message']
+        assert result['routing']['attempted_count']==3 and result['routing']['candidate_count']==9
+        assert result['routing']['reason']=='attempt_budget' and result['routing']['upstream_error']['message']=='Your requests have exceeded the quota.'
     asyncio.run(run())
-    assert calls==[trae[0],trae[2],trae[3],wb[0]]
+    assert calls==[trae[0],trae[2],trae[3]]
     unavailable=next(e for e in events if e['event']=='model_route_unavailable')
-    assert unavailable['attempted_count']==4 and unavailable['candidate_count']==9
+    assert unavailable['attempted_count']==3 and unavailable['candidate_count']==9
 
 
 def test_route_does_not_replay_stream_after_content(tmp_path, monkeypatch):

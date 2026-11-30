@@ -107,3 +107,20 @@ def test_missing_catalog_is_unconfirmed_and_remote_requests_are_rejected(tmp_pat
         assert calls==[]
     with TestClient(app,base_url='http://localhost',client=('192.168.1.2',1)) as client:
         assert client.get('/admin/api/model-routing/cooldowns',params={'model':'m'}).status_code==403
+
+
+def test_provider_circuit_is_visible_in_cooldown_details(tmp_path, monkeypatch):
+    import codebuddy_proxy.cooldown_status as status
+    from codebuddy_proxy.provider_health import ProviderHealth
+    app, manager, options, _, _ = fixture(tmp_path, monkeypatch)
+    health = ProviderHealth(clock=lambda: 1000)
+    monkeypatch.setattr(status, 'provider_health', health)
+    ModelRouting(tmp_path).set_auto_switch('m', True)
+    for account in ('a', 'b', 'c'):
+        health.record(tmp_path, 'm', 'workbuddy', account)
+    catalog = {'root':str(tmp_path), 'models':{'m':options}, 'at':1, 'failed':0}
+    rows = asyncio.run(status.model_cooldowns(manager, 'm', catalog))['accounts']
+    workbuddy = next(row for row in rows if row['provider'] == 'workbuddy' and row['account_id'] == 'cold')
+    trae = next(row for row in rows if row['provider'] == 'trae')
+    assert workbuddy['cooling'] and workbuddy['sources'][0]['source'] == 'provider'
+    assert trae['can_attempt']

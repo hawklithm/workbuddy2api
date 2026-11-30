@@ -7,6 +7,7 @@ from codebuddy_proxy.model_routing import ModelRouting, failover_state, get_loom
 from codebuddy_proxy.provider_policies import ProviderPolicies, runtime
 from codebuddy_proxy.routing_diagnostics import safe_text
 from codebuddy_proxy.session_routing import SessionRouting
+from codebuddy_proxy.provider_health import provider_health
 
 
 async def model_cooldowns(manager, model, catalog):
@@ -54,7 +55,11 @@ async def model_cooldowns(manager, model, catalog):
     now = time.time()
     accounts = []
     for pair in sorted(pairs,key=lambda p:(ranks.get(p,len(ranks)),p)):
-        rows = sources.get(pair,[])
+        rows = list(sources.get(pair,[]))
+        provider_delay = provider_health.remaining(root, model, pair[0]) if auto_switch else 0
+        if provider_delay:
+            rows.append({'blocked_until':now + provider_delay, 'failures':0, 'reason':'errors',
+                         'rule_id':None, 'probing':False, 'source':'provider', 'enabled':True})
         for row in rows:
             row['remaining_seconds'] = max(0,math.ceil((row['blocked_until'] or 0)-now))
             row['active'] = row['enabled'] and (row['remaining_seconds']>0 or bool(row['probing']))

@@ -1290,6 +1290,20 @@ async def _route_model_chat(body, protocol, original=None):
     if root is None:
         return await forward_chat(body, protocol, original=original)
     from codebuddy_proxy.provider_policies import ProviderPolicies, PolicyRunner, PolicyError, fetch_balance
+    from codebuddy_proxy.provider_health import provider_health
+    from codebuddy_proxy.routing_limits import MAX_REQUEST_ACCOUNTS
+
+    def healthy_candidates(options):
+        blocked = {item['provider']: provider_health.remaining(root, name, item['provider']) for item in options}
+        blocked = {provider: delay for provider, delay in blocked.items() if delay > 0}
+        if not blocked:
+            return options
+        usable = [item for item in options if item['provider'] not in blocked]
+        trace.emit('provider_circuit_filter', providers=list(blocked), candidate_count=len(options),
+                   remaining_seconds=max(blocked.values()), usable_count=len(usable))
+        if options and not usable:
+            raise HTTPException(503, '模型供应商暂时不可用，请稍后重试')
+        return usable
     try:
         policy_runner = PolicyRunner(root,ProviderPolicies(root).read(),lambda target: fetch_balance(manager,target))
     except PolicyError as exc:
@@ -1313,6 +1327,8 @@ async def _route_model_chat(body, protocol, original=None):
             session = session_key(original if isinstance(original, dict) else body, getattr(state, 'inbound_headers', {}))
             all_candidates, failed = await list_candidates(app, manager, **({'mappings': mappings} if mappings else {}))
             options = all_candidates.get(name, [])
+            if auto_switch:
+                options = healthy_candidates(options)
             switch_priority = routing.order_candidates(name, options, configured_target) if auto_switch else None
             known = {('workbuddy', item['id']) for item in manager.store.list_accounts()} if failed else None
             trae_accounts = getattr(manager, 'trae_accounts', None)
@@ -1330,6 +1346,8 @@ async def _route_model_chat(body, protocol, original=None):
             session_routes = SessionRouting(root, event_logger=trace.emit)
             target = await asyncio.to_thread(session_routes.resolve, session, name, options, bool(failed), known,
                                              switch_order=switch_priority)
+        except HTTPException:
+            raise
         except SessionRoutingError as exc:
             raise HTTPException(409, str(exc)) from None
         except Exception:
@@ -1357,7 +1375,7 @@ async def _route_model_chat(body, protocol, original=None):
     if auto_switch and not auto_assign:
         try:
             all_candidates, _ = await list_candidates(app, manager, **({'mappings': mappings} if mappings else {}))
-            options = routing.order_candidates(name, all_candidates.get(name, []), initial)
+            options = routing.order_candidates(name, healthy_candidates(all_candidates.get(name, [])), initial)
             target = failover_state.choose(root, name, initial, options)
             if options:
                 available = failover_state.available(root, name, initial, options)
@@ -1404,6 +1422,8 @@ async def _route_model_chat(body, protocol, original=None):
         def record_outcome(outcome, cooldown=None):
             if outcome == 'policy_handled':
                 return
+            if outcome == 'temporary' and cooldown is None:
+                outcome = 'error'
             try:
                 from codebuddy_proxy.model_mappings import provider_scope
                 scope = provider_scope(target['provider'], candidate.get('backend') if candidate else None)
@@ -1437,12 +1457,17 @@ async def _route_model_chat(body, protocol, original=None):
             if exc.status_code == 401:
                 outcome = 'auth'
             elif exc.status_code == 429 and outcome == 'error':
-                outcome = 'quota'
+                outcome = 'temporary'
             attempt_trace.emit('model_route_response', stage='http_exception', http_status=exc.status_code,
                                outcome=outcome, gateway_reason=safe_text(exc.detail), **error_fields(exc.detail))
-            if not auto_switch or outcome not in ('quota', 'auth'):
+            if exc.status_code >= 500 and outcome == 'error':
+                opened = provider_health.record(root, name, target['provider'], account_id, category=str(exc.status_code))
+                if opened:
+                    attempt_trace.emit('provider_circuit_opened', cooldown_seconds=opened,
+                                       reason='distinct_account_upstream_failures')
+            if not auto_switch or outcome not in ('quota', 'quota_window', 'auth', 'restricted'):
                 if (auto_switch or auto_assign) and (exc.status_code in (401, 403, 429) or exc.status_code >= 500):
-                    record_outcome(outcome)
+                    record_outcome('error' if outcome == 'temporary' else outcome)
                 raise
             response = JSONResponse({'error': detail}, status_code=exc.status_code, headers=exc.headers)
             if normalized_failure is not None:
@@ -1470,15 +1495,31 @@ async def _route_model_chat(body, protocol, original=None):
             if response.status_code == 401:
                 outcome = 'auth'
             elif response.status_code == 429 and outcome == 'error':
-                outcome = 'quota'
+                outcome = 'temporary'
+            if response.status_code >= 500 and outcome == 'error':
+                opened = provider_health.record(root, name, target['provider'], account_id, category=str(response.status_code))
+                if opened:
+                    attempt_trace.emit('provider_circuit_opened', cooldown_seconds=opened,
+                                       reason='distinct_account_upstream_failures')
 
-        if auto_switch and outcome in ('quota', 'auth', 'temporary'):
+        if auto_switch and outcome == 'temporary' and not hasattr(response, 'policy_switch_outcome'):
+            attempt_trace.emit('model_route_retry_decision', outcome=outcome, action='retain_binding',
+                               reason='temporary_failure_without_explicit_switch_policy')
+            record_outcome('error')
+            return response
+
+        if auto_switch and outcome in ('quota', 'quota_window', 'auth', 'restricted', 'temporary'):
             from codebuddy_proxy.model_failover import cooldown_details
             cooldown_info = ({'cooldown_seconds':response.policy_cooldown,'cooldown_source':'provider_policy'}
                              if hasattr(response,'policy_cooldown') else cooldown_details(response, error, outcome))
             attempt_trace.emit('model_route_retry_decision', outcome=outcome,
                                http_status=response.status_code, **error_fields(error), **cooldown_info)
             record_outcome(outcome, cooldown_info['cooldown_seconds'])
+            if len(attempted) >= MAX_REQUEST_ACCOUNTS:
+                attempt_trace.emit('model_route_unavailable', reason='attempt_budget', outcome=outcome,
+                                   attempted_count=len(attempted), candidate_count=len(options))
+                from codebuddy_proxy.model_failover import no_candidate_response
+                return no_candidate_response(response,len(attempted),len(options),'本次请求已达到账号尝试上限',reason_code='attempt_budget')
             next_target = None
             unavailable_reason = '候选账号已尝试或处于冷却中'
             if auto_assign:

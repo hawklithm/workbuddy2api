@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
 import json
 import math
+import random
 from pathlib import Path
 import re
 import time
@@ -172,7 +173,11 @@ class Failure:
 
 def confirmed_kind(provider, failure):
     kind, text = (failure.error_type or '').lower(), failure.message.lower()
-    if failure.status == 401 or (provider == 'workbuddy' and failure.code == '11140') or kind == 'authentication_error':
+    if provider == 'workbuddy' and failure.code == '11140':
+        return 'restricted'
+    if provider == 'workbuddy' and failure.code == '6004':
+        return 'quota_window'
+    if failure.status == 401 or kind == 'authentication_error':
         return 'auth'
     if ((provider == 'trae' and failure.code == '4008') or (provider == 'workbuddy' and failure.code == '14018') or kind == 'insufficient_quota'
             or any(word in text for word in ('余额不足','积分不足','额度耗尽','额度已用完','额度已用尽','usage quota exhausted','credits exhausted','insufficient balance'))):
@@ -333,7 +338,7 @@ class PolicyRunner:
                 rule = blocked.policy_rule
                 switch = rule['on_exhausted']=='switch' and allow_switch and blocked.policy_can_switch
                 if switch:
-                    blocked.policy_switch_outcome = 'quota' if rule['kind'] in ('quota','quota_window') else 'auth' if rule['kind']=='auth' else 'temporary'
+                    blocked.policy_switch_outcome = rule['kind'] if rule['kind'] in ('quota','quota_window','auth') else 'temporary'
                 else:
                     blocked.policy_terminal = True
                 trace.emit('provider_policy_throttled',rule_id=rule['id'],business_kind=rule['kind'],policy_revision=self.document['revision'],
@@ -368,7 +373,8 @@ class PolicyRunner:
                            check_balance=rule['check_balance'],retry_settings=rule['retry'],on_exhausted=rule['on_exhausted'])
                 settings = rule['retry']
                 hint = failure.delay_hint() if settings['respect_retry_after'] else None
-                delay = max(settings['interval_seconds'],hint or 0)
+                backoff = settings['interval_seconds'] * (2 ** retries) * random.uniform(1.0, 1.2)
+                delay = max(backoff, hint or 0)
                 self.runtime.block(key,failure,delay,rule)
                 lease = self.runtime.gates[key]
                 lease['probe'] = True
@@ -381,7 +387,7 @@ class PolicyRunner:
                     lease['until'] = deadline
                     trace.emit('provider_policy_retry',rule_id=rule['id'],policy_revision=self.document['revision'],
                                retry=retries+1,max_retries=settings['max_retries'],delay_seconds=delay,
-                               delay_source='retry_after' if hint is not None and hint>=settings['interval_seconds'] else 'configured')
+                               delay_source='retry_after' if hint is not None and hint>=backoff else 'backoff')
                     await self.sleep(delay)
                     while self.runtime.clock() < deadline:
                         await self.sleep(max(.001,deadline-self.runtime.clock()))
@@ -401,7 +407,7 @@ class PolicyRunner:
                 self.runtime.block(key,failure,cooldown,rule,exhausted=True)
                 result = failure.response(cooldown)
                 if switch:
-                    result.policy_switch_outcome = 'quota' if rule['kind']=='quota_window' else rule['kind'] if rule['kind'] in ('quota','auth') else 'temporary'
+                    result.policy_switch_outcome = rule['kind'] if rule['kind'] in ('quota','quota_window','auth') else 'temporary'
                     result.policy_cooldown = cooldown
                 else:
                     result.policy_terminal = True
@@ -423,5 +429,5 @@ class PolicyRunner:
         trace.emit('provider_policy_finished',rule_id=rule['id'],policy_revision=self.document['revision'],
                    business_kind=rule['kind'],action='stream_error_no_replay',retries=0,cooldown_seconds=delay)
         if rule['on_exhausted']=='switch' and allow_switch:
-            mark_unavailable('quota' if rule['kind'] in ('quota','quota_window') else 'auth' if rule['kind']=='auth' else 'temporary',delay)
+            mark_unavailable(rule['kind'] if rule['kind'] in ('quota','quota_window','auth') else 'temporary',delay)
         return 'policy_handled'

@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 
 from codebuddy_proxy.session_context import SESSION_HEADERS, text
+from codebuddy_proxy.routing_limits import ERROR_THRESHOLD, ERROR_WINDOW_SECONDS, MAX_SESSION_SWITCHES, SWITCH_WINDOW_SECONDS
 
 INACTIVE_BINDING_SECONDS = 30 * 24 * 3600
 
@@ -44,7 +45,16 @@ class SessionRouting:
         db.execute('PRAGMA busy_timeout=10000')
         db.execute('CREATE TABLE IF NOT EXISTS bindings (session TEXT NOT NULL, model TEXT NOT NULL, provider TEXT NOT NULL, account TEXT NOT NULL, updated REAL NOT NULL, PRIMARY KEY(session,model))')
         db.execute('CREATE TABLE IF NOT EXISTS availability (model TEXT NOT NULL, provider TEXT NOT NULL, account TEXT NOT NULL, failures INTEGER NOT NULL DEFAULT 0, blocked_until REAL NOT NULL DEFAULT 0, reason TEXT, PRIMARY KEY(model,provider,account))')
+        columns = {row[1] for row in db.execute('PRAGMA table_info(availability)')}
+        if 'failure_window_start' not in columns:
+            try:
+                db.execute('ALTER TABLE availability ADD COLUMN failure_window_start REAL NOT NULL DEFAULT 0')
+            except sqlite3.OperationalError as exc:
+                if 'duplicate column name' not in str(exc).lower():
+                    db.close()
+                    raise
         db.execute('CREATE TABLE IF NOT EXISTS assignment_exclusions (model TEXT NOT NULL, provider TEXT NOT NULL, account TEXT NOT NULL, PRIMARY KEY(model,provider,account))')
+        db.execute('CREATE TABLE IF NOT EXISTS switch_events (session TEXT NOT NULL, model TEXT NOT NULL, changed REAL NOT NULL)')
         return db
 
     def resolve(self, session, model, options, catalog_incomplete=False, known_accounts=None, attempted=None, switch_order=None):
@@ -83,18 +93,26 @@ class SessionRouting:
                         raise SessionRoutingError('该模型没有可用的候选账号：允许使用的账号均在冷却中，请稍后重试')
                 raise SessionRoutingError('该模型没有可用的候选账号')
             loads = {(p, a): count for p, a, count in db.execute('SELECT provider,account,COUNT(*) FROM bindings WHERE model=? GROUP BY provider,account', (model,))}
-            if row and switch_order is not None:
-                ranks = {(item['provider'], item['account_id']): i for i, item in enumerate(switch_order)}
-                provider, account = min(candidates, key=lambda pair: (ranks.get(pair, len(ranks)), pair))
-            else:
-                provider, account = min(candidates, key=lambda pair: (loads.get(pair, 0), pair[0] != 'workbuddy', pair))
+            db.execute('DELETE FROM switch_events WHERE changed<?', (now - SWITCH_WINDOW_SECONDS,))
+            if row:
+                switches = db.execute('SELECT COUNT(*) FROM switch_events WHERE session=? AND model=?', (session, model)).fetchone()[0]
+                if switches >= MAX_SESSION_SWITCHES:
+                    db.commit()
+                    self.log_event('session_assignment_failed', session_hash=session, model=model,
+                                   reason='switch_budget', switches=switches, window_seconds=SWITCH_WINDOW_SECONDS)
+                    raise SessionRoutingError('会话账号切换过于频繁，请稍后重试')
+            ranks = {(item['provider'], item['account_id']): i for i, item in enumerate(switch_order or ())}
+            provider, account = min(candidates, key=lambda pair: (loads.get(pair, 0), ranks.get(pair, len(ranks)), pair[0] != 'workbuddy', pair))
             db.execute('INSERT INTO bindings(session,model,provider,account,updated) VALUES(?,?,?,?,?) ON CONFLICT(session,model) DO UPDATE SET provider=excluded.provider,account=excluded.account,updated=excluded.updated', (session, model, provider, account, now))
+            if row:
+                db.execute('INSERT INTO switch_events(session,model,changed) VALUES(?,?,?)', (session, model, now))
             db.commit()
             reason = ('initial' if not row else 'blocked' if row in blocked else
                       'excluded' if row in excluded else 'not_eligible')
             self.log_event('session_binding_changed', session_hash=session, model=model, reason=reason,
                            previous_provider=row[0] if row else None, previous_account_id=row[1] if row else None,
                            provider=provider, account_id=account, candidate_count=len(candidates),
+                           selected_load=loads.get((provider, account), 0), selection_basis='least_bindings',
                            previous_blocked_until=blocked_details[row][0] if row in blocked else None,
                            previous_block_reason=blocked_details[row][1] if row in blocked else None)
             return {'provider': provider, 'account_id': account}
@@ -106,28 +124,30 @@ class SessionRouting:
         db = self.connect()
         try:
             db.execute('BEGIN IMMEDIATE')
-            row = db.execute('SELECT failures,blocked_until FROM availability WHERE model=? AND provider=? AND account=?', (model, provider, account)).fetchone()
-            failures, until = row or (0, 0)
+            row = db.execute('SELECT failures,blocked_until,failure_window_start FROM availability WHERE model=? AND provider=? AND account=?', (model, provider, account)).fetchone()
+            failures, until, window_start = row or (0, 0, 0)
             if until > now:
                 db.commit()
                 return
             if until:
-                failures, until = 0, 0
+                failures, until, window_start = 0, 0, 0
             if outcome == 'success':
-                failures, until, reason = 0, 0, None
-            elif outcome == 'quota':
-                failures, until, reason = 0, now + (cooldown if cooldown is not None else 3600), 'quota'
-            elif outcome == 'auth' and switch_errors:
-                failures, until, reason = 0, now + (cooldown if cooldown is not None else 300), 'auth'
+                failures, until, reason, window_start = 0, 0, None, 0
+            elif outcome in ('quota', 'quota_window'):
+                failures, until, reason = 0, now + (cooldown if cooldown is not None else 3600), outcome
+            elif outcome in ('auth', 'restricted') and switch_errors:
+                failures, until, reason = 0, now + (cooldown if cooldown is not None else (86400 if outcome == 'restricted' else 300)), outcome
             elif outcome == 'temporary' and switch_errors:
                 failures, until, reason = 0, now + (cooldown if cooldown is not None else 10), 'temporary'
             elif outcome == 'error' and switch_errors:
+                if not failures or now - window_start > ERROR_WINDOW_SECONDS:
+                    failures, window_start = 0, now
                 failures += 1
-                until, reason = (now + 60, 'errors') if failures >= 5 else (0, None)
+                until, reason = (now + 60, 'errors') if failures >= ERROR_THRESHOLD else (0, None)
             else:
                 db.commit()
                 return
-            db.execute('INSERT INTO availability(model,provider,account,failures,blocked_until,reason) VALUES(?,?,?,?,?,?) ON CONFLICT(model,provider,account) DO UPDATE SET failures=excluded.failures,blocked_until=excluded.blocked_until,reason=excluded.reason', (model, provider, account, failures, until, reason))
+            db.execute('INSERT INTO availability(model,provider,account,failures,blocked_until,reason,failure_window_start) VALUES(?,?,?,?,?,?,?) ON CONFLICT(model,provider,account) DO UPDATE SET failures=excluded.failures,blocked_until=excluded.blocked_until,reason=excluded.reason,failure_window_start=excluded.failure_window_start', (model, provider, account, failures, until, reason, window_start))
             db.commit()
             if outcome != 'success':
                 self.log_event('session_account_outcome', session_hash=session, model=model,
@@ -152,6 +172,7 @@ class SessionRouting:
     def clear_bindings(self, model):
         db = self.connect()
         try:
+            db.execute('DELETE FROM switch_events WHERE model=?', (model,))
             db.execute('DELETE FROM bindings WHERE model=?', (model,))
         finally:
             db.close()
@@ -164,6 +185,7 @@ class SessionRouting:
             db.execute('BEGIN IMMEDIATE')
             for model in models:
                 for account in accounts:
+                    db.execute('DELETE FROM switch_events WHERE model=? AND session IN (SELECT session FROM bindings WHERE model=? AND provider=? AND account=?)', (model, model, provider, account))
                     db.execute('DELETE FROM bindings WHERE model=? AND provider=? AND account=?', (model, provider, account))
                     db.execute('DELETE FROM availability WHERE model=? AND provider=? AND account=?', (model, provider, account))
             db.commit()

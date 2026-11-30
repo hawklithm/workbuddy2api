@@ -171,7 +171,7 @@ class FailoverState:
         with self.lock:
             state = self.models.get(key)
             if state is None or state['initial'] != initial_pair:
-                state = {'initial': initial_pair, 'current': initial_pair, 'failed': {}, 'counts': {}, 'reasons':{}}
+                state = {'initial': initial_pair, 'current': initial_pair, 'failed': {}, 'counts': {}, 'reasons':{}, 'error_window_start': {}}
                 self.models[key] = state
             now = time.time()
             for pair, until in state['failed'].items():
@@ -195,14 +195,23 @@ class FailoverState:
                 return {'state_update_applied': False, 'state_update_reason': 'selection_changed'}
             if outcome == 'success':
                 state['counts'][pair] = 0
+                state.setdefault('error_window_start', {}).pop(pair, None)
                 return {'state_update_applied': True, 'failures': 0}
-            if outcome not in ('quota', 'auth', 'error', 'temporary'):
+            if outcome not in ('quota', 'quota_window', 'auth', 'restricted', 'error', 'temporary'):
                 return {'state_update_applied': False, 'state_update_reason': 'unhandled_outcome'}
+            if outcome == 'error':
+                from codebuddy_proxy.routing_limits import ERROR_WINDOW_SECONDS
+                window = state.setdefault('error_window_start', {})
+                now = time.time()
+                if pair not in window or now - window[pair] > ERROR_WINDOW_SECONDS:
+                    state['counts'][pair] = 0
+                    window[pair] = now
             state['counts'][pair] = state['counts'].get(pair, 0) + 1
             state.setdefault('reasons',{})[pair] = 'errors' if outcome=='error' else outcome
-            if outcome == 'error' and state['counts'][pair] < 5:
+            from codebuddy_proxy.routing_limits import ERROR_THRESHOLD
+            if outcome == 'error' and state['counts'][pair] < ERROR_THRESHOLD:
                 return {'state_update_applied': True, 'failures': state['counts'][pair], 'blocked_until': None}
-            delay = cooldown if cooldown is not None else 3600 if outcome == 'quota' else 300 if outcome == 'auth' else 10 if outcome == 'temporary' else 60
+            delay = cooldown if cooldown is not None else 3600 if outcome in ('quota', 'quota_window') else 86400 if outcome == 'restricted' else 300 if outcome == 'auth' else 10 if outcome == 'temporary' else 60
             state['failed'][pair] = time.time() + delay
             for option in options:
                 candidate = self.pair(option)
@@ -248,6 +257,7 @@ class FailoverState:
                 for pair in pairs:
                     state['failed'].pop(pair, None)
                     state['counts'].pop(pair, None)
+                    state.setdefault('error_window_start', {}).pop(pair, None)
                     state.get('reasons',{}).pop(pair,None)
 
     def available(self, root, model, initial, options, attempted=()):

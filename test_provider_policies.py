@@ -82,7 +82,7 @@ def test_bounded_retries_balance_unknown_or_zero_never_mean_exhaustion(tmp_path,
         target={'provider':'loomy','account_id':'a'}
         response=await runner.run(send,target,'m',trace,True)
         assert response.status_code==429 and response.policy_terminal
-        assert len(calls)==4 and len(probes)==1 and now[0]==3
+        assert len(calls)==4 and len(probes)==1 and 7 <= now[0] <= 8.4
         assert events[-1]['action']=='return_error' and events[-1]['cooldown_seconds']==10
         facts=next(e for e in events if e['event']=='provider_policy_balance')
         assert facts['status']==('unknown' if remaining is None else 'positive' if remaining else 'zero')
