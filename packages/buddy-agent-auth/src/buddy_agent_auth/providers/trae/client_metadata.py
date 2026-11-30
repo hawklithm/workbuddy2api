@@ -59,6 +59,21 @@ def client_version(fallback: str = "3.4.4") -> str:
     return installed_version() or fallback
 
 
+def _posix_device_model() -> str:
+    """Read the DMI product name, the sysfs counterpart of SystemProductName."""
+    for path in ("/sys/class/dmi/id/product_name",
+                 "/sys/devices/virtual/dmi/id/product_name",
+                 "/proc/device-tree/model"):
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                value = handle.read().strip("\x00").strip()
+        except OSError:
+            continue
+        if value:
+            return clean_model(value)
+    return ""
+
+
 def device_model() -> str:
     """Read the actual system product name; never use the account/device name."""
     if sys.platform == "win32":
@@ -69,7 +84,7 @@ def device_model() -> str:
             return clean_model(value)
         except OSError:
             return ""
-    return ""
+    return _posix_device_model()
 
 
 def clean_model(value: str) -> str:
