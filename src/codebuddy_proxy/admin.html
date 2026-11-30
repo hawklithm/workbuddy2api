@@ -3071,8 +3071,10 @@
       let qoderAccounts = [];
       const qoderMetricsAt = new Map();
       function providerLabel(provider, backend) {
-        return ({'qoder-cn':'Qoder CN','qoder-global':'Qoder Global',loomy:'Loomy',trae:'Trae CN'})[provider]
-          || (backend === 'global' ? 'WorkBuddy Global' : 'WorkBuddy CN');
+        const labels = {'qoder-cn':'Qoder CN','qoder-global':'Qoder Global',loomy:'Loomy',trae:'Trae CN','workbuddy-global':'WorkBuddy Global'};
+        if (Object.hasOwn(labels, provider)) return labels[provider];
+        if (provider === 'workbuddy' || provider === 'workbuddy-cn') return backend === 'global' ? 'WorkBuddy Global' : 'WorkBuddy CN';
+        return provider || '';
       }
       async function refreshQoder() {
         try {
@@ -3727,7 +3729,7 @@
         for (const account of data.accounts) {
           const card = document.createElement('article'); card.className = 'cooldown-account';
           const head = document.createElement('div'); head.className = 'cooldown-account-head';
-          const provider = account.provider==='workbuddy' ? account.backend==='global' ? 'WorkBuddy Global' : 'WorkBuddy CN' : account.provider==='trae' ? 'Trae CN' : 'Loomy';
+          const provider = providerLabel(account.provider, account.backend);
           head.append(makeText('strong','',`${provider} · ${account.label}`));
           const badge = makeText('span','cooldown-badge',t(`cooldown.status.${account.status}`)); badge.setAttribute('data-state',account.status); head.append(badge); card.append(head);
           card.append(makeText('p','section-note',account.account_id));
@@ -3950,7 +3952,7 @@
           const source = account.provider.startsWith('qoder-') ? qoderAccounts.filter(a => a.provider === account.provider) : account.provider.startsWith('workbuddy') ? state.accounts : account.provider === 'trae' ? (traeAccounts || []) : (loomyAccounts || []);
           const record = source.find(item => item.id === account.account_id || item.uid === account.account_id);
           const label = record && (record.nickname || record.phone || record.uid) || (account.account_id === 'unmanaged' ? t('overview.unmanaged') : account.account_id.slice(0, 12));
-          const provider = account.provider.startsWith('workbuddy') ? (account.provider === 'workbuddy-global' || record && record.backend === 'global' ? 'WorkBuddy Global' : 'WorkBuddy CN') : account.provider === 'trae' ? 'Trae CN' : 'Loomy';
+          const provider = providerLabel(account.provider, record?.backend);
           const key = JSON.stringify([account.provider,account.account_id]);
           let entry = overviewAccountRows.get(key);
           if (!entry) {

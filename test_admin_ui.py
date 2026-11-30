@@ -317,6 +317,35 @@ function startPage(document, window, fetch, clock = Date) {
 
 async function flush() { await new Promise((resolve) => setImmediate(resolve)); }
 
+async function verifyQoderProviderLabels() {
+  const elements=makePageElements(),document=makeDocument(elements),{window}=makeWindow(makeTimers());
+  const providers=['qoder-cn','qoder-global','loomy','trae','workbuddy-global','future-provider'];
+  const rows=providers.map((provider,i)=>({provider,account_id:`id-${i}`,label:`account-${i}`,
+    upstream_model:'m',status:'ready',can_attempt:true,cooling:false,probing:false,excluded:false,sources:[],
+    requests:1,models:{m:1},started_at:100,last_output_at:100,usage_source:'upstream'}));
+  async function fetch(url) {
+    if(url.includes('/model-routing/cooldowns?'))return jsonResponse({model:'m',server_time:110,catalog_at:100,accounts:rows});
+    if(url.endsWith('/model-routing'))return jsonResponse({models:{m:[]},routes:{}});
+    if(url.endsWith('/overview'))return jsonResponse({pid:1,server_time:110,active_requests:6,active_accounts:6,excluded_nontext_parts:0,
+      tokens:{input_tokens:0,output_tokens:0},usage_sources:{upstream:0,estimated:0,mixed:0},average_output_tps:null,series:[],accounts:rows});
+    if(url.endsWith('/accounts'))return jsonResponse(snapshotFixture([]));
+    if(url.endsWith('/settings'))return jsonResponse(settingsFixture());
+    return jsonResponse({});
+  }
+  startPage(document,window,fetch);await flushMany();
+  await elements['routing-tab'].dispatch('click');await flushMany();
+  const button=walk(elements['routing-list']).find(n=>n.getAttribute('aria-label')==='m 账号冷却详情');
+  await button.dispatch('click');await flushMany();
+  const cooldown=walk(elements['cooldown-list']).map(n=>n.textContent);
+  for(const label of ['Qoder CN · account-0','Qoder Global · account-1','Loomy · account-2','Trae CN · account-3',
+    'WorkBuddy Global · account-4','future-provider · account-5']) assert.ok(cooldown.includes(label),label);
+  await elements['cooldown-close'].dispatch('click');
+  await elements['overview-tab'].dispatch('click');await flushMany();
+  const overview=walk(elements['overview-accounts']).map(n=>n.textContent);
+  for(const label of ['Qoder CN · id-0','Qoder Global · id-1','Loomy · id-2','Trae CN · id-3',
+    'WorkBuddy Global · id-4','future-provider · id-5']) assert.ok(overview.includes(label),label);
+}
+
 async function verifyCooldownDetails() {
   const elements=makePageElements(),document=makeDocument(elements),timers=makeTimers(),{window}=makeWindow(timers);
   let fail=false,pending=null,late=false,calls=0,ready=false;
@@ -1991,6 +2020,7 @@ async function verifyCatTravelControls() {
   await verifySwitchOrderPopover();
   await verifyProviderPolicies();
   await verifyCooldownDetails();
+  await verifyQoderProviderLabels();
   await verifyHistoryOverview();
   await verifyModelMappingControls();
   await verifyLoomyLoginDialog();
