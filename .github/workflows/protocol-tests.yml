@@ -27,8 +27,9 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Install dependencies
         run: |
-          python -m pip install -e "./packages/buddy-agent-auth[trae]" -e "./.ci/dailycheckin[workbuddy]"
-          python -m pip install -e ".[dev]"
+          python -m pip install -e "./packages/buddy-agent-auth[trae]" fastapi uvicorn "httpx[socks]" requests "tiktoken>=0.12,<1" pytest
+          # Development auth is intentionally below DailyCheckin's released minimum.
+          python -m pip install --no-deps -e "./.ci/dailycheckin" -e ".[dev]"
       - name: Verify protocol adapters and safe tool pairing
         run: |
           python -m pytest -q \

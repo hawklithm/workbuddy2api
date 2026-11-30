@@ -63,13 +63,10 @@ uv run --refresh-package workbuddy2api --with workbuddy2api \
 在项目根目录执行以下命令，使用当前工作区源码而不是 PyPI 中的已发布版本：
 
 ```bash
-# 从 PyPI 同步依赖，不使用本地 wheel 覆盖
-uv sync --no-sources
-
-# 如需使用仓库中的认证包源码（包括尚未发布的改动）
-uv pip install --no-deps -e packages/buddy-agent-auth
-
-# 启动本地源码，保留上面安装的认证包
+# 开发分支：使用仓库中的认证预发布版本和运行依赖
+uv venv
+uv pip install -e "packages/buddy-agent-auth[trae]" fastapi uvicorn "httpx[socks]" requests "tiktoken>=0.12,<1"
+uv pip install --no-deps "buddy-agent-checkin==0.1.3" -e .
 uv run --no-sync python -m codebuddy_proxy --desensitize
 ```
 

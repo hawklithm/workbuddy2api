@@ -23,6 +23,12 @@ jobs:
         with:
           ref: ${{ github.event.release.tag_name || inputs.tag }}
           persist-credentials: false
+          fetch-depth: 0
+
+      - name: Require a commit merged into main
+        run: |
+          git fetch origin main:refs/remotes/origin/main
+          git merge-base --is-ancestor HEAD origin/main
 
       - name: Set up Python
         uses: actions/setup-python@v6

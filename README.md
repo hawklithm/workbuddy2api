@@ -60,13 +60,10 @@ No need to manually activate the virtual environment on subsequent starts; just 
 Run the following commands from the project root to use the workspace source code instead of the published PyPI version:
 
 ```bash
-# Sync published dependencies without local wheel overrides
-uv sync --no-sources
-
-# Optional: use the authentication source in this repository
-uv pip install --no-deps -e packages/buddy-agent-auth
-
-# Start local source without replacing the editable authentication package
+# Development branch: local pre-release auth and runtime dependencies
+uv venv
+uv pip install -e "packages/buddy-agent-auth[trae]" fastapi uvicorn "httpx[socks]" requests "tiktoken>=0.12,<1"
+uv pip install --no-deps "buddy-agent-checkin==0.1.3" -e .
 uv run --no-sync python -m codebuddy_proxy --desensitize
 ```
 
