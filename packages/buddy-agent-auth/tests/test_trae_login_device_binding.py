@@ -47,6 +47,31 @@ def test_login_preallocates_once_before_registration(tmp_path, monkeypatch, hard
     assert json.loads((tmp_path / 'credentials.hardware.secret').read_text()) == asdict(hardware)
 
 
+def test_legacy_registered_device_retains_previous_uuid(tmp_path, monkeypatch, hardware):
+    from buddy_agent_auth.providers.trae import login
+    import httpx
+
+    seen = []
+    monkeypatch.setattr(Hardware, 'read', classmethod(lambda cls: hardware))
+    monkeypatch.setattr(login, 'legacy_posix_uuid', lambda: 'legacy-uuid')
+
+    class DeviceService:
+        def __init__(self, store, **kwargs):
+            self.store, self.reader = store, kwargs['hardware_reader']
+        def get_device_id(self, **kwargs):
+            seen.append(self.reader())
+            return SimpleNamespace(identity=self.store.load(), hardware=seen[-1])
+
+    with httpx.Client() as client:
+        flow = login.TraeLoginFlow(creds_file=tmp_path / 'credentials.json', http=client)
+        flow.identity.registered = True
+        flow.identity.hardware_uuid = 'legacy-uuid'
+        monkeypatch.setattr(login, 'AhaDeviceService', DeviceService)
+        flow.prepare_device()
+    assert seen[0].pc_uuid == 'legacy-uuid'
+    assert seen[0].local_device_id == 'legacy-uuid'
+
+
 def test_account_commit_binds_only_authenticated_user(tmp_path, monkeypatch, hardware):
     from buddy_agent_auth.providers.trae import login
     monkeypatch.setenv('TRAE2API_HOME', str(tmp_path / 'devices'))

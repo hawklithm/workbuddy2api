@@ -67,7 +67,7 @@ def _posix_device_model() -> str:
         try:
             with open(path, "r", encoding="utf-8") as handle:
                 value = handle.read().strip("\x00").strip()
-        except OSError:
+        except (OSError, UnicodeError):
             continue
         if value:
             return clean_model(value)

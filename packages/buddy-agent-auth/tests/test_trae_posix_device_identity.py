@@ -48,6 +48,15 @@ def test_posix_device_uuids_fall_back_to_hostname(posix):
     assert uuid.UUID(value)
 
 
+def test_invalid_dmi_uuid_falls_back_to_machine_id(posix):
+    _set_files(posix, {
+        device_hardware._POSIX_DMI_PRODUCT_UUID: "Not Present",
+        device_hardware._POSIX_MACHINE_ID: "3f2a1b4c5d6e7f8091a2b3c4d5e6f708",
+    })
+    assert device_hardware.device_uuids()[0] == "3F2A1B4C-5D6E-7F80-91A2-B3C4D5E6F708"
+    assert device_hardware.legacy_posix_uuid() != device_hardware.device_uuids()[0]
+
+
 def test_posix_disk_serial_uses_first_non_empty(posix, monkeypatch):
     posix.setattr(device_hardware.glob, "glob",
                   lambda pattern: ["/sys/block/sda/device/serial"] if "device/serial" in pattern else [])
@@ -62,10 +71,11 @@ def test_posix_disk_serial_reports_absence(posix, monkeypatch):
 
 
 def test_posix_mac_address_skips_virtual_and_multicast(posix, monkeypatch):
-    paths = ["/sys/class/net/lo/address", "/sys/class/net/eth0/address"]
+    paths = ["/sys/class/net/docker0/address", "/sys/class/net/eth0/address"]
     posix.setattr(device_hardware.glob, "glob", lambda pattern: paths)
+    posix.setattr(device_hardware.os.path, "isdir", lambda path: "/eth0/" in path.replace("\\", "/"))
     _set_files(posix, {
-        "/sys/class/net/lo/address": "00:00:00:00:00:00",
+        "/sys/class/net/docker0/address": "02:42:ac:11:00:01",
         "/sys/class/net/eth0/address": "aa:bb:cc:dd:ee:ff",
     })
     assert device_hardware.mac_address() == "AA-BB-CC-DD-EE-FF"
@@ -73,8 +83,28 @@ def test_posix_mac_address_skips_virtual_and_multicast(posix, monkeypatch):
 
 def test_posix_mac_address_rejects_multicast(posix, monkeypatch):
     posix.setattr(device_hardware.glob, "glob", lambda pattern: ["/sys/class/net/eth0/address"])
+    posix.setattr(device_hardware.os.path, "isdir", lambda path: True)
     _set_files(posix, {"/sys/class/net/eth0/address": "01:00:5e:00:00:01"})
     assert device_hardware.mac_address() == ""
+
+
+def test_posix_mac_address_rejects_invalid_hex(posix):
+    posix.setattr(device_hardware.glob, "glob", lambda pattern: ["/sys/class/net/eth0/address"])
+    posix.setattr(device_hardware.os.path, "isdir", lambda path: True)
+    _set_files(posix, {"/sys/class/net/eth0/address": "aa:xx:cc:dd:ee:ff"})
+    assert device_hardware.mac_address() == ""
+
+
+def test_posix_mac_address_without_physical_interface(posix):
+    posix.setattr(device_hardware.glob, "glob", lambda pattern: ["/sys/class/net/docker0/address"])
+    posix.setattr(device_hardware.os.path, "isdir", lambda path: False)
+    assert device_hardware.mac_address() == ""
+
+
+def test_read_text_invalid_utf8_is_unavailable(tmp_path):
+    path = tmp_path / "bad"
+    path.write_bytes(b"\xff")
+    assert device_hardware._read_text(str(path)) == ""
 
 
 def test_posix_cpu_brand_reads_proc_cpuinfo(posix):
@@ -145,3 +175,33 @@ def test_posix_device_model_reports_absence(monkeypatch):
     monkeypatch.setattr(client_metadata.sys, "platform", "linux")
     monkeypatch.setattr("builtins.open", fake_open)
     assert client_metadata.device_model() == ""
+
+
+def test_posix_device_model_skips_invalid_utf8(monkeypatch, tmp_path):
+    from buddy_agent_auth.providers.trae import client_metadata
+
+    bad = tmp_path / "bad"
+    good = tmp_path / "good"
+    bad.write_bytes(b"\xff")
+    good.write_text("Valid model", encoding="utf-8")
+    real_open = open
+
+    def fake_open(path, *args, **kwargs):
+        if path == "/sys/class/dmi/id/product_name":
+            return real_open(bad, *args, **kwargs)
+        if path == "/sys/devices/virtual/dmi/id/product_name":
+            return real_open(good, *args, **kwargs)
+        raise OSError(path)
+
+    monkeypatch.setattr("builtins.open", fake_open)
+    assert client_metadata._posix_device_model() == "Valid model"
+
+
+def test_existing_account_profile_survives_hardware_change(posix, tmp_path):
+    posix.setenv("TRAE2API_HOME", str(tmp_path))
+    _set_files(posix, {device_hardware._POSIX_MACHINE_ID: "3f2a1b4c5d6e7f8091a2b3c4d5e6f708"})
+    posix.setattr(device_hardware.glob, "glob", lambda pattern: [])
+    original = device_hardware.Hardware.for_account("test-account")
+    posix.setattr(device_hardware.Hardware, "allocate", classmethod(lambda cls: pytest.fail("profile regenerated")))
+    posix.setattr(device_hardware, "_baseline", None)
+    assert device_hardware.Hardware.for_account("test-account") == original

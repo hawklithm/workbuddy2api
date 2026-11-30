@@ -33,6 +33,7 @@ jobs:
       - name: Verify protocol adapters and safe tool pairing
         run: |
           python -m pytest -q \
+            packages/buddy-agent-auth/tests \
             test_qoder_provider.py \
             test_qoder_integration.py \
             test_qoder_responses_compat.py \
