@@ -740,6 +740,8 @@
           "dumate.linked": "已关联",
           "dumate.success": "DuMate 账号关联成功。",
           "dumate.delete": "确定删除这个 DuMate 账号？",
+          "dumate.auto": "自动签到",
+          "dumate.statusUnknown": "签到状态未知",
           "qoder.keepalive": "令牌保活",
           "qoder.logs": "运行记录",
           "qoder.noLogs": "暂无运行记录",
@@ -782,6 +784,7 @@
           "cooldown.status.ready": "可尝试", "cooldown.status.cooling": "冷却中", "cooldown.status.retrying": "重试或恢复探测中", "cooldown.status.excluded": "已排除", "cooldown.status.unconfirmed": "未确认提供此模型", "cooldown.status.unavailable": "账号已不可用",
           "cooldown.source.session": "会话分配", "cooldown.source.model": "模型故障切换", "cooldown.source.policy": "供应商异常策略",
           "cooldown.source.provider": "供应商故障保护", "cooldown.reason.quota": "额度耗尽", "cooldown.reason.quota_window": "使用频率窗口受限", "cooldown.reason.auth": "认证异常", "cooldown.reason.restricted": "账号受限，请检查", "cooldown.reason.errors": "连续异常", "cooldown.reason.temporary": "临时异常", "cooldown.reason.rate_limit": "临时限流", "cooldown.reason.busy": "上游繁忙", "cooldown.reason.error": "上游异常", "cooldown.reason.unknown": "未记录原因",
+          "cooldown.history": "历史记录（当前不生效）", "cooldown.clearQuota": "额度已补充，解除额度冷却", "cooldown.clearQuotaHelp": "只解除这个账号和模型的额度冷却；不会验证上游额度，也不会解除限流或其他冷却。",
           "cooldown.until": "冷却至 {time} · 剩余 {seconds} 秒", "cooldown.expired": "最近冷却至 {time}（已到期）", "cooldown.inactive": "当前路由模式不采用此记录", "cooldown.failures": "连续失败 {count} 次", "cooldown.rule": "规则 {id}",
           "cooldown.excluded": "已从该模型的会话分配中排除。", "cooldown.exclusionInactive": "保存有排除设置；当前未启用会话自动分配，此设置不参与本次判断。", "cooldown.clear": "没有生效中的冷却记录。", "cooldown.upstreamModel": "上游模型：{model}",
           "mapping.title": "厂商模型名称映射",
@@ -1210,6 +1213,8 @@
           "dumate.linked": "Linked",
           "dumate.success": "DuMate account linked.",
           "dumate.delete": "Delete this DuMate account?",
+          "dumate.auto": "Automatic check-in",
+          "dumate.statusUnknown": "Check-in status unknown",
           "qoder.keepalive": "Token keepalive",
           "qoder.logs": "Activity log",
           "qoder.noLogs": "No activity yet",
@@ -1252,6 +1257,7 @@
           "cooldown.status.ready": "Ready to try", "cooldown.status.cooling": "Cooling", "cooldown.status.retrying": "Retry or recovery probe", "cooldown.status.excluded": "Excluded", "cooldown.status.unconfirmed": "Model not confirmed", "cooldown.status.unavailable": "Account unavailable",
           "cooldown.source.session": "Session routing", "cooldown.source.model": "Model failover", "cooldown.source.policy": "Provider error policy",
           "cooldown.source.provider": "Provider circuit breaker", "cooldown.reason.quota": "Quota exhausted", "cooldown.reason.quota_window": "Usage window limited", "cooldown.reason.auth": "Authentication error", "cooldown.reason.restricted": "Account restricted; check account", "cooldown.reason.errors": "Consecutive errors", "cooldown.reason.temporary": "Temporary error", "cooldown.reason.rate_limit": "Temporary rate limit", "cooldown.reason.busy": "Upstream busy", "cooldown.reason.error": "Upstream error", "cooldown.reason.unknown": "No reason recorded",
+          "cooldown.history": "Historical record (not active)", "cooldown.clearQuota": "Quota replenished: clear quota cooldown", "cooldown.clearQuotaHelp": "Clear only this account and model's quota cooldown. This does not verify quota or clear rate limits and other cooldowns.",
           "cooldown.until": "Until {time} · {seconds}s remaining", "cooldown.expired": "Last cooldown ended {time}", "cooldown.inactive": "Not used in the current routing mode", "cooldown.failures": "{count} consecutive failures", "cooldown.rule": "Rule {id}",
           "cooldown.excluded": "Excluded from this model's session allocation.", "cooldown.exclusionInactive": "An exclusion is saved, but session allocation is off, so it does not apply.", "cooldown.clear": "No effective cooldown recorded.", "cooldown.upstreamModel": "Upstream model: {model}",
           "mapping.title": "Provider model name mappings",
@@ -2242,7 +2248,7 @@
       const creditViews = new Map();
       function renderProviderCredits(provider, account) {
         const key = `${provider}:${account.id}`;
-        if (!creditViews.has(key)) creditViews.set(key, {loading: false, data: null, error: null});
+        if (!creditViews.has(key)) creditViews.set(key, {loading: false, data: provider === 'dumate' ? account.credits || null : null, error: null});
         const view = creditViews.get(key);
         const panel = document.createElement("div");
         panel.className = "model-panel";
@@ -2250,9 +2256,9 @@
           view.loading = true; view.error = null;
           if (provider === "workbuddy") renderAccounts(); else if (provider === "trae") renderTrae(); else if (provider.startsWith("qoder-")) void refreshQoder(); else if (provider === "dumate") renderDumate(); else renderLoomy();
           try {
-            const prefix = provider === "workbuddy" ? "/accounts" : provider === "trae" ? "/trae/accounts" : "/loomy/accounts";
+            const prefix = provider === "workbuddy" ? "/accounts" : provider === "trae" ? "/trae/accounts" : provider === "dumate" ? "/dumate/accounts" : "/loomy/accounts";
             const data = await request(`${prefix}/${encodeURIComponent(account.id)}/credits`);
-            if (!data || typeof data.remaining !== "number" || !Array.isArray(data.packages)) throw new Error("invalid balance");
+            if (!data || !Array.isArray(data.packages) || !(typeof data.remaining === "number" || (provider === "dumate" && data.remaining === null && data.partial === true))) throw new Error("invalid balance");
             view.data = data;
           } catch (error) {
             view.data = null;
@@ -2265,9 +2271,12 @@
         button.disabled = view.loading;
         panel.append(button);
         if (view.loading || view.error || view.data) {
-          const status = makeText("p", "model-panel-status", view.loading ? t("credits.loading") : view.error ? t(view.error) : t("credits.remaining", {amount: view.data.remaining}) + (view.data.partial ? ` · ${t("credits.partial")}` : ""));
+          const status = makeText("p", "model-panel-status", view.loading ? t("credits.loading") : view.error ? t(view.error) : (view.data.remaining === null ? t("credits.unknown") : t("credits.remaining", {amount: view.data.remaining})) + (view.data.partial ? ` · ${t("credits.partial")}` : ""));
           status.setAttribute("role", "status");
           panel.append(status);
+          if (provider === 'dumate' && !view.loading && !view.error && typeof view.data?.checked_at === 'number') {
+            panel.append(makeText('p', 'model-panel-status', `${t('qoder.queried')} ${new Date(view.data.checked_at * 1000).toLocaleString()}`));
+          }
         }
         if (view.data && view.data.packages.length) {
           const list = document.createElement("ul"); list.className = "provider-model-list";
@@ -2276,7 +2285,8 @@
                 (typeof item.expire_at === "number" && item.expire_at > 0 && item.expire_at * 1000 <= Date.now())) continue;
             const name = typeof item.name === "string" && item.name ? item.name : t("credits.unnamed");
             const total = typeof item.total === "number" ? ` / ${item.total}` : "";
-            const expire = typeof item.expire_at === "number" ? ` · ${new Date(item.expire_at * 1000).toLocaleDateString()}` : "";
+            const expires = item.expire_at ?? item.expires_at;
+            const expire = typeof expires === "number" ? ` · ${new Date(expires * 1000).toLocaleDateString()}` : "";
             list.append(makeText("li", "", `${name}: ${item.remaining}${total}${expire}`));
           }
           if (list.children.length) panel.append(list);
@@ -3230,6 +3240,8 @@
       const dumateSubmit = document.getElementById('dumate-submit');
       const dumateClose = document.getElementById('dumate-close');
       let dumateAccounts = [], dumateTarget = null, dumateGeneration = 0, dumateReturnFocus = null;
+      let dumateSettings = {auto_checkin_enabled:false}, dumateActive = null, dumateSettingsBusy = false;
+      const dumateCheckinBusy = new Set();
       function closeDumateLogin() {
         dumateGeneration += 1; dumateLogin.hidden = true; dumateTarget = null;
         dumateStatus.textContent = ''; dumateProfile.replaceChildren();
@@ -3255,20 +3267,63 @@
         } catch (error) { if (generation === dumateGeneration) dumateStatus.textContent = error.message; }
       }
       async function refreshDumate() {
-        try { const result = await request('/dumate/accounts'); dumateAccounts = result.accounts || []; renderDumate(); }
+        try {
+          const result = await request('/dumate/accounts');
+          dumateAccounts = result.accounts || [];
+          dumateSettings = result.settings || {auto_checkin_enabled:false};
+          dumateActive = result.active_account_id || null;
+          renderDumate();
+        }
         catch (error) { showErrorNotice(error); }
       }
       function renderDumate() {
         dumateList.replaceChildren();
+        if (dumateAccounts.length) {
+          const toolbar = document.createElement('div'); toolbar.className = 'settings-row';
+          const label = document.createElement('label'); label.className = 'settings-copy';
+          const input = document.createElement('input'); input.type = 'checkbox';
+          input.checked = dumateSettings.auto_checkin_enabled === true; input.disabled = dumateSettingsBusy;
+          input.addEventListener('change', async () => {
+            dumateSettingsBusy = true; input.disabled = true;
+            try { dumateSettings = await request('/dumate/settings', {method:'PATCH', write:true, body:{auto_checkin_enabled:input.checked}}); }
+            catch (error) { showErrorNotice(error); }
+            finally { dumateSettingsBusy = false; await refreshDumate(); }
+          });
+          label.append(input, makeText('span', '', t('dumate.auto'))); toolbar.append(label); dumateList.append(toolbar);
+        }
         for (const account of dumateAccounts) {
           const card = document.createElement('div'); card.className = 'account-card';
           const info = document.createElement('div'); info.className = 'account-info';
-          info.append(makeText('strong', 'account-name', 'DuMate · ' + (account.nickname || account.id)), renderProviderModels('dumate', account));
+          const checkin = account.checkin;
+          const status = ['checked', 'unchecked'].includes(checkin?.status) ? t(`checkin.${checkin.status}`) : t('dumate.statusUnknown');
+          info.append(makeText('strong', 'account-name', 'DuMate · ' + (account.nickname || account.id)),
+            makeText('div', 'account-meta', checkin?.message || status),
+            renderProviderCredits('dumate', account), renderProviderModels('dumate', account));
           const actions = document.createElement('div'); actions.className = 'account-actions';
+          const base = `/dumate/accounts/${encodeURIComponent(account.id)}`;
+          const checkinOperation = async claim => {
+            if (dumateCheckinBusy.has(account.id)) return;
+            dumateCheckinBusy.add(account.id); renderDumate();
+            try {
+              const result = await request(`${base}/${claim ? 'checkin' : 'checkin-status'}`, claim ? {method:'POST', write:true} : {});
+              account.checkin = result;
+              if (claim) { creditViews.delete(`dumate:${account.id}`); account.credits = null; }
+            } catch (error) {
+              account.checkin = {status:'unknown', message:error.message || t('dumate.statusUnknown')};
+            } finally { dumateCheckinBusy.delete(account.id); renderDumate(); }
+          };
+          const query = makeButton(t('button.checkinQuery'), 'button small', () => checkinOperation(false));
+          const claim = makeButton(t('button.checkin'), 'button small', () => checkinOperation(true));
+          query.disabled = claim.disabled = dumateCheckinBusy.has(account.id);
+          const activate = makeButton(t(dumateActive === account.id ? 'qoder.default' : 'qoder.setDefault'), 'button small', async () => {
+            try { await request(`${base}/active`, {method:'POST', write:true}); await refreshDumate(); }
+            catch (error) { showErrorNotice(error); }
+          });
+          activate.disabled = dumateActive === account.id;
           const relogin = makeButton(t('button.relogin'), 'button small', () => openDumateLogin(account.id, relogin));
-          actions.append(relogin, makeButton(t('button.delete'), 'button small', async () => {
+          actions.append(query, claim, activate, relogin, makeButton(t('button.delete'), 'button small', async () => {
             if (!window.confirm(t('dumate.delete'))) return;
-            try { await request(`/dumate/accounts/${encodeURIComponent(account.id)}`, {method:'DELETE', write:true}); modelViews.delete(`dumate:${account.id}`); await refreshDumate(); }
+            try { await request(base, {method:'DELETE', write:true}); modelViews.delete(`dumate:${account.id}`); creditViews.delete(`dumate:${account.id}`); await refreshDumate(); }
             catch (error) { showErrorNotice(error); }
           }));
           card.append(info, actions); dumateList.append(card);
@@ -3840,13 +3895,29 @@
           if (account.excluded) card.append(makeText('p','',t(account.exclusion_active ? 'cooldown.excluded' : 'cooldown.exclusionInactive')));
           if (!account.cooling && !account.probing) card.append(makeText('p','section-note',t('cooldown.clear')));
           for (const source of account.sources) {
-            const parts = [t(`cooldown.source.${source.source}`),t(`cooldown.reason.${source.reason || 'unknown'}`)];
+            const parts = [...(source.active ? [] : [t('cooldown.history')]),t(`cooldown.source.${source.source}`),t(`cooldown.reason.${source.reason || 'unknown'}`)];
             if (source.rule_id) parts.push(t('cooldown.rule',{id:source.rule_id}));
             if (source.failures) parts.push(t('cooldown.failures',{count:source.failures}));
             if (source.blocked_until) parts.push(t(source.remaining_seconds>0 ? 'cooldown.until' : 'cooldown.expired',{time:stamp(source.blocked_until),seconds:source.remaining_seconds}));
             if (source.probing) parts.push(t('cooldown.status.retrying'));
             if (!source.enabled) parts.push(t('cooldown.inactive'));
             card.append(makeText('p','section-note',parts.join(' · ')));
+          }
+          if (account.registered && account.sources.some(source => source.active && source.reason === 'quota' && !source.probing)) {
+            const button = makeText('button','button small',t('cooldown.clearQuota'));
+            button.type = 'button'; button.title = t('cooldown.clearQuotaHelp');
+            button.addEventListener('click', async () => {
+              button.disabled = true;
+              const model = cooldownView.model;
+              try {
+                await request('/model-routing/cooldowns/clear-quota', {method:'POST',write:true,body:{model,provider:account.provider,account_id:account.account_id}});
+                if (cooldownView.model === model) { stopCooldowns(); cooldownView.error = null; void loadCooldowns(); }
+              } catch (error) {
+                if (cooldownView.model === model) { cooldownView.error = error.message || t('routing.failed'); renderCooldowns(); }
+              } finally { button.disabled = false; }
+            });
+            card.append(button);
+            card.append(makeText('p','section-note',t('cooldown.clearQuotaHelp')));
           }
           list.append(card);
         }
@@ -3905,7 +3976,7 @@
       historyMonth.setDate(historyMonth.getDate() - 29);
       historyElement('start').value = localDate(historyMonth); historyElement('end').value = localDate(historyToday);
       function historySourceName(source) {
-        const provider = {'workbuddy':'WorkBuddy CN','workbuddy-global':'WorkBuddy Global','codebuddy':'CodeBuddy CLI','trae':'Trae','loomy':'Loomy','qoder-cn':'Qoder CN','qoder-global':'Qoder Global'}[source.provider] || source.provider;
+          const provider = {'workbuddy':'WorkBuddy CN','workbuddy-global':'WorkBuddy Global','codebuddy':'CodeBuddy CLI','trae':'Trae','loomy':'Loomy','dumate':'DuMate','qoder-cn':'Qoder CN','qoder-global':'Qoder Global'}[source.provider] || source.provider;
         return `${provider} · ${t(`history.${source.kind}`)}`;
       }
       function renderHistory(data) {

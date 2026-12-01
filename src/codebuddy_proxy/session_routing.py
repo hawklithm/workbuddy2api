@@ -169,6 +169,16 @@ class SessionRouting:
         finally:
             db.close()
 
+    def clear_quota(self, model, provider, account):
+        if not self.path.exists():
+            return 0
+        db = self.connect()
+        try:
+            return db.execute('DELETE FROM availability WHERE model=? AND provider=? AND account=? AND reason=?',
+                              (model, provider, account, 'quota')).rowcount
+        finally:
+            db.close()
+
     def clear_bindings(self, model):
         db = self.connect()
         try:

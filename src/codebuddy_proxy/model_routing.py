@@ -248,6 +248,18 @@ class FailoverState:
                      'failures':state['counts'].get((p,a),0),'reason':state.get('reasons',{}).get((p,a))}
                     for p,a in state['failed'].keys() | state['counts'].keys()]
 
+    def clear_quota(self, root, model, provider, account):
+        pair = (provider, account)
+        with self.lock:
+            state = self.models.get((str(root), model))
+            if not state or state.get('reasons', {}).get(pair) != 'quota':
+                return False
+            state['failed'].pop(pair, None)
+            state['counts'].pop(pair, None)
+            state['reasons'].pop(pair, None)
+            state.get('error_window_start', {}).pop(pair, None)
+            return True
+
     def invalidate_accounts(self, root, models, pairs):
         with self.lock:
             for model in models:
@@ -303,8 +315,12 @@ async def add_loomy_default(manager, defaults):
         defaults['loomy'] = accounts[0]['id']
     dumate = get_dumate_accounts(manager)
     if dumate is not None:
-        records = (await dumate.snapshot())['accounts']
-        if len(records) == 1:
+        snapshot = await dumate.snapshot()
+        records = snapshot['accounts']
+        active = snapshot.get('active_account_id')
+        if active and any(record['id'] == active for record in records):
+            defaults['dumate'] = active
+        elif len(records) == 1:
             defaults['dumate'] = records[0]['id']
     for region in ('cn', 'global'):
         qoder = get_qoder_accounts(manager, region, create=False)

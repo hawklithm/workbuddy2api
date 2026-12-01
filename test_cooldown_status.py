@@ -124,3 +124,46 @@ def test_provider_circuit_is_visible_in_cooldown_details(tmp_path, monkeypatch):
     trae = next(row for row in rows if row['provider'] == 'trae')
     assert workbuddy['cooling'] and workbuddy['sources'][0]['source'] == 'provider'
     assert trae['can_attempt']
+
+
+def test_clear_quota_only_affects_selected_account_and_model(tmp_path, monkeypatch):
+    app, manager, options, _, state = fixture(tmp_path, monkeypatch)
+    config = ModelRouting(tmp_path)
+    config.set_auto_assign('m', True)
+    config.set_auto_switch('m', True)
+    sessions = SessionRouting(tmp_path)
+    sessions.resolve('s', 'm', options)
+    sessions.record('m', options[0], 'quota', True, cooldown=600)
+    sessions.record('m', options[1], 'quota_window', True, cooldown=600)
+    sessions.record('other', options[0], 'quota', True, cooldown=600)
+    sessions.set_assignment_excluded('m', 'workbuddy', 'cold', True)
+    state.choose(tmp_path, 'm', options[0], options)
+    state.record(tmp_path, 'm', options[0], options[0], options, 'quota', cooldown=600)
+    target = {'model':'m', 'provider':'workbuddy', 'account_id':'cold'}
+    with TestClient(app, base_url='http://localhost', client=('127.0.0.1', 1)) as client:
+        client.get('/admin/api/model-routing')
+        assert client.post('/admin/api/model-routing/cooldowns/clear-quota', json=target).status_code == 403
+        result = client.post('/admin/api/model-routing/cooldowns/clear-quota', json=target, headers={'X-Account-Manager':'1'})
+        assert result.status_code == 200 and result.json()['cleared']
+        rows = {a['account_id']:a for a in client.get('/admin/api/model-routing/cooldowns', params={'model':'m'}).json()['accounts']}
+        assert rows['cold']['status'] == 'excluded' and not rows['cold']['cooling']
+        assert rows['ready']['cooling'] and rows['ready']['sources'][0]['reason'] == 'quota_window'
+    assert sessions.model_status('other')[0][0]['reason'] == 'quota'
+    assert sessions.binding_counts()['m'][0]['account_id'] == 'cold'
+    assert not state.model_status(tmp_path, 'm')
+
+
+def test_policy_quota_clear_does_not_remove_limit_or_active_probe(tmp_path):
+    runtime = PolicyRuntime()
+    async def run():
+        target = {'provider':'loomy', 'account_id':'a'}
+        key = runtime.key(tmp_path, 1, target, 'upstream')
+        runtime.block(key, Failure(429, 429), 120, {'kind':'quota'})
+        assert not runtime.clear_quota(tmp_path, 1, 'loomy', 'a', 'another-model')
+        runtime.gates[key]['probe'] = True
+        assert not runtime.clear_quota(tmp_path, 1, 'loomy', 'a', 'upstream')
+        runtime.gates[key]['probe'] = False
+        assert runtime.clear_quota(tmp_path, 1, 'loomy', 'a', 'upstream')
+        runtime.block(key, Failure(429, 429), 120, {'kind':'quota_window'})
+        assert not runtime.clear_quota(tmp_path, 1, 'loomy', 'a', 'upstream')
+    asyncio.run(run())

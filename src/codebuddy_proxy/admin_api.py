@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import json
 import math
@@ -497,6 +498,37 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
             return await model_cooldowns(get_manager(),model,routing_catalog)
         except (RoutingError,PolicyError) as exc:
             raise HTTPException(503,str(exc)) from None
+
+    @router.post('/admin/api/model-routing/cooldowns/clear-quota')
+    async def clear_model_quota_cooldown(request: Request):
+        from codebuddy_proxy.cooldown_status import model_cooldowns, failover_state, runtime
+        from codebuddy_proxy.provider_policies import ProviderPolicies, PolicyError
+        from codebuddy_proxy.session_routing import SessionRouting
+        from codebuddy_proxy.model_routing import RoutingError
+        _require_write_header(request)
+        payload = await _read_json_object(request, _MAX_SETTINGS_BODY)
+        if (set(payload) != {'model', 'provider', 'account_id'}
+                or any(not isinstance(payload[k], str) or not payload[k].strip() or len(payload[k]) > 256
+                       or any(ord(c) < 32 for c in payload[k]) for k in payload)):
+            raise HTTPException(400, '请求参数无效')
+        manager = get_manager()
+        model, provider, account_id = payload['model'], payload['provider'], payload['account_id']
+        try:
+            details = await model_cooldowns(manager, model, routing_catalog)
+            row = next((item for item in details['accounts'] if item['provider'] == provider
+                        and item['account_id'] == account_id and item['registered']), None)
+            if row is None:
+                raise HTTPException(404, '未找到供应商账号')
+            root = manager.store.root
+            revision = ProviderPolicies(root).read()['revision']
+            session = await asyncio.to_thread(SessionRouting(root).clear_quota, model, provider, account_id)
+            failover = failover_state.clear_quota(root, model, provider, account_id)
+            policy = runtime.clear_quota(root, revision, provider, account_id, row['upstream_model'])
+            audit_routing(model, 'clear_quota_cooldown', None, None, provider=provider,
+                          account_id=account_id, session=bool(session), failover=failover, policy=policy)
+            return {'cleared': bool(session or failover or policy)}
+        except (RoutingError, PolicyError) as exc:
+            raise HTTPException(503, str(exc)) from None
 
     @router.put('/admin/api/model-mappings')
     async def set_model_mapping(request: Request):
@@ -1077,12 +1109,32 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
                 manager.dumate_accounts = result
             return result
 
+    def safe_dumate_credits(value):
+        if not isinstance(value, dict):
+            return None
+        keys = ('remaining', 'total', 'used', 'partial', 'unknown_count', 'checked_at')
+        result = {key: value[key] for key in keys if key in value}
+        packages = value.get('packages')
+        if isinstance(packages, list):
+            result['packages'] = [{key: item[key] for key in ('name', 'remaining', 'total', 'used', 'status', 'expire_at', 'expires_at', 'expired') if key in item}
+                                  for item in packages if isinstance(item, dict)]
+        return result
+
+    def safe_dumate_checkin(value):
+        if not isinstance(value, dict):
+            return None
+        return {key: value[key] for key in ('status', 'message', 'checked_at') if key in value}
+
     @router.get('/admin/api/dumate/accounts')
     async def dumate_list():
         try:
             snapshot = await dumate_manager().snapshot()
-            return {'accounts': [{key: account[key] for key in ('id', 'nickname', 'profile_id') if key in account}
-                                 for account in snapshot['accounts']]}
+            return {'accounts': [{**{key: account[key] for key in ('id', 'nickname', 'profile_id') if key in account},
+                                  'credits': safe_dumate_credits(account.get('credits')),
+                                  'checkin': safe_dumate_checkin(account.get('checkin'))}
+                                 for account in snapshot['accounts']],
+                    'settings': {'auto_checkin_enabled': snapshot.get('settings', {}).get('auto_checkin_enabled') is True},
+                    'active_account_id': snapshot.get('active_account_id')}
         except Exception as exc:
             _raise_manager_error(exc)
 
@@ -1118,11 +1170,54 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
         except Exception as exc:
             _raise_manager_error(exc)
 
+    @router.post('/admin/api/dumate/accounts/{account_id}/active')
+    async def dumate_active(account_id: str, request: Request):
+        _require_write_header(request)
+        try:
+            await dumate_manager().set_active(account_id)
+            return {'ok': True}
+        except Exception as exc:
+            _raise_manager_error(exc)
+
     @router.get('/admin/api/dumate/accounts/{account_id}/models')
     async def dumate_models(account_id: str, refresh: bool = False):
         try:
             from codebuddy_proxy.dumate_gateway import models_for_account
             return await models_for_account(dumate_manager(), account_id, refresh)
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.get('/admin/api/dumate/accounts/{account_id}/credits')
+    async def dumate_credits(account_id: str):
+        try:
+            return safe_dumate_credits(await dumate_manager().credits(account_id))
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.get('/admin/api/dumate/accounts/{account_id}/checkin-status')
+    async def dumate_checkin_status(account_id: str):
+        try:
+            return safe_dumate_checkin(await dumate_manager().checkin_status(account_id))
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.post('/admin/api/dumate/accounts/{account_id}/checkin')
+    async def dumate_checkin(account_id: str, request: Request):
+        _require_write_header(request)
+        try:
+            return safe_dumate_checkin(await dumate_manager().checkin(account_id))
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.patch('/admin/api/dumate/settings')
+    async def dumate_settings(request: Request):
+        _require_write_header(request)
+        payload = await _read_json_object(request, _MAX_SETTINGS_BODY)
+        if set(payload) != {'auto_checkin_enabled'} or type(payload['auto_checkin_enabled']) is not bool:
+            raise HTTPException(400, '请求参数无效')
+        try:
+            result = await dumate_manager().settings(payload)
+            return {'auto_checkin_enabled': result.get('auto_checkin_enabled') is True}
         except Exception as exc:
             _raise_manager_error(exc)
 

@@ -451,6 +451,27 @@ app.router.add_event_handler('startup', start_qoder_services)
 app.router.add_event_handler('shutdown', close_qoder_services)
 
 
+async def start_dumate_services():
+    if not isinstance(proxy_state, ProxyState) or proxy_state.account_manager is None:
+        return
+    from codebuddy_proxy.model_routing import get_dumate_accounts
+    accounts = get_dumate_accounts(proxy_state.account_manager, create=True)
+    accounts.configure_logging(proxy_state.log_checkin)
+    await accounts.start()
+
+
+async def close_dumate_services():
+    if not isinstance(proxy_state, ProxyState) or proxy_state.account_manager is None:
+        return
+    accounts = getattr(proxy_state.account_manager, 'dumate_accounts', None)
+    if accounts is not None:
+        await accounts.close()
+
+
+app.router.add_event_handler('startup', start_dumate_services)
+app.router.add_event_handler('shutdown', close_dumate_services)
+
+
 async def close_account_manager() -> None:
     if isinstance(proxy_state, ProxyState) and proxy_state.account_manager is not None:
         trae_accounts = getattr(proxy_state.account_manager, "trae_accounts", None)

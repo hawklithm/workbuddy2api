@@ -238,6 +238,14 @@ class PolicyRuntime:
                  'rule_id':gate['rule']['id'],'probing':gate['probe']}
                 for key,gate in tuple(self.gates.items()) if key[:3]==(loop,str(root),revision)]
 
+    def clear_quota(self, root, revision, provider, account, model):
+        key = (id(asyncio.get_running_loop()), str(root), revision, provider, account, model)
+        gate = self.gates.get(key)
+        if gate is None or gate['rule']['kind'] != 'quota' or gate['probe']:
+            return False
+        del self.gates[key]
+        return True
+
     async def balance(self, key, fetch):
         now = self.clock()
         entry = self.balances.get(key)
@@ -266,7 +274,11 @@ runtime = PolicyRuntime()
 
 async def fetch_balance(manager, target):
     if target['provider'] == 'dumate':
-        raise ValueError('DuMate balance is unavailable')
+        from codebuddy_proxy.model_routing import get_dumate_accounts
+        accounts = get_dumate_accounts(manager)
+        if accounts is None:
+            raise ValueError('DuMate balance is unavailable')
+        return await accounts.credits(target['account_id'])
     if target['provider'].startswith('qoder-'):
         from codebuddy_proxy.model_routing import get_qoder_accounts
         result = await get_qoder_accounts(manager, target['provider'][6:]).operate(target['account_id'], 'credits')

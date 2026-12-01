@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
+import sqlite3
 import sys
 import time
 
@@ -18,6 +20,61 @@ from buddy_agent_auth.providers.codebuddy.account_store import _atomic_json
 from buddy_agent_auth.providers.codebuddy.login_jobs import AccountManagerError
 
 CLOUD = 'https://console.bce.baidu.com'
+BEIJING = timezone(timedelta(hours=8))
+
+
+def _today(now=None):
+    return datetime.fromtimestamp(time.time() if now is None else now, BEIJING).date().isoformat()
+
+
+def _number(value):
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        raise ValueError()
+    value = float(re.sub(r'[,，\s]', '', value) if isinstance(value, str) else value)
+    if not math.isfinite(value) or value < 0:
+        raise ValueError()
+    return value
+
+
+def summarize_credits(result, now=None):
+    if not isinstance(result, dict) or not isinstance(result.get('packages'), list):
+        raise ValueError('invalid package list')
+    rows = result['packages']
+    count = result.get('totalCount')
+    partial = type(count) is not int or count < 0 or count > len(rows)
+    unknown, packages = 0, []
+    total = used = remaining = 0.0
+    now = time.time() if now is None else now
+    for row in rows:
+        if not isinstance(row, dict):
+            unknown += 1
+            continue
+        status = str(row.get('status') or '').strip().lower()
+        if status in ('expired', 'usedup', 'used_up', 'exhausted', 'invalid', 'disabled', 'finished', '0', '2', 'false'):
+            continue
+        if status not in ('active', 'usable', 'valid', 'available', 'inuse', 'in_use', 'normal', '1', 'true'):
+            unknown += 1
+            continue
+        try:
+            granted, spent, expires = _number(row.get('totalPoints')), _number(row.get('usedPoints')), _number(row.get('expireDate'))
+            if spent > granted:
+                raise ValueError()
+        except (ValueError, TypeError, OverflowError):
+            unknown += 1
+            continue
+        if expires and expires <= now:
+            continue
+        available = granted - spent
+        total += granted
+        used += spent
+        remaining += available
+        packages.append({'name': str(row.get('packageType') or row.get('source') or '积分包')[:100],
+                         'remaining': available, 'total': granted, 'used': spent,
+                         'expires_at': expires or None, 'status': 'active'})
+    partial = partial or unknown > 0
+    return {'remaining': remaining if packages or not partial else None, 'total': total if packages or not partial else None,
+            'used': used if packages or not partial else None, 'packages': packages,
+            'partial': partial, 'unknown_count': unknown, 'checked_at': time.time()}
 
 
 def desktop_dir():
@@ -155,6 +212,44 @@ class DumateAccounts:
         self.lock = asyncio.Lock()
         self.tokens = {}
         self.model_cache = {}
+        self.runtime_path = self.root / 'dumate' / 'runtime.json'
+        self.checkin_lock = asyncio.Lock()
+        self.task = None
+        self.logger = None
+
+    def _runtime(self):
+        if not self.runtime_path.exists():
+            return {'settings': {'auto_checkin_enabled': False}, 'active_account_id': None, 'accounts': {}, 'attempts': {}}
+        try:
+            state = json.loads(self.runtime_path.read_text(encoding='utf-8'))
+            if (not isinstance(state, dict) or not isinstance(state.get('settings'), dict)
+                    or type(state['settings'].get('auto_checkin_enabled')) is not bool
+                    or not isinstance(state.get('accounts'), dict) or not isinstance(state.get('attempts'), dict)):
+                raise ValueError()
+            return state
+        except (OSError, ValueError, TypeError):
+            raise AccountManagerError('DuMate 运行状态文件损坏，不能静默清空', status_code=503) from None
+
+    async def settings(self, updates=None):
+        async with self.lock:
+            state = self._runtime()
+            if updates is not None:
+                if not isinstance(updates, dict) or set(updates) != {'auto_checkin_enabled'} or type(updates['auto_checkin_enabled']) is not bool:
+                    raise AccountManagerError('自动签到设置必须为布尔开关', status_code=400)
+                state['settings'].update(updates)
+                _atomic_json(self.runtime_path, state)
+            return dict(state['settings'])
+
+    async def set_active(self, account_id):
+        async with self.lock:
+            if not any(a['id'] == account_id for a in self._load()):
+                raise AccountManagerError('未找到 DuMate 账号', status_code=404)
+            state = self._runtime()
+            state['active_account_id'] = account_id
+            _atomic_json(self.runtime_path, state)
+
+    def configure_logging(self, logger):
+        self.logger = logger
 
     def _load(self):
         if not self.path.exists():
@@ -169,7 +264,11 @@ class DumateAccounts:
 
     async def snapshot(self):
         async with self.lock:
-            return {'accounts': [{k: a.get(k) for k in ('id', 'nickname', 'profile_id')} for a in self._load()]}
+            state = self._runtime()
+            return {'accounts': [{**{k: a.get(k) for k in ('id', 'nickname', 'profile_id')},
+                                  'credits': state['accounts'].get(a['id'], {}).get('credits'),
+                                  'checkin': state['accounts'].get(a['id'], {}).get('checkin')} for a in self._load()],
+                    'settings': dict(state['settings']), 'active_account_id': state.get('active_account_id')}
 
     async def list_desktop_profiles(self):
         async with self.lock:
@@ -209,6 +308,8 @@ class DumateAccounts:
             _atomic_json(self.path, [a for a in records if a['id'] != ident] + [record])
             self.tokens[ident] = (token, expiry)
             self.model_cache.pop(ident, None)
+            from codebuddy_proxy.dumate_gateway import CATALOGS
+            CATALOGS.pop((str(self.root), ident), None)
             return {'account_id': ident}
 
     async def get(self, account_id):
@@ -248,6 +349,156 @@ class DumateAccounts:
             remaining = [a for a in records if a['id'] != account_id]
             if len(remaining) == len(records):
                 raise AccountManagerError('未找到该账号', status_code=404)
+            state = self._runtime()
+            state['accounts'].pop(account_id, None)
+            state['attempts'].pop(account_id, None)
+            if state.get('active_account_id') == account_id:
+                state['active_account_id'] = None
+            _atomic_json(self.runtime_path, state)
             _atomic_json(self.path, remaining)
             self.tokens.pop(account_id, None)
             self.model_cache.pop(account_id, None)
+            from codebuddy_proxy.dumate_gateway import CATALOGS
+            CATALOGS.pop((str(self.root), account_id), None)
+
+    async def _cloud_request(self, account_id, suffix, method='GET'):
+        async with self.lock:
+            account = next((a for a in self._load() if a['id'] == account_id), None)
+            if not account:
+                raise AccountManagerError('未找到 DuMate 账号', status_code=404)
+            path = Path(account['source_dir'])
+            data, profiles = _read_desktop(path)
+            profile = next((p for p in profiles if p['profileId'] == account['profile_id']), None)
+            if not profile or not account.get('identity') or _identity(profile) != account['identity']:
+                raise AccountManagerError('DuMate 登录账号发生变化，请重新关联原账号', status_code=409)
+            headers = _cloud_headers(_cookies(path, data, profile), path)
+        try:
+            async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
+                response = await client.request(method, CLOUD + suffix, headers=headers,
+                                                **({'json': {}} if method == 'POST' else {}))
+            if response.status_code in (301, 302, 401, 403):
+                raise AccountManagerError('DuMate 登录状态已失效，请重新登录', status_code=409)
+            response.raise_for_status()
+            payload = response.json()
+            if not isinstance(payload, dict) or payload.get('success') is not True or payload.get('code') not in (0, '0') or 'result' not in payload:
+                raise ValueError('invalid DuMate result')
+            return payload['result']
+        except AccountManagerError:
+            raise
+        except (httpx.HTTPError, ValueError, TypeError):
+            raise AccountManagerError('DuMate 请求失败或上游返回数据不完整', status_code=502) from None
+
+    async def _record(self, account_id, kind, result):
+        async with self.lock:
+            if not any(a['id'] == account_id for a in self._load()):
+                raise AccountManagerError('操作期间账号已被删除', status_code=404)
+            state = self._runtime()
+            state['accounts'].setdefault(account_id, {})[kind] = result
+            _atomic_json(self.runtime_path, state)
+        if self.logger:
+            self.logger('dumate_account_operation', account_id=account_id, operation=kind, status=result.get('status'))
+
+    def _reserve_checkin(self, account_id, day):
+        self.runtime_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with sqlite3.connect(self.runtime_path.parent / 'checkin-attempts.sqlite3', timeout=10) as db:
+                db.execute('CREATE TABLE IF NOT EXISTS attempts (account_id TEXT NOT NULL, day TEXT NOT NULL, PRIMARY KEY (account_id, day))')
+                cursor = db.execute('INSERT OR IGNORE INTO attempts(account_id, day) VALUES (?, ?)', (account_id, day))
+                return cursor.rowcount == 1
+        except sqlite3.Error:
+            raise AccountManagerError('无法安全记录签到尝试，请稍后重试', status_code=503) from None
+
+    async def credits(self, account_id):
+        try:
+            value = summarize_credits(await self._cloud_request(account_id, '/api/dumate/points/package/list?page=1&limit=100'))
+        except (ValueError, TypeError):
+            raise AccountManagerError('DuMate 积分响应格式不完整', status_code=502) from None
+        await self._record(account_id, 'credits', value)
+        return value
+
+    async def checkin_status(self, account_id):
+        value = await self._cloud_request(account_id, '/api/dumate/points/loginBonusInfo')
+        days = value.get('signInDays') if isinstance(value, dict) else None
+        try:
+            valid_days = isinstance(days, list) and all(isinstance(day, str) and datetime.strptime(day, '%Y-%m-%d').date().isoformat() == day for day in days)
+        except ValueError:
+            valid_days = False
+        if not valid_days:
+            result = {'status': 'unknown', 'message': '上游签到状态不完整', 'checked_at': time.time()}
+        else:
+            result = {'status': 'checked' if _today() in days else 'unchecked', 'checked_at': time.time()}
+        await self._record(account_id, 'checkin', result)
+        return result
+
+    async def checkin(self, account_id, auto=False):
+        async with self.checkin_lock:
+            before = await self.checkin_status(account_id)
+            if before['status'] != 'unchecked':
+                return before
+            today = _today()
+            async with self.lock:
+                state = self._runtime()
+                if auto and not state['settings']['auto_checkin_enabled']:
+                    return {'status': 'unknown', 'message': '自动签到已关闭', 'checked_at': time.time()}
+                if state['attempts'].get(account_id) == today:
+                    return {'status': 'unknown', 'message': '今日已尝试签到但结果未确认，请稍后查询状态', 'checked_at': time.time()}
+                if not await asyncio.to_thread(self._reserve_checkin, account_id, today):
+                    return {'status': 'unknown', 'message': '今日已尝试签到但结果未确认，请稍后查询状态', 'checked_at': time.time()}
+                # Persist before network I/O: an uncertain POST must not be replayed after restart.
+                state['attempts'][account_id] = today
+                state['accounts'].setdefault(account_id, {}).pop('credits', None)
+                _atomic_json(self.runtime_path, state)
+            try:
+                accepted = await self._cloud_request(account_id, '/api/dumate/points/loginBonus', 'POST')
+                after = await self.checkin_status(account_id)
+                if accepted is True and after['status'] == 'checked':
+                    return {**after, 'message': '签到成功，上游已确认'}
+            except AccountManagerError:
+                pass
+            result = {'status': 'unknown', 'message': '签到结果未确认，请稍后查询状态', 'checked_at': time.time()}
+            await self._record(account_id, 'checkin', result)
+            return result
+
+    async def run_pending(self):
+        snapshot = await self.snapshot()
+        if not snapshot['settings']['auto_checkin_enabled']:
+            return
+        for account in snapshot['accounts']:
+            if not (await self.settings())['auto_checkin_enabled']:
+                return
+            previous = account.get('checkin') or {}
+            checked_at = previous.get('checked_at', 0)
+            if isinstance(checked_at, (int, float)) and checked_at > 0:
+                if previous.get('status') == 'checked' and _today(checked_at) == _today():
+                    continue
+                if time.time() - checked_at < 300:
+                    continue
+            try:
+                await self.checkin(account['id'], auto=True)
+            except AccountManagerError as exc:
+                if self.logger:
+                    self.logger('dumate_auto_checkin_error', account_id=account['id'], error_type=type(exc).__name__)
+
+    async def start(self):
+        if self.task is None:
+            self.task = asyncio.create_task(self._loop())
+
+    async def _loop(self):
+        while True:
+            try:
+                await self.run_pending()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                if self.logger:
+                    self.logger('dumate_scheduler_error', error_type=type(exc).__name__)
+            await asyncio.sleep(60)
+
+    async def close(self):
+        if self.task is not None:
+            self.task.cancel()
+            try:
+                await self.task
+            except asyncio.CancelledError:
+                pass
+            self.task = None

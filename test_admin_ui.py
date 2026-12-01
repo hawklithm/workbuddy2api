@@ -352,13 +352,17 @@ async function verifyQoderProviderLabels() {
 
 async function verifyCooldownDetails() {
   const elements=makePageElements(),document=makeDocument(elements),timers=makeTimers(),{window}=makeWindow(timers);
-  let fail=false,pending=null,late=false,calls=0,ready=false;
+  let fail=false,pending=null,late=false,calls=0,ready=false,cleared=null;
   const snapshot=model=>({model,server_time:1000,catalog_at:999,catalog_failed:0,accounts:[{
     provider:'loomy',account_id:'lm',label:'<img src=x onerror=alert(1)>',backend:'loomy',upstream_model:'vendor',status:ready?'ready':'excluded',
-    can_attempt:ready,cooling:!ready,probing:false,excluded:!ready,exclusion_active:!ready,
-    sources:[{source:'session',enabled:true,active:!ready,blocked_until:ready?999:1060,remaining_seconds:ready?0:60,failures:5,reason:'errors'}]
+    registered:true,can_attempt:ready,cooling:!ready,probing:false,excluded:!ready,exclusion_active:!ready,
+    sources:[{source:'session',enabled:true,active:!ready,blocked_until:ready?999:1060,remaining_seconds:ready?0:60,failures:5,reason:'quota'}]
   }]});
   async function fetch(url,opts={}) {
+    if(url.endsWith('/model-routing/cooldowns/clear-quota')) {
+      cleared={body:JSON.parse(opts.body),marker:opts.headers.get('X-Account-Manager')}; ready=true;
+      return jsonResponse({cleared:true});
+    }
     if(url.includes('/model-routing/cooldowns?')) {
       calls++; assert.equal(opts.method,'GET');assert.equal(opts.headers.get('X-Account-Manager'),null);
       if(late){late=false;return new Promise(resolve=>pending=resolve);}
@@ -378,6 +382,9 @@ async function verifyCooldownDetails() {
   assert.match(walk(elements['cooldown-list']).map(n=>n.textContent).join(' '),/已排除/);
   assert.ok(walk(elements['cooldown-list']).some(n=>n.textContent.includes('<img src=x')),'account label must stay plain text');
   assert.equal(walk(elements['cooldown-list']).some(n=>n.tagName==='IMG'),false);
+  await walk(elements['cooldown-list']).find(n=>n.textContent==='额度已补充，解除额度冷却').dispatch('click');await flushMany();
+  assert.deepEqual(cleared,{body:{model:'m',provider:'loomy',account_id:'lm'},marker:'1'});
+  assert.match(walk(elements['cooldown-list']).map(n=>n.textContent).join(' '),/历史记录（当前不生效）/);
   ready=true;const [id,row]=polling()[0];timers.timeouts.delete(id);await row.fn();
   assert.match(walk(elements['cooldown-list']).map(n=>n.textContent).join(' '),/可尝试/);
   fail=true;await elements['cooldown-refresh'].dispatch('click');
@@ -1841,6 +1848,7 @@ async function verifyLoomyLoginDialog() {
 async function verifyDumateDesktopImport() {
   const elements = makePageElements(), document = makeDocument(elements), {window} = makeWindow(makeTimers());
   const writes = [];
+  let autoEnabled = false, unknownCredits = false;
   async function fetch(url) {
     if (url.endsWith('/accounts')) return jsonResponse(snapshotFixture([]));
     if (url.endsWith('/settings')) return jsonResponse(settingsFixture());
@@ -1848,7 +1856,11 @@ async function verifyDumateDesktopImport() {
   }
   fetch.dumate = async (url, options = {}) => {
     if (url.endsWith('/desktop-profiles')) return jsonResponse({profiles:[{profile_id:'p1',nickname:'桌面账号',usable:true,linked:false}]});
-    if (url.endsWith('/dumate/accounts')) return jsonResponse({accounts:[{id:'a1',nickname:'已有账号',profile_id:'p1'}]});
+    if (url.endsWith('/dumate/accounts')) return jsonResponse({accounts:[{id:'a1',nickname:'已有账号',profile_id:'p1', checkin:{status:'unknown'}}],settings:{auto_checkin_enabled:autoEnabled},active_account_id:null});
+    if (url.endsWith('/dumate/accounts/a1/credits')) return jsonResponse({remaining:unknownCredits ? null : 12,total:20,used:8,packages:[],partial:true,unknown_count:1});
+    if (url.endsWith('/dumate/accounts/a1/checkin-status')) return jsonResponse({status:'unknown',message:'状态未确认'});
+    if (url.endsWith('/dumate/accounts/a1/active')) { writes.push({action:'active',marked:options.headers.get('X-Account-Manager')}); return jsonResponse({ok:true}); }
+    if (url.endsWith('/dumate/settings')) { autoEnabled = JSON.parse(options.body).auto_checkin_enabled; return jsonResponse({auto_checkin_enabled:autoEnabled}); }
     if (url.endsWith('/import-desktop')) {
       writes.push({body:JSON.parse(options.body), marked:options.headers.get('X-Account-Manager')});
       return jsonResponse({account_id:'a1'});
@@ -1868,6 +1880,20 @@ async function verifyDumateDesktopImport() {
   elements['dumate-profile'].value = 'p1';
   await elements['dumate-submit'].dispatch('click'); await flushMany();
   assert.deepEqual(writes[1], {body:{profile_id:'p1',account_id:'a1'}, marked:'1'});
+  const nodes = () => walk(elements['dumate-list']);
+  const checkbox = nodes().find(node => node.type === 'checkbox');
+  assert.equal(checkbox.checked, false);
+  checkbox.checked = true; await checkbox.dispatch('change'); await flushMany();
+  assert.equal(autoEnabled, true);
+  await nodes().find(node => node.textContent === '查询积分').dispatch('click'); await flushMany();
+  assert.ok(nodes().some(node => node.textContent.includes('剩余积分：12') && node.textContent.includes('不完整')));
+  unknownCredits = true;
+  await nodes().find(node => node.textContent === '刷新积分').dispatch('click'); await flushMany();
+  assert.ok(nodes().some(node => node.textContent.includes('上游未提供可解析的积分额度')));
+  await nodes().find(node => node.textContent === '查询签到').dispatch('click'); await flushMany();
+  assert.ok(nodes().some(node => node.textContent === '状态未确认'));
+  await nodes().find(node => node.textContent === '设为默认').dispatch('click'); await flushMany();
+  assert.deepEqual(writes[2], {action:'active',marked:'1'});
 }
 
 async function verifyLoomyStatusFeedback() {
