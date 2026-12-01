@@ -415,7 +415,7 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
         _require_write_header(request)
         payload = await _read_json_object(request,65536)
         if (set(payload) != {'rules','provider','http_status','error','retry_after'}
-                or payload.get('provider') not in ('workbuddy','trae','loomy','qoder-cn','qoder-global')
+                or payload.get('provider') not in ('workbuddy','trae','loomy','qoder-cn','qoder-global','dumate')
                 or type(payload.get('http_status')) is not int or not 100 <= payload['http_status'] <= 599
                 or not isinstance(payload.get('error'),dict)
                 or payload.get('retry_after') is not None and not isinstance(payload['retry_after'],str)):
@@ -527,6 +527,10 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
                 elif provider == 'trae':
                     trae = getattr(manager, 'trae_accounts', None)
                     accounts = [a['id'] for a in trae.snapshot()['accounts']] if trae else []
+                elif provider == 'dumate':
+                    from codebuddy_proxy.model_routing import get_dumate_accounts
+                    dumate = get_dumate_accounts(manager)
+                    accounts = [a['id'] for a in (await dumate.snapshot())['accounts']] if dumate else []
                 else:
                     loomy = get_loomy_accounts(manager)
                     accounts = [a['id'] for a in (await loomy.snapshot())['accounts']] if loomy else []
@@ -549,7 +553,7 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
         manager = get_manager()
         if target is not None:
             if (not isinstance(target, dict) or set(target) != {'provider', 'account_id'}
-                    or target.get('provider') not in ('workbuddy', 'trae', 'loomy', 'qoder-cn', 'qoder-global') or not isinstance(target.get('account_id'), str)):
+                    or target.get('provider') not in ('workbuddy', 'trae', 'loomy', 'qoder-cn', 'qoder-global', 'dumate') or not isinstance(target.get('account_id'), str)):
                 raise HTTPException(400, '请求参数无效')
             candidates, _ = await list_candidates(request.app, manager)
             if not any(item['provider'] == target['provider'] and item['account_id'] == target['account_id'] for item in candidates.get(model, [])):
@@ -636,7 +640,7 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
         payload = await _read_json_object(request, _MAX_SETTINGS_BODY)
         if (set(payload) != {'model', 'provider', 'account_id', 'enabled'}
                 or not isinstance(payload['model'], str) or not payload['model'].strip() or len(payload['model']) > 256
-                or payload['provider'] not in ('workbuddy', 'trae', 'loomy', 'qoder-cn', 'qoder-global')
+                or payload['provider'] not in ('workbuddy', 'trae', 'loomy', 'qoder-cn', 'qoder-global', 'dumate')
                 or not isinstance(payload['account_id'], str) or not payload['account_id']
                 or type(payload['enabled']) is not bool):
             raise HTTPException(400, '请求参数无效')
@@ -1060,6 +1064,65 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
         _require_write_header(request)
         try:
             return await qoder_manager(request).operate(account_id, 'keepalive')
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    def dumate_manager():
+        manager = get_manager()
+        with manager._lock:
+            result = getattr(manager, 'dumate_accounts', None)
+            if result is None:
+                from codebuddy_proxy.dumate_accounts import DumateAccounts
+                result = DumateAccounts(manager.store.root)
+                manager.dumate_accounts = result
+            return result
+
+    @router.get('/admin/api/dumate/accounts')
+    async def dumate_list():
+        try:
+            snapshot = await dumate_manager().snapshot()
+            return {'accounts': [{key: account[key] for key in ('id', 'nickname', 'profile_id') if key in account}
+                                 for account in snapshot['accounts']]}
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.get('/admin/api/dumate/desktop-profiles')
+    async def dumate_profiles():
+        try:
+            snapshot = await dumate_manager().list_desktop_profiles()
+            return {'profiles': [{key: profile[key] for key in ('profile_id', 'nickname', 'active', 'linked', 'usable') if key in profile}
+                                 for profile in snapshot['profiles']]}
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.post('/admin/api/dumate/import-desktop')
+    async def dumate_import(request: Request):
+        _require_write_header(request)
+        payload = await _read_json_object(request, _MAX_LOGIN_BODY)
+        if (set(payload) - {'profile_id', 'account_id'} or
+                not isinstance(payload.get('profile_id'), str) or not payload['profile_id'] or
+                ('account_id' in payload and (not isinstance(payload['account_id'], str) or not payload['account_id']))):
+            raise HTTPException(400, '请求参数无效')
+        try:
+            result = await dumate_manager().import_desktop(payload['profile_id'], payload.get('account_id'))
+            return {'account_id': result['account_id']}
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.delete('/admin/api/dumate/accounts/{account_id}')
+    async def dumate_delete(account_id: str, request: Request):
+        _require_write_header(request)
+        try:
+            await dumate_manager().delete(account_id)
+            return {'ok': True}
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.get('/admin/api/dumate/accounts/{account_id}/models')
+    async def dumate_models(account_id: str, refresh: bool = False):
+        try:
+            from codebuddy_proxy.dumate_gateway import models_for_account
+            return await models_for_account(dumate_manager(), account_id, refresh)
         except Exception as exc:
             _raise_manager_error(exc)
 

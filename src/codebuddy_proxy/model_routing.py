@@ -20,7 +20,7 @@ def validate_switch_order(model, order):
     seen = set()
     for target in order:
         if (not isinstance(target, dict) or set(target) != {'provider', 'account_id'}
-                or target.get('provider') not in ('workbuddy', 'trae', 'loomy', 'qoder-cn', 'qoder-global')
+                or target.get('provider') not in ('workbuddy', 'trae', 'loomy', 'qoder-cn', 'qoder-global', 'dumate')
                 or not isinstance(target.get('account_id'), str)
                 or not 0 < len(target['account_id']) <= 256):
             raise RoutingError('模型切换顺序无效')
@@ -52,7 +52,7 @@ class ModelRouting:
                 routes = value['routes']
                 for model, target in routes.items():
                     if (not isinstance(model, str) or not model.strip() or not isinstance(target, dict)
-                            or target.get('provider') not in ('workbuddy', 'trae', 'loomy', 'qoder-cn', 'qoder-global')
+                            or target.get('provider') not in ('workbuddy', 'trae', 'loomy', 'qoder-cn', 'qoder-global', 'dumate')
                             or not isinstance(target.get('account_id'), str) or not target['account_id']):
                         raise ValueError()
                 return routes
@@ -283,11 +283,29 @@ def get_loomy_accounts(manager):
     return loomy
 
 
+def get_dumate_accounts(manager, create=False):
+    accounts = getattr(manager, 'dumate_accounts', None)
+    if accounts is None and (create or (Path(manager.store.root) / 'dumate' / 'accounts.json').exists()):
+        from codebuddy_proxy.dumate_accounts import DumateAccounts
+        from contextlib import nullcontext
+        with getattr(manager, '_lock', nullcontext()):
+            accounts = getattr(manager, 'dumate_accounts', None)
+            if accounts is None:
+                accounts = DumateAccounts(manager.store.root)
+                manager.dumate_accounts = accounts
+    return accounts
+
+
 async def add_loomy_default(manager, defaults):
     loomy = get_loomy_accounts(manager)
     accounts = (await loomy.snapshot())['accounts'] if loomy is not None else []
     if len(accounts) == 1:
         defaults['loomy'] = accounts[0]['id']
+    dumate = get_dumate_accounts(manager)
+    if dumate is not None:
+        records = (await dumate.snapshot())['accounts']
+        if len(records) == 1:
+            defaults['dumate'] = records[0]['id']
     for region in ('cn', 'global'):
         qoder = get_qoder_accounts(manager, region, create=False)
         if qoder is not None:
@@ -337,10 +355,13 @@ async def list_candidates(app, manager, refresh=False, defaults=None, include_me
     trae_records = trae.snapshot()['accounts'] if trae is not None else []
     loomy = get_loomy_accounts(manager)
     loomy_records = (await loomy.snapshot())['accounts'] if loomy is not None else []
+    dumate = get_dumate_accounts(manager)
+    dumate_records = (await dumate.snapshot())['accounts'] if dumate is not None else []
     if defaults is not None:
         work = [record for record in work if record['id'] == defaults.get('workbuddy')]
         trae_records = [record for record in trae_records if record['id'] == defaults.get('trae')]
         loomy_records = [record for record in loomy_records if record['id'] == defaults.get('loomy')]
+        dumate_records = [record for record in dumate_records if record['id'] == defaults.get('dumate')]
     async def wb(record):
         client = manager.store.get_client(record['id'])
         result = await app.state.admin_workbuddy_models(client, refresh)
@@ -356,6 +377,10 @@ async def list_candidates(app, manager, refresh=False, defaults=None, include_me
         from codebuddy_proxy.loomy_gateway import routing_models_for_account
         result = await routing_models_for_account(loomy, record['id'], refresh)
         return record, 'loomy', result.get('data', []), 'live'
+    async def dm(record):
+        from codebuddy_proxy.dumate_gateway import models_for_account
+        result = await models_for_account(dumate, record['id'], refresh)
+        return record, 'dumate', result.get('data', []), 'live'
     qoder_calls = []
     for region in ('cn', 'global'):
         accounts = get_qoder_accounts(manager, region, create=False)
@@ -367,7 +392,7 @@ async def list_candidates(app, manager, refresh=False, defaults=None, include_me
             result = await models_for_account(accounts, record['id'], refresh)
             return record, 'qoder-' + region, result['data'], 'live'
         qoder_calls.extend(qd(r) for r in records if defaults is None or r['id'] == defaults.get('qoder-' + region))
-    results = await asyncio.gather(*(wb(r) for r in work), *(tr(r) for r in trae_records), *(lm(r) for r in loomy_records), *qoder_calls, return_exceptions=True)
+    results = await asyncio.gather(*(wb(r) for r in work), *(tr(r) for r in trae_records), *(lm(r) for r in loomy_records), *(dm(r) for r in dumate_records), *qoder_calls, return_exceptions=True)
     models, failed = {}, 0
     for result in results:
         if isinstance(result, BaseException) or result is None:
@@ -402,7 +427,7 @@ async def list_candidates(app, manager, refresh=False, defaults=None, include_me
 def automatic_target(model, candidates):
     """Prefer WorkBuddy only when its default account actually offers the model."""
     options = candidates.get(model, [])
-    for provider in ('workbuddy', 'trae', 'loomy', 'qoder-cn', 'qoder-global'):
+    for provider in ('workbuddy', 'trae', 'loomy', 'qoder-cn', 'qoder-global', 'dumate'):
         option = next((item for item in options if item['provider'] == provider), None)
         if option is not None:
             return {'provider': provider, 'account_id': option['account_id']}

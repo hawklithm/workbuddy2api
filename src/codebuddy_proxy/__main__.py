@@ -1124,7 +1124,7 @@ async def list_models(refresh: bool = False):
             target = automatic_target(name, candidates)
             chosen = next(option for option in options if option['provider'] == target['provider'] and option['account_id'] == target['account_id'])
             entry = chosen['metadata']
-            if target['provider'] in ('trae', 'loomy', 'qoder-cn', 'qoder-global'):
+            if target['provider'] in ('trae', 'loomy', 'qoder-cn', 'qoder-global', 'dumate'):
                 entry = model_to_codex_format({'id': name, 'name': entry.get('display_name') or name,
                                                'vendor': target['provider'], 'max_input': entry.get('context_length')})
             else:
@@ -1143,6 +1143,10 @@ async def list_models(refresh: bool = False):
                 exists = manager.has_account(target['account_id'])
             elif target['provider'] == 'trae':
                 exists = trae is not None and any(a['id'] == target['account_id'] for a in trae.snapshot()['accounts'])
+            elif target['provider'] == 'dumate':
+                from codebuddy_proxy.model_routing import get_dumate_accounts
+                accounts = get_dumate_accounts(manager)
+                exists = accounts is not None and any(a['id'] == target['account_id'] for a in (await accounts.snapshot())['accounts'])
             elif target['provider'].startswith('qoder-'):
                 from codebuddy_proxy.model_routing import get_qoder_accounts
                 accounts = get_qoder_accounts(manager, target['provider'][6:])
@@ -1263,6 +1267,13 @@ async def _dispatch_routed_attempt(upstream_body, protocol, original, state, man
             if not any(item['id'] == account_id for item in accounts._records()):
                 raise HTTPException(409, '模型路由指向的 Trae 账号不可用')
         response = await forward_trae(upstream_body, accounts, account_id)
+    elif target['provider'] == 'dumate':
+        from codebuddy_proxy.model_routing import get_dumate_accounts
+        from codebuddy_proxy.dumate_gateway import forward_dumate
+        accounts = get_dumate_accounts(manager)
+        if accounts is None:
+            raise HTTPException(409, '模型路由指向的 DuMate 账号不可用')
+        response = await forward_dumate(upstream_body, accounts, account_id)
     elif target['provider'].startswith('qoder-'):
         from codebuddy_proxy.model_routing import get_qoder_accounts
         from codebuddy_proxy.qoder_gateway import forward_qoder
@@ -1338,6 +1349,11 @@ async def _route_model_chat(body, protocol, original=None):
             loomy_accounts = get_loomy_accounts(manager)
             if failed and loomy_accounts is not None:
                 known.update(('loomy', item['id']) for item in (await loomy_accounts.snapshot())['accounts'])
+            if failed:
+                from codebuddy_proxy.model_routing import get_dumate_accounts
+                dumate_accounts = get_dumate_accounts(manager)
+                if dumate_accounts is not None:
+                    known.update(('dumate', item['id']) for item in (await dumate_accounts.snapshot())['accounts'])
             if failed:
                 from codebuddy_proxy.model_routing import get_qoder_accounts
                 for region in ('cn', 'global'):
@@ -1562,30 +1578,47 @@ async def _route_model_chat(body, protocol, original=None):
     converter = (ResponsesStreamConverter(model=body.get('model', 'auto'), original=original)
                  if protocol == 'responses' else AnthropicStreamConverter((original or {}).get('model', 'default')))
     async def converted_stream():
+        import codecs
         failed = False
-        try:
+
+        async def values():
+            decoder = codecs.getincrementaldecoder('utf-8')()
+            pending = ''
+            data_lines = []
             async for raw in response.body_iterator:
-                text = raw.decode('utf-8') if isinstance(raw, bytes) else raw
-                for line in text.splitlines():
-                    if not line.startswith('data:'):
-                        continue
-                    value = line[5:].strip()
-                    if value == '[DONE]':
-                        continue
-                    chunk = json.loads(value)
-                    if 'error' in chunk:
-                        failed = True
-                        error = chunk['error']
-                        message = str(error.get('message', 'Upstream returned an error'))
-                        code = error.get('code')
-                        events = (converter.fail(str(code) if code is not None else 'upstream_error', message)
-                                  if protocol == 'responses' else [('error', {'type': 'error', 'error': {'type': 'api_error', 'message': message, 'code': code}})])
-                    else:
-                        events = converter.feed_chunk(chunk)
-                    for event, data in events:
-                        yield f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
-                    if failed:
-                        break
+                pending += decoder.decode(raw) if isinstance(raw, bytes) else raw
+                lines = pending.split('\n')
+                pending = lines.pop()
+                for line in lines:
+                    line = line.rstrip('\r')
+                    if not line:
+                        if data_lines:
+                            yield '\n'.join(data_lines)
+                            data_lines.clear()
+                    elif line.startswith('data:'):
+                        data_lines.append(line[5:].removeprefix(' '))
+            pending += decoder.decode(b'', final=True)
+            if pending.startswith('data:'):
+                data_lines.append(pending[5:].removeprefix(' ').rstrip('\r'))
+            if data_lines:
+                yield '\n'.join(data_lines)
+
+        try:
+            async for value in values():
+                if value.strip() == '[DONE]':
+                    continue
+                chunk = json.loads(value)
+                if 'error' in chunk:
+                    failed = True
+                    error = chunk['error']
+                    message = str(error.get('message', 'Upstream returned an error'))
+                    code = error.get('code')
+                    events = (converter.fail(str(code) if code is not None else 'upstream_error', message)
+                              if protocol == 'responses' else [('error', {'type': 'error', 'error': {'type': 'api_error', 'message': message, 'code': code}})])
+                else:
+                    events = converter.feed_chunk(chunk)
+                for event, data in events:
+                    yield f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
                 if failed:
                     break
             if not failed:

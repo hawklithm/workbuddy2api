@@ -30,6 +30,10 @@ async def model_cooldowns(manager, model, catalog):
     loomy = get_loomy_accounts(manager)
     if loomy is not None:
         add('loomy',(await loomy.snapshot())['accounts'])
+    from codebuddy_proxy.model_routing import get_dumate_accounts
+    dumate = get_dumate_accounts(manager)
+    if dumate is not None:
+        add('dumate', (await dumate.snapshot())['accounts'])
     from codebuddy_proxy.model_routing import get_qoder_accounts
     for region in ('cn', 'global'):
         accounts = get_qoder_accounts(manager, region, create=False)

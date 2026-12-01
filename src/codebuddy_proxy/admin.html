@@ -371,7 +371,7 @@
         <div id="overview-history-panel" hidden>
           <p class="section-note" data-i18n="history.note">支持全部来源合并或单来源查看。全部来源按可读取记录相加，跨来源可能重复；这些记录不是官方账单。汇总缓存 30 秒，外部文件每 60 秒检查一次，手动查询立即检查。</p>
           <div class="history-controls">
-            <label><span data-i18n="history.provider">供应商</span><select id="history-provider"><option value="" data-i18n="history.allProviders">全部供应商</option><option value="workbuddy">WorkBuddy CN</option><option value="workbuddy-global">WorkBuddy Global</option><option value="codebuddy">CodeBuddy CLI</option><option value="trae">Trae</option><option value="loomy">Loomy</option><option value="qoder-cn">Qoder CN</option><option value="qoder-global">Qoder Global</option></select></label>
+            <label><span data-i18n="history.provider">供应商</span><select id="history-provider"><option value="" data-i18n="history.allProviders">全部供应商</option><option value="workbuddy">WorkBuddy CN</option><option value="workbuddy-global">WorkBuddy Global</option><option value="codebuddy">CodeBuddy CLI</option><option value="trae">Trae</option><option value="loomy">Loomy</option><option value="qoder-cn">Qoder CN</option><option value="qoder-global">Qoder Global</option><option value="dumate">DuMate</option></select></label>
             <label class="history-source-control"><span data-i18n="history.source">数据来源</span><select id="history-source" aria-label="数据来源" data-i18n-aria-label="history.source"><option value="all" data-i18n="history.allSources">全部来源</option></select></label>
             <label><span data-i18n="history.start">开始日期</span><input id="history-start" type="date"></label>
             <label><span data-i18n="history.end">结束日期</span><input id="history-end" type="date"></label>
@@ -435,6 +435,7 @@
           <div id="account-list" class="account-list"></div>
           <div id="trae-list" class="account-list"></div>
           <div id="qoder-list" class="account-list"></div>
+          <div id="dumate-list" class="account-list"></div>
           <div id="loomy-list" class="account-list"></div>
         </div>
         <div class="account-section">
@@ -500,7 +501,7 @@
           <p id="mapping-description" class="section-note" data-i18n="mapping.description">按厂商将原始模型 ID 映射为统一名称；未配置时使用原始 ID。</p></div>
           <button id="mapping-close" class="modal-close" type="button" aria-label="关闭" data-i18n-aria-label="unified.close">×</button></div>
         <div class="mapping-form">
-          <div class="routing-row"><label for="mapping-scope" data-i18n="mapping.provider">厂商</label><select id="mapping-scope" autofocus><option value="workbuddy-domestic" data-i18n="unified.cn">WorkBuddy 国内</option><option value="workbuddy-global">WorkBuddy Global</option><option value="trae">Trae CN</option><option value="loomy">Loomy</option><option value="qoder-cn">Qoder CN</option><option value="qoder-global">Qoder Global</option></select></div>
+          <div class="routing-row"><label for="mapping-scope" data-i18n="mapping.provider">厂商</label><select id="mapping-scope" autofocus><option value="workbuddy-domestic" data-i18n="unified.cn">WorkBuddy 国内</option><option value="workbuddy-global">WorkBuddy Global</option><option value="trae">Trae CN</option><option value="loomy">Loomy</option><option value="qoder-cn">Qoder CN</option><option value="qoder-global">Qoder Global</option><option value="dumate">DuMate</option></select></div>
           <div class="routing-row"><label for="mapping-upstream" data-i18n="mapping.upstream">原始模型 ID</label><input id="mapping-upstream" maxlength="256" autocomplete="off"></div>
           <div class="routing-row"><label for="mapping-name" data-i18n="mapping.name">映射名称</label><input id="mapping-name" maxlength="256" autocomplete="off"></div>
           <button id="mapping-save" class="button small primary" type="button" data-i18n="mapping.save">保存映射</button>
@@ -520,7 +521,7 @@
         <fieldset id="policy-fields" class="policy-grid">
           <legend data-i18n="policy.rule">规则设置</legend>
           <label><span data-i18n="policy.id">规则 ID</span><input id="policy-id" maxlength="64" autocomplete="off"></label>
-          <label><span data-i18n="policy.provider">供应商</span><select id="policy-provider"><option value="loomy">Loomy</option><option value="workbuddy">WorkBuddy</option><option value="trae">Trae</option><option value="qoder-cn">Qoder CN</option><option value="qoder-global">Qoder Global</option></select></label>
+          <label><span data-i18n="policy.provider">供应商</span><select id="policy-provider"><option value="loomy">Loomy</option><option value="workbuddy">WorkBuddy</option><option value="trae">Trae</option><option value="qoder-cn">Qoder CN</option><option value="qoder-global">Qoder Global</option><option value="dumate">DuMate</option></select></label>
           <label><span data-i18n="policy.http">HTTP 状态码（可选）</span><input id="policy-http" type="number" min="400" max="599" placeholder="429"></label>
           <label><span data-i18n="policy.code">业务码（可选，精确匹配）</span><input id="policy-code" maxlength="128" autocomplete="off"></label>
           <label><span data-i18n="policy.type">错误类型（可选，精确匹配）</span><input id="policy-type" maxlength="128" autocomplete="off" placeholder="rate_limit_error"></label>
@@ -538,7 +539,7 @@
         <button id="policy-save" class="button small primary" type="button" data-i18n="policy.save">保存全部规则</button>
         <div class="policy-preview"><h3 data-i18n="policy.preview">离线预览</h3><p class="section-note" data-i18n="policy.previewNote">使用当前草稿，不查询余额、不发送模型请求。流式 HTTP 200 的错误会根据业务码或类型换算为错误状态码后匹配。</p>
           <div class="policy-grid">
-            <label><span data-i18n="policy.provider">供应商</span><select id="policy-test-provider"><option value="loomy">Loomy</option><option value="workbuddy">WorkBuddy</option><option value="trae">Trae</option><option value="qoder-cn">Qoder CN</option><option value="qoder-global">Qoder Global</option></select></label>
+            <label><span data-i18n="policy.provider">供应商</span><select id="policy-test-provider"><option value="loomy">Loomy</option><option value="workbuddy">WorkBuddy</option><option value="trae">Trae</option><option value="qoder-cn">Qoder CN</option><option value="qoder-global">Qoder Global</option><option value="dumate">DuMate</option></select></label>
             <label><span data-i18n="policy.testHttp">原始 HTTP 状态码</span><input id="policy-test-http" type="number" min="100" max="599" value="429"></label>
             <label><span data-i18n="policy.code">业务码（可选，精确匹配）</span><input id="policy-test-code" maxlength="128" value="429"></label>
             <label><span data-i18n="policy.type">错误类型（可选，精确匹配）</span><input id="policy-test-type" maxlength="128" value="rate_limit_error"></label>
@@ -560,6 +561,19 @@
           <button id="qoder-add" class="provider-option" type="button"><span>Qoder CN</span></button>
           <button id="qoder-global-add" class="provider-option" type="button"><span>Qoder Global</span></button>
           <button id="loomy-add" class="provider-option" type="button"><span>Loomy</span></button>
+          <button id="dumate-add" class="provider-option" type="button"><span>DuMate</span></button>
+        </div>
+      </div>
+    </div>
+    <div id="dumate-login" class="modal-backdrop" hidden>
+      <div class="modal-card loomy-dialog" role="dialog" aria-modal="true" aria-labelledby="dumate-title" aria-describedby="dumate-description">
+        <div class="modal-heading"><div><h2 id="dumate-title" data-i18n="dumate.title">关联 DuMate 桌面账号</h2>
+          <p id="dumate-description" class="section-note" data-i18n="dumate.description">请先在本机 DuMate 桌面客户端登录，再选择要关联的账号。凭据不会显示在页面中。</p></div>
+          <button id="dumate-close" class="modal-close" type="button" aria-label="关闭" data-i18n-aria-label="unified.close">×</button></div>
+        <div class="loomy-form">
+          <label class="loomy-field" for="dumate-profile"><span data-i18n="dumate.profile">桌面账号</span><select id="dumate-profile"></select></label>
+          <p id="dumate-status" class="loomy-status" role="status" aria-live="polite"></p>
+          <button id="dumate-submit" class="button primary loomy-submit" type="button" data-i18n="dumate.submit">验证并关联</button>
         </div>
       </div>
     </div>
@@ -718,6 +732,14 @@
           "routing.orderEmpty": "暂未取得此模型的候选账号，请刷新模型列表。",
           "routing.autoAssign": "按会话自动分配",
           "qoder.auto": "自动签到（10:05 / 21:00）",
+          "dumate.title": "关联 DuMate 桌面账号",
+          "dumate.description": "请先在本机 DuMate 桌面客户端登录，再选择要关联的账号。凭据不会显示在页面中。",
+          "dumate.profile": "桌面账号",
+          "dumate.submit": "验证并关联",
+          "dumate.empty": "未找到可用的桌面登录账号，请先在 DuMate 客户端登录。",
+          "dumate.linked": "已关联",
+          "dumate.success": "DuMate 账号关联成功。",
+          "dumate.delete": "确定删除这个 DuMate 账号？",
           "qoder.keepalive": "令牌保活",
           "qoder.logs": "运行记录",
           "qoder.noLogs": "暂无运行记录",
@@ -1180,6 +1202,14 @@
           "routing.orderEmpty": "No model candidates available. Refresh the model list.",
           "routing.autoAssign": "Assign by session",
           "qoder.auto": "Automatic check-in (10:05 / 21:00 UTC+8)",
+          "dumate.title": "Link a DuMate desktop account",
+          "dumate.description": "Sign in to the DuMate desktop app, then select an account. Credentials are never shown here.",
+          "dumate.profile": "Desktop account",
+          "dumate.submit": "Verify and link",
+          "dumate.empty": "No usable desktop accounts found. Sign in to DuMate first.",
+          "dumate.linked": "Linked",
+          "dumate.success": "DuMate account linked.",
+          "dumate.delete": "Delete this DuMate account?",
           "qoder.keepalive": "Token keepalive",
           "qoder.logs": "Activity log",
           "qoder.noLogs": "No activity yet",
@@ -1786,6 +1816,7 @@
         renderAccounts();
         renderTrae();
         renderLoomy();
+        renderDumate();
         void refreshQoder();
         if (routingView.loaded) renderRouting();
         renderCooldowns();
@@ -2217,7 +2248,7 @@
         panel.className = "model-panel";
         const button = makeButton(t(view.data ? "credits.refresh" : "credits.query"), "button small", async () => {
           view.loading = true; view.error = null;
-          if (provider === "workbuddy") renderAccounts(); else if (provider === "trae") renderTrae(); else if (provider.startsWith("qoder-")) void refreshQoder(); else renderLoomy();
+          if (provider === "workbuddy") renderAccounts(); else if (provider === "trae") renderTrae(); else if (provider.startsWith("qoder-")) void refreshQoder(); else if (provider === "dumate") renderDumate(); else renderLoomy();
           try {
             const prefix = provider === "workbuddy" ? "/accounts" : provider === "trae" ? "/trae/accounts" : "/loomy/accounts";
             const data = await request(`${prefix}/${encodeURIComponent(account.id)}/credits`);
@@ -2228,7 +2259,7 @@
             view.error = error && error.code === "unknown_balance" ? "credits.unknown" : error && error.code === "upstream_rejected" ? "credits.rejected" : "credits.error";
           } finally {
             view.loading = false;
-            if (provider === "workbuddy") renderAccounts(); else if (provider === "trae") renderTrae(); else if (provider.startsWith("qoder-")) void refreshQoder(); else renderLoomy();
+            if (provider === "workbuddy") renderAccounts(); else if (provider === "trae") renderTrae(); else if (provider.startsWith("qoder-")) void refreshQoder(); else if (provider === "dumate") renderDumate(); else renderLoomy();
           }
         });
         button.disabled = view.loading;
@@ -2268,7 +2299,7 @@
           if (view.open && !view.items && !view.loading) void loadProviderModels(provider, account, false);
           else if (provider === "workbuddy") renderAccounts();
           else if (provider === "trae") renderTrae();
-          else if (provider.startsWith("qoder-")) void refreshQoder(); else renderLoomy();
+          else if (provider.startsWith("qoder-")) void refreshQoder(); else if (provider === "dumate") renderDumate(); else renderLoomy();
         });
         toggle.setAttribute("aria-expanded", String(view.open));
         heading.append(toggle);
@@ -2306,14 +2337,14 @@
         const sequence = ++view.sequence;
         view.loading = true;
         view.error = false;
-        if (provider === "workbuddy") renderAccounts(); else if (provider === "trae") renderTrae(); else if (provider.startsWith("qoder-")) void refreshQoder(); else renderLoomy();
+        if (provider === "workbuddy") renderAccounts(); else if (provider === "trae") renderTrae(); else if (provider.startsWith("qoder-")) void refreshQoder(); else if (provider === "dumate") renderDumate(); else renderLoomy();
         try {
           const query = refresh ? "?refresh=true" : "";
           const result = provider === "workbuddy"
             ? await request(`/accounts/${encodeURIComponent(account.id)}/models${query}`)
             : provider === "trae"
               ? await request(`/trae/v1/models${query}`, {root: true, headers: {"X-Trae-Account-Id": account.id}})
-              : provider.startsWith('qoder-') ? await request(`${provider === 'qoder-cn' ? '/qoder' : '/qoder-global'}/accounts/${encodeURIComponent(account.id)}/models${query}`) : await request('/loomy/v1/models', {root: true, headers: {"X-Loomy-Account-Id": account.id}});
+              : provider.startsWith('qoder-') ? await request(`${provider === 'qoder-cn' ? '/qoder' : '/qoder-global'}/accounts/${encodeURIComponent(account.id)}/models${query}`) : provider === 'dumate' ? await request(`/dumate/accounts/${encodeURIComponent(account.id)}/models${query}`) : await request('/loomy/v1/models', {root: true, headers: {"X-Loomy-Account-Id": account.id}});
           if (view.sequence !== sequence) return;
           const items = provider === "workbuddy" ? result && result.models : result && result.data;
           if (!Array.isArray(items)) throw new Error("invalid model list");
@@ -2325,7 +2356,7 @@
         } finally {
           if (view.sequence === sequence) {
             view.loading = false;
-            if (provider === "workbuddy") renderAccounts(); else if (provider === "trae") renderTrae(); else if (provider.startsWith("qoder-")) void refreshQoder(); else renderLoomy();
+            if (provider === "workbuddy") renderAccounts(); else if (provider === "trae") renderTrae(); else if (provider.startsWith("qoder-")) void refreshQoder(); else if (provider === "dumate") renderDumate(); else renderLoomy();
           }
         }
       }
@@ -3047,7 +3078,7 @@
         if (event.key === "Escape") { closeAddDialog(); return; }
         if (event.key !== "Tab") return;
         const choices = [document.getElementById("add-dialog-close"), els.associate,
-          document.getElementById("add-workbuddy-global"), document.getElementById("trae-add"), document.getElementById("qoder-add"), document.getElementById("qoder-global-add"), document.getElementById("loomy-add")].filter((el) => !el.disabled);
+          document.getElementById("add-workbuddy-global"), document.getElementById("trae-add"), document.getElementById("qoder-add"), document.getElementById("qoder-global-add"), document.getElementById("loomy-add"), document.getElementById("dumate-add")].filter((el) => !el.disabled);
         const first = choices[0], last = choices[choices.length - 1];
         if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
         else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
@@ -3071,7 +3102,7 @@
       let qoderAccounts = [];
       const qoderMetricsAt = new Map();
       function providerLabel(provider, backend) {
-        const labels = {'qoder-cn':'Qoder CN','qoder-global':'Qoder Global',loomy:'Loomy',trae:'Trae CN','workbuddy-global':'WorkBuddy Global'};
+        const labels = {'qoder-cn':'Qoder CN','qoder-global':'Qoder Global',loomy:'Loomy',dumate:'DuMate',trae:'Trae CN','workbuddy-global':'WorkBuddy Global'};
         if (Object.hasOwn(labels, provider)) return labels[provider];
         if (provider === 'workbuddy' || provider === 'workbuddy-cn') return backend === 'global' ? 'WorkBuddy Global' : 'WorkBuddy CN';
         return provider || '';
@@ -3191,6 +3222,78 @@
       document.getElementById('qoder-global-add').addEventListener('click', () => { closeAddDialog(); void startQoderLogin(null, 'global'); });
       qoderCancel.addEventListener('click', async () => { if (qoderJob) { try { await request(`${qoderJobBase}/logins/${encodeURIComponent(qoderJob)}`, {method:'DELETE', write:true}); } catch (error) { qoderStatus.textContent = error.message; } } });
       void refreshQoder();
+
+      const dumateList = document.getElementById('dumate-list');
+      const dumateLogin = document.getElementById('dumate-login');
+      const dumateProfile = document.getElementById('dumate-profile');
+      const dumateStatus = document.getElementById('dumate-status');
+      const dumateSubmit = document.getElementById('dumate-submit');
+      const dumateClose = document.getElementById('dumate-close');
+      let dumateAccounts = [], dumateTarget = null, dumateGeneration = 0, dumateReturnFocus = null;
+      function closeDumateLogin() {
+        dumateGeneration += 1; dumateLogin.hidden = true; dumateTarget = null;
+        dumateStatus.textContent = ''; dumateProfile.replaceChildren();
+        if (dumateReturnFocus?.focus) dumateReturnFocus.focus();
+      }
+      async function openDumateLogin(accountId = null, returnFocus = addButton) {
+        const generation = ++dumateGeneration;
+        dumateTarget = accountId; dumateReturnFocus = returnFocus; dumateLogin.hidden = false;
+        dumateProfile.replaceChildren(); dumateStatus.textContent = t('models.loading'); dumateSubmit.disabled = true;
+        dumateClose.focus();
+        try {
+          const result = await request('/dumate/desktop-profiles');
+          if (generation !== dumateGeneration) return;
+          for (const profile of result.profiles || []) {
+            if (!profile.usable || (!accountId && profile.linked)) continue;
+            const option = document.createElement('option'); option.value = profile.profile_id;
+            option.textContent = profile.nickname || profile.profile_id;
+            dumateProfile.append(option);
+          }
+          dumateSubmit.disabled = !dumateProfile.options.length;
+          dumateStatus.textContent = dumateSubmit.disabled ? t('dumate.empty') : '';
+          if (!dumateSubmit.disabled) dumateProfile.focus();
+        } catch (error) { if (generation === dumateGeneration) dumateStatus.textContent = error.message; }
+      }
+      async function refreshDumate() {
+        try { const result = await request('/dumate/accounts'); dumateAccounts = result.accounts || []; renderDumate(); }
+        catch (error) { showErrorNotice(error); }
+      }
+      function renderDumate() {
+        dumateList.replaceChildren();
+        for (const account of dumateAccounts) {
+          const card = document.createElement('div'); card.className = 'account-card';
+          const info = document.createElement('div'); info.className = 'account-info';
+          info.append(makeText('strong', 'account-name', 'DuMate · ' + (account.nickname || account.id)), renderProviderModels('dumate', account));
+          const actions = document.createElement('div'); actions.className = 'account-actions';
+          const relogin = makeButton(t('button.relogin'), 'button small', () => openDumateLogin(account.id, relogin));
+          actions.append(relogin, makeButton(t('button.delete'), 'button small', async () => {
+            if (!window.confirm(t('dumate.delete'))) return;
+            try { await request(`/dumate/accounts/${encodeURIComponent(account.id)}`, {method:'DELETE', write:true}); modelViews.delete(`dumate:${account.id}`); await refreshDumate(); }
+            catch (error) { showErrorNotice(error); }
+          }));
+          card.append(info, actions); dumateList.append(card);
+        }
+      }
+      document.getElementById('dumate-add').addEventListener('click', () => { closeAddDialog(); void openDumateLogin(); });
+      dumateClose.addEventListener('click', closeDumateLogin);
+      dumateLogin.addEventListener('click', event => { if (event.target === dumateLogin) closeDumateLogin(); });
+      dumateLogin.addEventListener('keydown', event => {
+        if (event.key === 'Escape') { closeDumateLogin(); return; }
+        if (event.key !== 'Tab') return;
+        const choices = [dumateClose, dumateProfile, dumateSubmit].filter(el => !el.disabled);
+        if (event.shiftKey && document.activeElement === choices[0]) { event.preventDefault(); choices.at(-1).focus(); }
+        else if (!event.shiftKey && document.activeElement === choices.at(-1)) { event.preventDefault(); choices[0].focus(); }
+      });
+      dumateSubmit.addEventListener('click', async () => {
+        const generation = dumateGeneration; dumateSubmit.disabled = true;
+        try {
+          await request('/dumate/import-desktop', {method:'POST', write:true, body:{profile_id:dumateProfile.value, ...(dumateTarget ? {account_id:dumateTarget} : {})}});
+          if (generation === dumateGeneration) { closeDumateLogin(); showNotice('dumate.success', 'success'); }
+          await refreshDumate();
+        } catch (error) { if (generation === dumateGeneration) dumateStatus.textContent = error.message; }
+        finally { if (generation === dumateGeneration) dumateSubmit.disabled = false; }
+      });
+      void refreshDumate();
 
       const loomyList = document.getElementById('loomy-list');
       const loomyLogin = document.getElementById('loomy-login');
@@ -3855,7 +3958,7 @@
         const accountLabel = row => {
           const id = row.account_id;
           if (id === 'unknown' || id === 'unmanaged') return t('history.unknown');
-          const collection = row.provider?.startsWith('qoder-') ? qoderAccounts.filter(a => a.provider === row.provider) : row.provider==='trae' ? traeAccounts || [] : row.provider==='loomy' ? loomyAccounts || [] : state.accounts;
+          const collection = row.provider?.startsWith('qoder-') ? qoderAccounts.filter(a => a.provider === row.provider) : row.provider==='trae' ? traeAccounts || [] : row.provider==='loomy' ? loomyAccounts || [] : row.provider==='dumate' ? dumateAccounts || [] : state.accounts;
           const account = selected?.kind === 'proxy' || all ? collection.find(a => a.id === id) : null;
           return account?.nickname || account?.phone || account?.uid || id;
         };
@@ -3863,7 +3966,7 @@
           const list = historyElement(id); list.replaceChildren();
           for (const row of [...rows].sort((a,b) => total(b)-total(a)).slice(0,20)) {
             const line = document.createElement('div'); line.className = 'history-row';
-            const providerLabel = row.provider ? ({workbuddy:'WorkBuddy CN','workbuddy-global':'WorkBuddy Global',trae:'Trae',loomy:'Loomy','qoder-cn':'Qoder CN','qoder-global':'Qoder Global',codebuddy:'CodeBuddy CLI'}[row.provider] || row.provider)+' · ' : '';
+            const providerLabel = row.provider ? ({workbuddy:'WorkBuddy CN','workbuddy-global':'WorkBuddy Global',trae:'Trae',loomy:'Loomy',dumate:'DuMate','qoder-cn':'Qoder CN','qoder-global':'Qoder Global',codebuddy:'CodeBuddy CLI'}[row.provider] || row.provider)+' · ' : '';
             line.append(makeText('span','',field === 'account_id' ? (all ? providerLabel : '')+accountLabel(row) : row[field] === 'unknown' ? t('history.unknown') : row[field]),makeText('strong','',format(total(row)))); list.append(line);
           }
         }
@@ -3949,7 +4052,7 @@
         if (data.accounts.length && !overviewAccountRows.size) list.replaceChildren();
         const put = (node,text) => { if (node.textContent!==String(text)) node.textContent = String(text); };
         for (const account of data.accounts) {
-          const source = account.provider.startsWith('qoder-') ? qoderAccounts.filter(a => a.provider === account.provider) : account.provider.startsWith('workbuddy') ? state.accounts : account.provider === 'trae' ? (traeAccounts || []) : (loomyAccounts || []);
+          const source = account.provider.startsWith('qoder-') ? qoderAccounts.filter(a => a.provider === account.provider) : account.provider.startsWith('workbuddy') ? state.accounts : account.provider === 'trae' ? (traeAccounts || []) : account.provider === 'dumate' ? (dumateAccounts || []) : (loomyAccounts || []);
           const record = source.find(item => item.id === account.account_id || item.uid === account.account_id);
           const label = record && (record.nickname || record.phone || record.uid) || (account.account_id === 'unmanaged' ? t('overview.unmanaged') : account.account_id.slice(0, 12));
           const provider = providerLabel(account.provider, record?.backend);
@@ -4045,7 +4148,7 @@
         button.addEventListener("click", () => setSelectedBackend(button.dataset.backend));
       }
       if (els.language) els.language.addEventListener("change", () => setLanguage(els.language.value));
-      els.refresh.addEventListener("click", () => Promise.all([refreshAccounts(), refreshTrae(), refreshQoder(), refreshTravelSetting()]));
+      els.refresh.addEventListener("click", () => Promise.all([refreshAccounts(), refreshTrae(), refreshQoder(), refreshDumate(), refreshTravelSetting()]));
       els.associate.addEventListener("click", () => { closeAddDialog(); setSelectedBackend("domestic"); return startLogin(); });
       els.cancel.addEventListener("click", cancelLogin);
       els.retry.addEventListener("click", () => {

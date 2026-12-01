@@ -41,7 +41,7 @@ def validate_rules(rules):
         if not isinstance(rid, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', rid) or rid in ids:
             raise PolicyError('规则 ID 无效或重复')
         ids.add(rid)
-        if rule['provider'] not in ('workbuddy','trae','loomy','qoder-cn','qoder-global') or rule['kind'] not in KINDS or rule['on_exhausted'] not in ('return_error','switch'):
+        if rule['provider'] not in ('workbuddy','trae','loomy','qoder-cn','qoder-global','dumate') or rule['kind'] not in KINDS or rule['on_exhausted'] not in ('return_error','switch'):
             raise PolicyError('供应商、业务类型或处理动作无效')
         if type(rule['enabled']) is not bool or type(rule['check_balance']) is not bool:
             raise PolicyError('策略开关必须是布尔值')
@@ -265,6 +265,8 @@ runtime = PolicyRuntime()
 
 
 async def fetch_balance(manager, target):
+    if target['provider'] == 'dumate':
+        raise ValueError('DuMate balance is unavailable')
     if target['provider'].startswith('qoder-'):
         from codebuddy_proxy.model_routing import get_qoder_accounts
         result = await get_qoder_accounts(manager, target['provider'][6:]).operate(target['account_id'], 'credits')

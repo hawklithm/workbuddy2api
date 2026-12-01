@@ -13,6 +13,7 @@ DEFAULTS = {
     'loomy': {'connect': 15, 'read': 300},
     'qoder': {'connect': 15, 'read': 300},
     'trae': {'connect': 15, 'read': 300},
+    'dumate': {'connect': 15, 'read': 300},
 }
 
 

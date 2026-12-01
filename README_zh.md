@@ -2,7 +2,7 @@
 
 > 认证由 `buddy-agent-auth` 提供，签到和旅行逻辑由 `buddy-agent-checkin`（DailyCheckin）提供。
 
-> 一个本地 API 代理，将 WorkBuddy、Trae CN、Loomy 和 Qoder CN / Global 模型接入 OpenAI、Anthropic 和 Responses 兼容接口。
+> 一个本地 API 代理，将 WorkBuddy、Trae CN、Loomy、Qoder CN / Global 和 DuMate 模型接入 OpenAI、Anthropic 和 Responses 兼容接口。
 
 > **English version: see [README.md](README.md).**
 
@@ -15,6 +15,8 @@ Trae CN 的实验性 OpenAI 入口包括 `GET /trae/v1/models` 和 `POST /trae/v
 账号管理页可按账号手动查询 WorkBuddy 和 Trae CN 剩余积分及积分包；查询失败或上游未提供可解析额度时显示未知，不当作零积分。
 
 账号管理页也支持通过设备授权关联 Qoder CN 和 Qoder Global 账号，并手动查询及领取每日活动，两区账号独立保存。国际版签到会尝试读取本机官方客户端的机器身份；组件不可用时，活动可能被上游过滤。支持积分查询、手动签到、令牌保活、默认关闭的自动签到以及模型代理；活动未开放或上游未确认领取时会明确显示状态。国际版已验证模型和额度查询，真实领取及国内版调用尚未验收。详见 [Qoder 接入说明](docs/qoder-provider-integration.md)。
+
+DuMate 接入使用已登录桌面客户端的账号档案：在账号管理页选择桌面账号并显式关联，验证后才可在模型路由中使用。代理只保存桌面档案引用及身份校验信息，Cookie 留在桌面客户端、短期网关令牌仅缓存在内存；桌面退出登录、删除档案或更换账号后需重新关联。支持统一入口下的模型目录与流式/非流式调用；DuMate 积分及签到暂未接入。Windows 已使用一个真实桌面账号验证目录和简单文本请求，其他系统及真实工具调用尚未验收。`DUMATE_USER_DATA` 可指定非默认桌面数据目录。
 
 账号管理页的“模型路由”标签按账号实际获取的模型列表配置供应商和账号。未配置模型从提供该模型的供应商默认账号中选择，多个供应商都提供时优先 WorkBuddy；没有可用模型清单或路由账号失效时返回错误。按模型自动切换默认关闭。
 
@@ -33,7 +35,7 @@ Trae CN 的实验性 OpenAI 入口包括 `GET /trae/v1/models` 和 `POST /trae/v
 - **DSML 解析** - 自动识别和转换 DeepSeek 标记语言（DSML）格式的工具调用
 - **流式响应** - 支持 SSE 流式输出，实时返回生成内容，内置可配置的上游超时保护
 - **国内版与国际版后端** - 默认连接国内版 CodeBuddy，通过 `--global` 切换国际版，并隔离登录态和模型列表
-- **多供应商账号管理** - 关联 WorkBuddy、Trae CN、Loomy 和 Qoder 账号，查看模型列表及可用积分
+- **多供应商账号管理** - 关联 WorkBuddy、Trae CN、Loomy、Qoder 和 DuMate 账号，查看模型列表及可用积分
 - **模型路由与会话分配** - 按模型配置账号，可选启用会话绑定及账号自动切换
 - **每日签到** - 手动检查和签到，或分别启用供应商的后台自动签到
 ---
@@ -618,7 +620,8 @@ curl http://127.0.0.1:8787/v1/messages \
   "workbuddy": {"connect": 30, "read": 300},
   "loomy": {"connect": 15, "read": 300},
   "qoder": {"connect": 15, "read": 300},
-  "trae": {"connect": 15, "read": 300}
+  "trae": {"connect": 15, "read": 300},
+  "dumate": {"connect": 15, "read": 300}
 }
 ```
 

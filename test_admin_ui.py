@@ -103,6 +103,8 @@ class Element {
   }
   append(...nodes) { for(const node of nodes){if(node&&typeof node==='object'){node.remove?.();node.parentNode=this;}this.children.push(node);} }
   prepend(node) { if(node&&typeof node==='object'){node.remove?.();node.parentNode=this;}this.children.unshift(node); }
+  get options() { return this.children; }
+  focus() {}
   replaceChildren(...nodes) { for(const node of this.children)if(node&&typeof node==='object')node.parentNode=null;this.children=[];this.append(...nodes); }
   remove() { if(this.parentNode){this.parentNode.children=this.parentNode.children.filter(n=>n!==this);this.parentNode=null;} }
   showModal() { this.open = true; }
@@ -149,7 +151,7 @@ function makePageElements() {
     'retry-button', 'manual-auth-link', 'auto-switch-toggle', 'settings-status',
     'auto-checkin-toggle', 'checkin-settings-status', 'travel-auto', 'travel-message', 'sync-status', 'language-select',
     'trae-list', 'trae-message', 'trae-login-status', 'trae-login-link', 'trae-cancel',
-    'trae-auto', 'trae-add', 'qoder-add', 'qoder-global-add', 'qoder-list', 'qoder-login-status', 'qoder-login-link', 'qoder-cancel', 'loomy-list', 'loomy-login', 'loomy-close', 'loomy-status', 'loomy-phone', 'loomy-code', 'loomy-add', 'loomy-send', 'loomy-submit', 'add-account-button', 'add-account-dialog', 'add-dialog-close', 'add-workbuddy-global',
+    'trae-auto', 'trae-add', 'qoder-add', 'qoder-global-add', 'qoder-list', 'qoder-login-status', 'qoder-login-link', 'qoder-cancel', 'loomy-list', 'loomy-login', 'loomy-close', 'loomy-status', 'loomy-phone', 'loomy-code', 'loomy-add', 'loomy-send', 'loomy-submit', 'dumate-add', 'dumate-list', 'dumate-login', 'dumate-profile', 'dumate-status', 'dumate-submit', 'dumate-close', 'add-account-button', 'add-account-dialog', 'add-dialog-close', 'add-workbuddy-global',
     'accounts-tab', 'routing-tab', 'accounts-panel', 'routing-panel', 'routing-refresh', 'routing-status', 'routing-list', 'routing-default-account', 'routing-default-trae',
     'switch-order-popover', 'switch-order-title', 'switch-order-close', 'switch-order-list', 'switch-order-status', 'switch-order-save', 'switch-order-reset',
     'mapping-open', 'mapping-dialog', 'mapping-close', 'mapping-scope', 'mapping-upstream', 'mapping-name', 'mapping-save', 'mapping-status', 'mapping-list',
@@ -171,6 +173,7 @@ function makePageElements() {
   elements['associate-button'].append(label);
   elements['add-account-dialog'].hidden = true;
   elements['loomy-login'].hidden = true;
+  elements['dumate-login'].hidden = true;
   elements['switch-order-popover'].hidden = true;
   return elements;
 }
@@ -303,6 +306,7 @@ function startPage(document, window, fetch, clock = Date) {
   const adaptedFetch = (url, options) => url.includes('/travel')
     ? (fetch.travel ? fetch.travel(url, options || {}) : Promise.resolve(jsonResponse({enabled: false})))
     : url.includes('/loomy/') ? (fetch.loomy ? fetch.loomy(url, options || {}) : Promise.resolve(jsonResponse({accounts: []})))
+    : url.includes('/dumate/') ? (fetch.dumate ? fetch.dumate(url, options || {}) : Promise.resolve(jsonResponse({accounts: []})))
     : (url.includes('/qoder/') || url.includes('/qoder-global/'))
     ? (fetch.qoder ? fetch.qoder(url, options || {}) : Promise.resolve(jsonResponse({accounts: []})))
     : url.includes('/trae/')
@@ -1834,6 +1838,38 @@ async function verifyLoomyLoginDialog() {
   assert.equal(elements['loomy-login'].hidden, true);
 }
 
+async function verifyDumateDesktopImport() {
+  const elements = makePageElements(), document = makeDocument(elements), {window} = makeWindow(makeTimers());
+  const writes = [];
+  async function fetch(url) {
+    if (url.endsWith('/accounts')) return jsonResponse(snapshotFixture([]));
+    if (url.endsWith('/settings')) return jsonResponse(settingsFixture());
+    return jsonResponse({});
+  }
+  fetch.dumate = async (url, options = {}) => {
+    if (url.endsWith('/desktop-profiles')) return jsonResponse({profiles:[{profile_id:'p1',nickname:'桌面账号',usable:true,linked:false}]});
+    if (url.endsWith('/dumate/accounts')) return jsonResponse({accounts:[{id:'a1',nickname:'已有账号',profile_id:'p1'}]});
+    if (url.endsWith('/import-desktop')) {
+      writes.push({body:JSON.parse(options.body), marked:options.headers.get('X-Account-Manager')});
+      return jsonResponse({account_id:'a1'});
+    }
+    return jsonResponse({ok:true});
+  };
+  startPage(document, window, fetch); await flushMany();
+  await elements['dumate-add'].dispatch('click'); await flushMany();
+  assert.equal(elements['dumate-login'].hidden, false);
+  assert.equal(elements['dumate-profile'].options.length, 1);
+  elements['dumate-profile'].value = 'p1';
+  await elements['dumate-submit'].dispatch('click'); await flushMany();
+  assert.deepEqual(writes[0], {body:{profile_id:'p1'}, marked:'1'});
+  assert.equal(elements['dumate-login'].hidden, true);
+  const relogin = walk(elements['dumate-list']).find(node => node.textContent === '重新登录');
+  assert.ok(relogin); await relogin.dispatch('click'); await flushMany();
+  elements['dumate-profile'].value = 'p1';
+  await elements['dumate-submit'].dispatch('click'); await flushMany();
+  assert.deepEqual(writes[1], {body:{profile_id:'p1',account_id:'a1'}, marked:'1'});
+}
+
 async function verifyLoomyStatusFeedback() {
   const elements = makePageElements(), document = makeDocument(elements), {window} = makeWindow(makeTimers());
   elements['loomy-login'].hidden = true;
@@ -2024,6 +2060,7 @@ async function verifyCatTravelControls() {
   await verifyHistoryOverview();
   await verifyModelMappingControls();
   await verifyLoomyLoginDialog();
+  await verifyDumateDesktopImport();
   await verifyLoomyStatusFeedback();
   await verifyQoderGlobalControls();
   await verifyQoderProviderControls();
