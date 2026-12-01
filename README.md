@@ -27,7 +27,7 @@ Use the Model routing tab to select a provider and account for each model offere
 - **Message compression** - Intelligently compresses historical messages to dramatically reduce token usage (ideal for long-context scenarios such as Codex CLI)
 - **Tool call support** - Full support for function calling and tool use, with automatic filtering of invalid tool definitions
 - **DSML parsing** - Automatically detects and converts DeepSeek Markup Language (DSML) tool calls
-- **Streaming responses** - SSE streaming output, returning generated content in real time, with built-in 60-second timeout protection
+- **Streaming responses** - SSE streaming output, returning generated content in real time, with configurable upstream timeouts
 - **Domestic and international backends** - Uses domestic CodeBuddy by default and switches to the international CodeBuddy service with `--global`, with isolated sessions and model catalogs
 - **Multi-provider accounts** - Link WorkBuddy, Trae CN, Loomy, and Qoder accounts and inspect models and available credits
 - **Model and session routing** - Select an account per model, with optional session assignment and account switching
@@ -935,7 +935,7 @@ uv run --with workbuddy2api python -m codebuddy_proxy \
 
 - **Architecture**: FastAPI + httpx (async)
 - **Concurrency**: supports 1000+ concurrent requests
-- **Timeouts**: connect 10 seconds, read 30 seconds
+- **Timeouts**: upstream connect/read timeouts are configurable in `~/.workbuddy2api/proxy-timeouts.json`; defaults are 30/300 seconds for WorkBuddy and 15/300 seconds for Loomy, Qoder, and Trae. See the [timeout configuration](README_zh.md#上游模型请求超时).
 - **Streaming**: full streaming logs (started / progress / completed / timeout)
 
 ## Disclaimer

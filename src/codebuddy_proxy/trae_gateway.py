@@ -14,6 +14,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from codebuddy_proxy import traffic
 from codebuddy_proxy.routing_diagnostics import safe_text
+from codebuddy_proxy.upstream_timeouts import upstream_timeout
 
 URL = "https://trae-api-cn.mchost.guru/api/agent/v3/llm_utils_chat"
 APP_ID = "6eefa01c-1036-4c7e-9ca5-d891f63bfcd8"
@@ -325,7 +326,7 @@ async def forward_trae(body, accounts, account_id=None):
 
 async def _send_trae(body, upstream, token, device, machine):
     await traffic.observe_request(upstream)
-    client = httpx.AsyncClient(timeout=httpx.Timeout(120, connect=15))
+    client = httpx.AsyncClient(timeout=upstream_timeout('trae'))
     try:
         response = await client.send(client.build_request("POST", URL, headers=headers(token, device, machine), json=upstream), stream=True)
     except httpx.HTTPError:

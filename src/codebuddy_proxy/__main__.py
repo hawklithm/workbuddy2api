@@ -53,6 +53,7 @@ from codebuddy_proxy.backend_profile import (
 from codebuddy_proxy.codebuddy_client_demo import CodeBuddyClient, CodeBuddyError
 from daily_checkin.workbuddy_api import create_legacy_router
 from codebuddy_proxy.upstream_request import ChatRequestPreparer
+from codebuddy_proxy.upstream_timeouts import upstream_timeout, timed_lines, StreamLimitTimeout
 from codebuddy_proxy.session_context import SessionContext, SESSION_ID_HEADERS
 from codebuddy_proxy.prompt_rewrite import PromptRewriter, should_degrade
 from codebuddy_proxy.reasoning import ReasoningNormalizer
@@ -1827,7 +1828,7 @@ async def _forward_chat_once_impl(body, protocol, original, state):
 
     if stream:
         # 上游响应头必须在客户端 StreamingResponse 开始之前读取，否则 400 会被包装成 200。
-        upstream_client = httpx.AsyncClient(timeout=httpx.Timeout(30.0, read=300.0))
+        upstream_client = httpx.AsyncClient(timeout=upstream_timeout('workbuddy'))
         preflight_request_id = uuid.uuid4().hex
 
         async def open_preflight_response():
@@ -2111,7 +2112,7 @@ async def stream_upstream(
     try:
         # Existing direct stream_upstream callers remain supported. The HTTP
         # endpoint supplies a pre-opened response to preserve upstream status.
-        timeout_config = httpx.Timeout(30.0, read=300.0)
+        timeout_config = upstream_timeout('workbuddy')
         async with (nullcontext() if prepared_upstream else httpx.AsyncClient(timeout=timeout_config)) as client:
             async with (
                 _prepared_upstream_response(*prepared_upstream)
@@ -2170,11 +2171,11 @@ async def stream_upstream(
                 client_timeout = body.get("max_stream_duration")
                 client_idle_timeout = body.get("max_idle_duration")
                 
-                # 空闲超时：默认60秒，客户端可配置（10-300秒）
+                # 空闲超时默认使用 WorkBuddy 读取超时，客户端可配置（10-300秒）
                 if client_idle_timeout is not None:
                     MAX_IDLE_DURATION = min(max(int(client_idle_timeout), 10), 300)
                 else:
-                    MAX_IDLE_DURATION = 60  # 60秒没有新数据则超时
+                    MAX_IDLE_DURATION = upstream_timeout('workbuddy').read
                 
                 # 总时长上限：默认30分钟，客户端可配置（最大2小时）
                 if client_timeout is not None:
@@ -2182,37 +2183,8 @@ async def stream_upstream(
                 else:
                     MAX_TOTAL_DURATION = 1800  # 30分钟绝对上限
                 
-                last_chunk_time = time.time()  # 记录最后一次收到chunk的时间
-                
-                # 异步迭代行（自动处理超时和分块）
-                async for line in resp.aiter_lines():
-                    current_time = time.time()
-                    
-                    # 【保护1】检查空闲超时：距离上次chunk超过N秒
-                    idle_time = current_time - last_chunk_time
-                    if idle_time > MAX_IDLE_DURATION:
-                        diagnostic("stream_idle_timeout", protocol=protocol,
-                                  chunks=chunk_count, 
-                                  idle_time=round(idle_time, 2),
-                                  max_idle=MAX_IDLE_DURATION)
-                        state.write_log("stream_idle_timeout", protocol=protocol,
-                                       chunks=chunk_count, idle_time=round(idle_time, 2))
-                        break  # 空闲超时，结束流
-                    
-                    # 【保护2】检查总时长上限：防止无限期运行
-                    total_elapsed = current_time - stream_start_time
-                    if total_elapsed > MAX_TOTAL_DURATION:
-                        diagnostic("stream_total_duration_exceeded", protocol=protocol,
-                                  chunks=chunk_count, 
-                                  elapsed=round(total_elapsed, 2),
-                                  max_duration=MAX_TOTAL_DURATION)
-                        state.write_log("stream_total_duration_exceeded", protocol=protocol,
-                                       chunks=chunk_count, elapsed=round(total_elapsed, 2))
-                        break  # 总时长超限，结束流
-                    
-                    # 更新最后chunk时间
-                    last_chunk_time = current_time
-                    
+                async for line in timed_lines(resp.aiter_lines(), MAX_IDLE_DURATION, MAX_TOTAL_DURATION):
+
                     # 【日志】进度记录（每10个chunk且间隔5秒）
                     if chunk_count > 0 and chunk_count % 10 == 0:
                         now = time.time()
@@ -2513,6 +2485,10 @@ async def stream_upstream(
         outcome = "completed" if done_seen else "incomplete"
 
     except httpx.TimeoutException as exc:
+        if isinstance(exc, StreamLimitTimeout):
+            event = "stream_idle_timeout" if exc.kind == "idle" else "stream_total_duration_exceeded"
+            diagnostic(event, protocol=protocol, chunks=chunk_count, elapsed=round(time.time() - stream_start_time, 2))
+            state.write_log(event, protocol=protocol, chunks=chunk_count, elapsed=round(time.time() - stream_start_time, 2))
         outcome = "failed"
         # 【日志】超时
         details = {"request_id": request_id, **exception_details(exc)}
@@ -2599,8 +2575,8 @@ async def collect_upstream(
     dsml_buffer = DSMLStreamBuffer()
     
     try:
-        # 使用合理的超时配置：连接超时30s，读取超时300s
-        timeout_config = httpx.Timeout(30.0, read=300.0)
+        # Use the configured WorkBuddy upstream timeouts.
+        timeout_config = upstream_timeout('workbuddy')
         async with httpx.AsyncClient(timeout=timeout_config) as client:
             async with open_upstream_stream(client, url, headers, body, protocol, request_id) as resp:
                 if resp.status_code != 200:

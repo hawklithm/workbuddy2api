@@ -58,6 +58,30 @@ def events(harness, event):
 
 
 @pytest.mark.parametrize("protocol", ["openai", "responses", "anthropic"])
+def test_stalled_stream_emits_timeout_without_replay(harness, monkeypatch, protocol):
+    calls = []
+
+    class Stalled(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield f"data: {json.dumps(CHUNK)}\n\n".encode()
+            await asyncio.Event().wait()
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(200, stream=Stalled())
+
+    harness.install(handler)
+    timed_lines = proxy.timed_lines
+    monkeypatch.setattr(proxy, "timed_lines", lambda lines, idle, total: timed_lines(lines, .02, 1))
+    output = asyncio.run(read_stream(protocol))
+    assert len(calls) == 1
+    assert b"timeout" in output
+    assert len(events(harness, "stream_idle_timeout")) == 1
+    assert events(harness, "stream_failed")
+    assert not events(harness, "stream_completed")
+
+
+@pytest.mark.parametrize("protocol", ["openai", "responses", "anthropic"])
 @pytest.mark.parametrize("error_type", [httpx.ConnectError, httpx.ConnectTimeout])
 @pytest.mark.parametrize("failure_count", [1, 2])
 def test_connection_retry_recovers_once_without_duplicate_output(

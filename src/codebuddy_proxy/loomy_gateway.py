@@ -13,6 +13,7 @@ from codebuddy_proxy import loomy_protocol as protocol
 from codebuddy_proxy.loomy_accounts import LoomyAccounts
 from codebuddy_proxy import traffic
 from codebuddy_proxy.routing_diagnostics import current_trace, error_fields, safe_text
+from codebuddy_proxy.upstream_timeouts import upstream_timeout
 
 router = APIRouter()
 ERROR_LOG_TIMEOUT = 2
@@ -104,7 +105,7 @@ async def _send_loomy(body, account):
     if body.get('stream') and 'stream_options' not in body:
         body = {**body, 'stream_options': {'include_usage': True}}
     await traffic.observe_request(body)
-    client = httpx.AsyncClient(timeout=httpx.Timeout(120, connect=15), follow_redirects=False)
+    client = httpx.AsyncClient(timeout=upstream_timeout('loomy'), follow_redirects=False)
     try:
         response = await client.send(client.build_request('POST', protocol.API_URL + '/chat/completions',
                                       headers=protocol.model_headers(account['session']), json=body), stream=True)
