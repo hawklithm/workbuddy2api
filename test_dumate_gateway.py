@@ -81,6 +81,48 @@ def test_successful_nonstream_forwards_request_and_usage(monkeypatch):
     asyncio.run(run())
 
 
+@pytest.mark.parametrize('stream', [False, True])
+def test_dumate_developer_role_is_normalized_at_upstream_boundary(monkeypatch, stream):
+    messages = [
+        {'role': 'system', 'content': 'existing instruction'},
+        {'role': 'developer', 'name': 'client', 'content': [{'type': 'text', 'text': 'guide'}]},
+        {'role': 'user', 'content': 'check the fixture'},
+        {'role': 'assistant', 'content': None, 'tool_calls': [
+            {'id': 'call_1', 'type': 'function', 'function': {'name': 'lookup', 'arguments': '{}'}},
+        ]},
+        {'role': 'tool', 'tool_call_id': 'call_1', 'content': 'fixture'},
+        {'role': 'developer', 'content': 'follow-up instruction'},
+    ]
+    body = {'model': 'deepseek-test', 'messages': messages, 'stream': stream}
+    original = json.dumps(body)
+    expected = [{**msg, 'role': 'system'} if msg['role'] == 'developer' else msg for msg in messages]
+    seen = []
+
+    def handle(request):
+        sent = json.loads(request.content)
+        seen.append(sent)
+        if any(msg['role'] == 'developer' for msg in sent['messages']):
+            return httpx.Response(400, json={'type': 'invalid_request_error',
+                                            'message': 'unknown role developer'})
+        if stream:
+            return httpx.Response(200, content=b'data: [DONE]\n\n',
+                                  headers={'Content-Type': 'text/event-stream'})
+        return httpx.Response(200, json={'choices': []})
+
+    install_transport(monkeypatch, handle)
+
+    async def run():
+        response = await gateway.forward_dumate(body, Accounts(), 'id-1')
+        assert response.status_code == 200
+        if stream:
+            assert b''.join([part async for part in response.body_iterator]) == b'data: [DONE]\n\n'
+
+    asyncio.run(run())
+    assert len(seen) == 1
+    assert seen[0]['messages'] == expected
+    assert json.dumps(body) == original
+
+
 def test_stream_refresh_before_first_byte_and_never_replays_after_output(monkeypatch):
     calls = []
     class Interrupt(httpx.AsyncByteStream):

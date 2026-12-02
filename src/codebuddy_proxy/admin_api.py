@@ -416,7 +416,7 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
         _require_write_header(request)
         payload = await _read_json_object(request,65536)
         if (set(payload) != {'rules','provider','http_status','error','retry_after'}
-                or payload.get('provider') not in ('workbuddy','trae','loomy','qoder-cn','qoder-global','dumate')
+                or payload.get('provider') not in ('workbuddy','trae','loomy','qoder-cn','qoder-global','dumate','codearts')
                 or type(payload.get('http_status')) is not int or not 100 <= payload['http_status'] <= 599
                 or not isinstance(payload.get('error'),dict)
                 or payload.get('retry_after') is not None and not isinstance(payload['retry_after'],str)):
@@ -563,6 +563,10 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
                     from codebuddy_proxy.model_routing import get_dumate_accounts
                     dumate = get_dumate_accounts(manager)
                     accounts = [a['id'] for a in (await dumate.snapshot())['accounts']] if dumate else []
+                elif provider == 'codearts':
+                    from codebuddy_proxy.model_routing import get_codearts_accounts
+                    codearts = get_codearts_accounts(manager)
+                    accounts = [a['id'] for a in (await codearts.snapshot())['accounts']] if codearts else []
                 else:
                     loomy = get_loomy_accounts(manager)
                     accounts = [a['id'] for a in (await loomy.snapshot())['accounts']] if loomy else []
@@ -585,7 +589,7 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
         manager = get_manager()
         if target is not None:
             if (not isinstance(target, dict) or set(target) != {'provider', 'account_id'}
-                    or target.get('provider') not in ('workbuddy', 'trae', 'loomy', 'qoder-cn', 'qoder-global', 'dumate') or not isinstance(target.get('account_id'), str)):
+                    or target.get('provider') not in ('workbuddy', 'trae', 'loomy', 'qoder-cn', 'qoder-global', 'dumate', 'codearts') or not isinstance(target.get('account_id'), str)):
                 raise HTTPException(400, '请求参数无效')
             candidates, _ = await list_candidates(request.app, manager)
             if not any(item['provider'] == target['provider'] and item['account_id'] == target['account_id'] for item in candidates.get(model, [])):
@@ -672,7 +676,7 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
         payload = await _read_json_object(request, _MAX_SETTINGS_BODY)
         if (set(payload) != {'model', 'provider', 'account_id', 'enabled'}
                 or not isinstance(payload['model'], str) or not payload['model'].strip() or len(payload['model']) > 256
-                or payload['provider'] not in ('workbuddy', 'trae', 'loomy', 'qoder-cn', 'qoder-global', 'dumate')
+                or payload['provider'] not in ('workbuddy', 'trae', 'loomy', 'qoder-cn', 'qoder-global', 'dumate', 'codearts')
                 or not isinstance(payload['account_id'], str) or not payload['account_id']
                 or type(payload['enabled']) is not bool):
             raise HTTPException(400, '请求参数无效')
@@ -1096,6 +1100,145 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
         _require_write_header(request)
         try:
             return await qoder_manager(request).operate(account_id, 'keepalive')
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    def codearts_manager():
+        from codebuddy_proxy.model_routing import get_codearts_accounts
+        return get_codearts_accounts(get_manager(), create=True)
+
+    def safe_codearts_checkin(value):
+        if not isinstance(value, dict):
+            return None
+        return {key: value[key] for key in ('status', 'message', 'checked_at', 'campaign_id', 'claimable') if key in value}
+
+    @router.get('/admin/api/codearts/accounts')
+    async def codearts_list():
+        try:
+            data = await codearts_manager().snapshot()
+            return {'accounts': [{**{k: a[k] for k in ('id', 'nickname') if k in a},
+                                  'checkin': safe_codearts_checkin(a.get('checkin'))} for a in data['accounts']],
+                    'settings': {'auto_checkin_enabled': data.get('settings', {}).get('auto_checkin_enabled') is True},
+                    'active_account_id': data.get('active_account_id')}
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.get('/admin/api/codearts/desktop-profiles')
+    async def codearts_profiles():
+        try:
+            data = await codearts_manager().list_desktop_profiles()
+            return {'profiles': [{k: p[k] for k in ('profile_id', 'nickname', 'usable', 'linked') if k in p}
+                                 for p in data['profiles']]}
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.post('/admin/api/codearts/logins', status_code=202)
+    async def codearts_login(request: Request):
+        _require_write_header(request)
+        payload = await _read_json_object(request, _MAX_LOGIN_BODY)
+        if (set(payload) - {'account_id'} or
+                ('account_id' in payload and (not isinstance(payload['account_id'], str) or not payload['account_id']))):
+            raise HTTPException(400, '请求参数无效')
+        try:
+            job = await codearts_manager().start_login(payload.get('account_id'))
+            return {key: job[key] for key in ('job_id', 'authorization_url', 'expires_in') if key in job}
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.post('/admin/api/codearts/logins/{job_id}/poll')
+    async def codearts_login_status(job_id: str, request: Request):
+        _require_write_header(request)
+        try:
+            result = await codearts_manager().login_job(job_id)
+            return {key: result[key] for key in ('status', 'account_id', 'message') if key in result}
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.delete('/admin/api/codearts/logins/{job_id}')
+    async def codearts_cancel_login(job_id: str, request: Request):
+        _require_write_header(request)
+        try:
+            result = await codearts_manager().login_job(job_id, cancel=True)
+            return {key: result[key] for key in ('status', 'account_id', 'message') if key in result}
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.post('/admin/api/codearts/import-desktop')
+    async def codearts_import(request: Request):
+        _require_write_header(request)
+        payload = await _read_json_object(request, _MAX_LOGIN_BODY)
+        if (set(payload) - {'profile_id', 'account_id'} or
+                not isinstance(payload.get('profile_id'), str) or not payload['profile_id'] or
+                ('account_id' in payload and (not isinstance(payload['account_id'], str) or not payload['account_id']))):
+            raise HTTPException(400, '请求参数无效')
+        try:
+            data = await codearts_manager().import_desktop(payload['profile_id'], payload.get('account_id'))
+            return {'account_id': data['account_id']}
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.delete('/admin/api/codearts/accounts/{account_id}')
+    async def codearts_delete(account_id: str, request: Request):
+        _require_write_header(request)
+        try:
+            await codearts_manager().delete(account_id)
+            return {'ok': True}
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.post('/admin/api/codearts/accounts/{account_id}/active')
+    async def codearts_active(account_id: str, request: Request):
+        _require_write_header(request)
+        try:
+            await codearts_manager().set_active(account_id)
+            return {'ok': True}
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.get('/admin/api/codearts/accounts/{account_id}/models')
+    async def codearts_models(account_id: str, refresh: bool = False):
+        try:
+            from codebuddy_proxy.codearts_gateway import models_for_account
+            return await models_for_account(codearts_manager(), account_id, refresh)
+        except HTTPException:
+            raise
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.get('/admin/api/codearts/accounts/{account_id}/credits')
+    async def codearts_credits(account_id: str):
+        try:
+            from codebuddy_proxy.codearts_gateway import credits_for_account
+            return safe_dumate_credits(await credits_for_account(codearts_manager(), account_id))
+        except HTTPException:
+            raise
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.get('/admin/api/codearts/accounts/{account_id}/checkin-status')
+    async def codearts_checkin_status(account_id: str):
+        try:
+            return safe_codearts_checkin(await codearts_manager().checkin_status(account_id))
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.post('/admin/api/codearts/accounts/{account_id}/checkin')
+    async def codearts_checkin(account_id: str, request: Request):
+        _require_write_header(request)
+        try:
+            return safe_codearts_checkin(await codearts_manager().checkin(account_id))
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.patch('/admin/api/codearts/settings')
+    async def codearts_settings(request: Request):
+        _require_write_header(request)
+        payload = await _read_json_object(request, _MAX_SETTINGS_BODY)
+        if set(payload) != {'auto_checkin_enabled'} or type(payload['auto_checkin_enabled']) is not bool:
+            raise HTTPException(400, '请求参数无效')
+        try:
+            data = await codearts_manager().settings(payload)
+            return {'auto_checkin_enabled': data.get('auto_checkin_enabled') is True}
         except Exception as exc:
             _raise_manager_error(exc)
 

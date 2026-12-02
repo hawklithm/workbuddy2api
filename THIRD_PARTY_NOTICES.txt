@@ -1,0 +1,6 @@
+CodeArts2API (https://github.com/2951461586/CodeArts2API)
+Reference revision: c11aa7bba77d148ed04dec2c6a67b74cb8732293
+Copyright 2026 Lizi
+Licensed under the Apache License, Version 2.0. See LICENSE-CodeArts2API.txt.
+The CodeArts request signing, client headers, response handling, and OAuth
+protocol were adapted from the CodeArts2API project and rewritten for this proxy.

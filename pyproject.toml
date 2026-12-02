@@ -3,6 +3,7 @@ name = "workbuddy2api"
 version = "2.0.9.dev1"
 description = "Local OpenAI/Responses/Anthropic compatible proxy for CodeBuddy"
 readme = "README.md"
+license-files = ["LICENSE", "LICENSE-CodeArts2API.txt", "THIRD_PARTY_NOTICES.txt"]
 requires-python = ">=3.10"
 dependencies = [
     "fastapi>=0.104.0",
@@ -24,7 +25,7 @@ dev = [
 workbuddy2api = "codebuddy_proxy.__main__:main"
 
 [build-system]
-requires = ["setuptools>=61", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]

@@ -12,6 +12,7 @@ from buddy_agent_auth.providers.codebuddy.login_jobs import AccountManagerError
 
 from codebuddy_proxy import traffic
 from codebuddy_proxy.provider_policies import Failure
+from codebuddy_proxy.role_compat import adapt_developer_roles
 from codebuddy_proxy.routing_diagnostics import current_trace, error_fields, safe_text
 from codebuddy_proxy.upstream_timeouts import upstream_timeout
 
@@ -113,6 +114,8 @@ async def forward_dumate(body, accounts, account_id):
 
 async def _send(body, accounts, account_id):
     upstream = dict(body)
+    # DuMate's Chat Completions gateway does not accept the developer role.
+    upstream['messages'], _ = adapt_developer_roles(body['messages'])
     if upstream.get('stream') and 'stream_options' not in upstream:
         upstream['stream_options'] = {'include_usage': True}
     trace = current_trace.get()

@@ -22,6 +22,11 @@ def error_outcome(error, provider=None):
         return 'quota_window'
     if provider == 'workbuddy' and str(code) == '11140':
         return 'restricted'
+    if provider == 'codearts':
+        if str(code) == 'TM.00001041':
+            return 'temporary'
+        if str(code).startswith(('APIG.0301', 'APIG.0303', 'STS5.')) or str(code) == 'invalid_grant':
+            return 'auth'
     if provider in ('qoder-cn', 'qoder-global'):
         if str(code) == '10605' or 'rate_limit_error' in text:
             return 'temporary'

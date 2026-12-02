@@ -472,6 +472,27 @@ app.router.add_event_handler('startup', start_dumate_services)
 app.router.add_event_handler('shutdown', close_dumate_services)
 
 
+async def start_codearts_services():
+    if not isinstance(proxy_state, ProxyState) or proxy_state.account_manager is None:
+        return
+    from codebuddy_proxy.model_routing import get_codearts_accounts
+    accounts = get_codearts_accounts(proxy_state.account_manager, create=True)
+    accounts.configure_logging(proxy_state.log_checkin)
+    await accounts.start()
+
+
+async def close_codearts_services():
+    if not isinstance(proxy_state, ProxyState) or proxy_state.account_manager is None:
+        return
+    accounts = getattr(proxy_state.account_manager, 'codearts_accounts', None)
+    if accounts is not None:
+        await accounts.close()
+
+
+app.router.add_event_handler('startup', start_codearts_services)
+app.router.add_event_handler('shutdown', close_codearts_services)
+
+
 async def close_account_manager() -> None:
     if isinstance(proxy_state, ProxyState) and proxy_state.account_manager is not None:
         trae_accounts = getattr(proxy_state.account_manager, "trae_accounts", None)
@@ -1145,7 +1166,7 @@ async def list_models(refresh: bool = False):
             target = automatic_target(name, candidates)
             chosen = next(option for option in options if option['provider'] == target['provider'] and option['account_id'] == target['account_id'])
             entry = chosen['metadata']
-            if target['provider'] in ('trae', 'loomy', 'qoder-cn', 'qoder-global', 'dumate'):
+            if target['provider'] in ('trae', 'loomy', 'qoder-cn', 'qoder-global', 'dumate', 'codearts'):
                 entry = model_to_codex_format({'id': name, 'name': entry.get('display_name') or name,
                                                'vendor': target['provider'], 'max_input': entry.get('context_length')})
             else:
@@ -1164,6 +1185,10 @@ async def list_models(refresh: bool = False):
                 exists = manager.has_account(target['account_id'])
             elif target['provider'] == 'trae':
                 exists = trae is not None and any(a['id'] == target['account_id'] for a in trae.snapshot()['accounts'])
+            elif target['provider'] == 'codearts':
+                from codebuddy_proxy.model_routing import get_codearts_accounts
+                accounts = get_codearts_accounts(manager)
+                exists = accounts is not None and any(a['id'] == target['account_id'] for a in (await accounts.snapshot())['accounts'])
             elif target['provider'] == 'dumate':
                 from codebuddy_proxy.model_routing import get_dumate_accounts
                 accounts = get_dumate_accounts(manager)
@@ -1288,6 +1313,13 @@ async def _dispatch_routed_attempt(upstream_body, protocol, original, state, man
             if not any(item['id'] == account_id for item in accounts._records()):
                 raise HTTPException(409, '模型路由指向的 Trae 账号不可用')
         response = await forward_trae(upstream_body, accounts, account_id)
+    elif target['provider'] == 'codearts':
+        from codebuddy_proxy.model_routing import get_codearts_accounts
+        from codebuddy_proxy.codearts_gateway import forward_codearts
+        accounts = get_codearts_accounts(manager)
+        if accounts is None:
+            raise HTTPException(409, '模型路由指向的 CodeArts 账号不可用')
+        response = await forward_codearts(upstream_body, accounts, account_id)
     elif target['provider'] == 'dumate':
         from codebuddy_proxy.model_routing import get_dumate_accounts
         from codebuddy_proxy.dumate_gateway import forward_dumate
@@ -1375,6 +1407,10 @@ async def _route_model_chat(body, protocol, original=None):
                 dumate_accounts = get_dumate_accounts(manager)
                 if dumate_accounts is not None:
                     known.update(('dumate', item['id']) for item in (await dumate_accounts.snapshot())['accounts'])
+                from codebuddy_proxy.model_routing import get_codearts_accounts
+                codearts_accounts = get_codearts_accounts(manager)
+                if codearts_accounts is not None:
+                    known.update(('codearts', item['id']) for item in (await codearts_accounts.snapshot())['accounts'])
             if failed:
                 from codebuddy_proxy.model_routing import get_qoder_accounts
                 for region in ('cn', 'global'):

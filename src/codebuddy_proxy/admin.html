@@ -371,7 +371,7 @@
         <div id="overview-history-panel" hidden>
           <p class="section-note" data-i18n="history.note">支持全部来源合并或单来源查看。全部来源按可读取记录相加，跨来源可能重复；这些记录不是官方账单。汇总缓存 30 秒，外部文件每 60 秒检查一次，手动查询立即检查。</p>
           <div class="history-controls">
-            <label><span data-i18n="history.provider">供应商</span><select id="history-provider"><option value="" data-i18n="history.allProviders">全部供应商</option><option value="workbuddy">WorkBuddy CN</option><option value="workbuddy-global">WorkBuddy Global</option><option value="codebuddy">CodeBuddy CLI</option><option value="trae">Trae</option><option value="loomy">Loomy</option><option value="qoder-cn">Qoder CN</option><option value="qoder-global">Qoder Global</option><option value="dumate">DuMate</option></select></label>
+            <label><span data-i18n="history.provider">供应商</span><select id="history-provider"><option value="" data-i18n="history.allProviders">全部供应商</option><option value="workbuddy">WorkBuddy CN</option><option value="workbuddy-global">WorkBuddy Global</option><option value="codebuddy">CodeBuddy CLI</option><option value="trae">Trae</option><option value="loomy">Loomy</option><option value="qoder-cn">Qoder CN</option><option value="qoder-global">Qoder Global</option><option value="dumate">DuMate</option><option value="codearts">CodeArts Agent</option></select></label>
             <label class="history-source-control"><span data-i18n="history.source">数据来源</span><select id="history-source" aria-label="数据来源" data-i18n-aria-label="history.source"><option value="all" data-i18n="history.allSources">全部来源</option></select></label>
             <label><span data-i18n="history.start">开始日期</span><input id="history-start" type="date"></label>
             <label><span data-i18n="history.end">结束日期</span><input id="history-end" type="date"></label>
@@ -436,6 +436,7 @@
           <div id="trae-list" class="account-list"></div>
           <div id="qoder-list" class="account-list"></div>
           <div id="dumate-list" class="account-list"></div>
+          <div id="codearts-list" class="account-list"></div>
           <div id="loomy-list" class="account-list"></div>
         </div>
         <div class="account-section">
@@ -501,7 +502,7 @@
           <p id="mapping-description" class="section-note" data-i18n="mapping.description">按厂商将原始模型 ID 映射为统一名称；未配置时使用原始 ID。</p></div>
           <button id="mapping-close" class="modal-close" type="button" aria-label="关闭" data-i18n-aria-label="unified.close">×</button></div>
         <div class="mapping-form">
-          <div class="routing-row"><label for="mapping-scope" data-i18n="mapping.provider">厂商</label><select id="mapping-scope" autofocus><option value="workbuddy-domestic" data-i18n="unified.cn">WorkBuddy 国内</option><option value="workbuddy-global">WorkBuddy Global</option><option value="trae">Trae CN</option><option value="loomy">Loomy</option><option value="qoder-cn">Qoder CN</option><option value="qoder-global">Qoder Global</option><option value="dumate">DuMate</option></select></div>
+          <div class="routing-row"><label for="mapping-scope" data-i18n="mapping.provider">厂商</label><select id="mapping-scope" autofocus><option value="workbuddy-domestic" data-i18n="unified.cn">WorkBuddy 国内</option><option value="workbuddy-global">WorkBuddy Global</option><option value="trae">Trae CN</option><option value="loomy">Loomy</option><option value="qoder-cn">Qoder CN</option><option value="qoder-global">Qoder Global</option><option value="dumate">DuMate</option><option value="codearts">CodeArts Agent</option></select></div>
           <div class="routing-row"><label for="mapping-upstream" data-i18n="mapping.upstream">原始模型 ID</label><input id="mapping-upstream" maxlength="256" autocomplete="off"></div>
           <div class="routing-row"><label for="mapping-name" data-i18n="mapping.name">映射名称</label><input id="mapping-name" maxlength="256" autocomplete="off"></div>
           <button id="mapping-save" class="button small primary" type="button" data-i18n="mapping.save">保存映射</button>
@@ -521,7 +522,7 @@
         <fieldset id="policy-fields" class="policy-grid">
           <legend data-i18n="policy.rule">规则设置</legend>
           <label><span data-i18n="policy.id">规则 ID</span><input id="policy-id" maxlength="64" autocomplete="off"></label>
-          <label><span data-i18n="policy.provider">供应商</span><select id="policy-provider"><option value="loomy">Loomy</option><option value="workbuddy">WorkBuddy</option><option value="trae">Trae</option><option value="qoder-cn">Qoder CN</option><option value="qoder-global">Qoder Global</option><option value="dumate">DuMate</option></select></label>
+          <label><span data-i18n="policy.provider">供应商</span><select id="policy-provider"><option value="loomy">Loomy</option><option value="workbuddy">WorkBuddy</option><option value="trae">Trae</option><option value="qoder-cn">Qoder CN</option><option value="qoder-global">Qoder Global</option><option value="dumate">DuMate</option><option value="codearts">CodeArts Agent</option></select></label>
           <label><span data-i18n="policy.http">HTTP 状态码（可选）</span><input id="policy-http" type="number" min="400" max="599" placeholder="429"></label>
           <label><span data-i18n="policy.code">业务码（可选，精确匹配）</span><input id="policy-code" maxlength="128" autocomplete="off"></label>
           <label><span data-i18n="policy.type">错误类型（可选，精确匹配）</span><input id="policy-type" maxlength="128" autocomplete="off" placeholder="rate_limit_error"></label>
@@ -539,7 +540,7 @@
         <button id="policy-save" class="button small primary" type="button" data-i18n="policy.save">保存全部规则</button>
         <div class="policy-preview"><h3 data-i18n="policy.preview">离线预览</h3><p class="section-note" data-i18n="policy.previewNote">使用当前草稿，不查询余额、不发送模型请求。流式 HTTP 200 的错误会根据业务码或类型换算为错误状态码后匹配。</p>
           <div class="policy-grid">
-            <label><span data-i18n="policy.provider">供应商</span><select id="policy-test-provider"><option value="loomy">Loomy</option><option value="workbuddy">WorkBuddy</option><option value="trae">Trae</option><option value="qoder-cn">Qoder CN</option><option value="qoder-global">Qoder Global</option><option value="dumate">DuMate</option></select></label>
+            <label><span data-i18n="policy.provider">供应商</span><select id="policy-test-provider"><option value="loomy">Loomy</option><option value="workbuddy">WorkBuddy</option><option value="trae">Trae</option><option value="qoder-cn">Qoder CN</option><option value="qoder-global">Qoder Global</option><option value="dumate">DuMate</option><option value="codearts">CodeArts Agent</option></select></label>
             <label><span data-i18n="policy.testHttp">原始 HTTP 状态码</span><input id="policy-test-http" type="number" min="100" max="599" value="429"></label>
             <label><span data-i18n="policy.code">业务码（可选，精确匹配）</span><input id="policy-test-code" maxlength="128" value="429"></label>
             <label><span data-i18n="policy.type">错误类型（可选，精确匹配）</span><input id="policy-test-type" maxlength="128" value="rate_limit_error"></label>
@@ -562,6 +563,22 @@
           <button id="qoder-global-add" class="provider-option" type="button"><span>Qoder Global</span></button>
           <button id="loomy-add" class="provider-option" type="button"><span>Loomy</span></button>
           <button id="dumate-add" class="provider-option" type="button"><span>DuMate</span></button>
+          <button id="codearts-add" class="provider-option" type="button"><span>CodeArts Agent</span></button>
+        </div>
+      </div>
+    </div>
+    <div id="codearts-login" class="modal-backdrop" hidden>
+      <div class="modal-card loomy-dialog" role="dialog" aria-modal="true" aria-labelledby="codearts-title" aria-describedby="codearts-description">
+        <div class="modal-heading"><div><h2 id="codearts-title" data-i18n="codearts.title">关联 CodeArts Agent 桌面账号</h2>
+          <p id="codearts-description" class="section-note" data-i18n="codearts.description">请先在本机 CodeArts Agent 登录，再选择要关联的账号。凭据不会显示在页面中。</p></div>
+          <button id="codearts-close" class="modal-close" type="button" aria-label="关闭" data-i18n-aria-label="unified.close">×</button></div>
+        <div class="loomy-form">
+          <label class="loomy-field" for="codearts-profile"><span data-i18n="codearts.profile">桌面账号</span><select id="codearts-profile"></select></label>
+          <p id="codearts-status" class="loomy-status" role="status" aria-live="polite"></p>
+          <button id="codearts-submit" class="button primary loomy-submit" type="button" data-i18n="codearts.submit">验证并关联</button>
+          <button id="codearts-oauth-start" class="button loomy-submit" type="button" data-i18n="codearts.oauthStart">浏览器授权登录</button>
+          <a id="codearts-oauth-link" class="auth-link" target="_blank" rel="noopener noreferrer" hidden data-i18n="trae.openLogin">打开登录页</a>
+          <button id="codearts-oauth-cancel" class="button small" type="button" hidden data-i18n="trae.cancelLogin">取消登录</button>
         </div>
       </div>
     </div>
@@ -742,6 +759,7 @@
           "dumate.delete": "确定删除这个 DuMate 账号？",
           "dumate.auto": "自动签到",
           "dumate.statusUnknown": "签到状态未知",
+          "codearts.title": "关联 CodeArts Agent 账号", "codearts.description": "选择浏览器授权登录，或关联本机 CodeArts Agent 桌面账号。凭据不会显示在页面中。", "codearts.profile": "桌面账号", "codearts.submit": "验证并关联", "codearts.oauthStart": "浏览器授权登录", "codearts.empty": "未找到可用的桌面登录账号，也可以使用浏览器授权登录。", "codearts.success": "CodeArts Agent 账号关联成功。", "codearts.delete": "确定删除这个 CodeArts Agent 账号？", "codearts.checkinUnknown": "签到状态未知，请先查询。", "codearts.auto": "自动领取每日签到积分",
           "qoder.keepalive": "令牌保活",
           "qoder.logs": "运行记录",
           "qoder.noLogs": "暂无运行记录",
@@ -1215,6 +1233,7 @@
           "dumate.delete": "Delete this DuMate account?",
           "dumate.auto": "Automatic check-in",
           "dumate.statusUnknown": "Check-in status unknown",
+          "codearts.title": "Link a CodeArts Agent account", "codearts.description": "Sign in through your browser or link a local CodeArts Agent desktop account. Credentials are not shown here.", "codearts.profile": "Desktop account", "codearts.submit": "Verify and link", "codearts.oauthStart": "Sign in through browser", "codearts.empty": "No usable desktop account found. You can sign in through your browser.", "codearts.success": "CodeArts Agent account linked.", "codearts.delete": "Delete this CodeArts Agent account?", "codearts.checkinUnknown": "Check-in status unknown. Check status first.", "codearts.auto": "Automatically claim daily check-in credits",
           "qoder.keepalive": "Token keepalive",
           "qoder.logs": "Activity log",
           "qoder.noLogs": "No activity yet",
@@ -1823,6 +1842,7 @@
         renderTrae();
         renderLoomy();
         renderDumate();
+        renderCodeArts();
         void refreshQoder();
         if (routingView.loaded) renderRouting();
         renderCooldowns();
@@ -2254,18 +2274,18 @@
         panel.className = "model-panel";
         const button = makeButton(t(view.data ? "credits.refresh" : "credits.query"), "button small", async () => {
           view.loading = true; view.error = null;
-          if (provider === "workbuddy") renderAccounts(); else if (provider === "trae") renderTrae(); else if (provider.startsWith("qoder-")) void refreshQoder(); else if (provider === "dumate") renderDumate(); else renderLoomy();
+          if (provider === "workbuddy") renderAccounts(); else if (provider === "trae") renderTrae(); else if (provider.startsWith("qoder-")) void refreshQoder(); else if (provider === "dumate") renderDumate(); else if (provider === "codearts") renderCodeArts(); else renderLoomy();
           try {
-            const prefix = provider === "workbuddy" ? "/accounts" : provider === "trae" ? "/trae/accounts" : provider === "dumate" ? "/dumate/accounts" : "/loomy/accounts";
+            const prefix = provider === "workbuddy" ? "/accounts" : provider === "trae" ? "/trae/accounts" : provider === "dumate" ? "/dumate/accounts" : provider === "codearts" ? "/codearts/accounts" : "/loomy/accounts";
             const data = await request(`${prefix}/${encodeURIComponent(account.id)}/credits`);
-            if (!data || !Array.isArray(data.packages) || !(typeof data.remaining === "number" || (provider === "dumate" && data.remaining === null && data.partial === true))) throw new Error("invalid balance");
+            if (!data || !Array.isArray(data.packages) || !(typeof data.remaining === "number" || (["dumate", "codearts"].includes(provider) && data.remaining === null && data.partial === true))) throw new Error("invalid balance");
             view.data = data;
           } catch (error) {
             view.data = null;
             view.error = error && error.code === "unknown_balance" ? "credits.unknown" : error && error.code === "upstream_rejected" ? "credits.rejected" : "credits.error";
           } finally {
             view.loading = false;
-            if (provider === "workbuddy") renderAccounts(); else if (provider === "trae") renderTrae(); else if (provider.startsWith("qoder-")) void refreshQoder(); else if (provider === "dumate") renderDumate(); else renderLoomy();
+            if (provider === "workbuddy") renderAccounts(); else if (provider === "trae") renderTrae(); else if (provider.startsWith("qoder-")) void refreshQoder(); else if (provider === "dumate") renderDumate(); else if (provider === "codearts") renderCodeArts(); else renderLoomy();
           }
         });
         button.disabled = view.loading;
@@ -2309,7 +2329,7 @@
           if (view.open && !view.items && !view.loading) void loadProviderModels(provider, account, false);
           else if (provider === "workbuddy") renderAccounts();
           else if (provider === "trae") renderTrae();
-          else if (provider.startsWith("qoder-")) void refreshQoder(); else if (provider === "dumate") renderDumate(); else renderLoomy();
+          else if (provider.startsWith("qoder-")) void refreshQoder(); else if (provider === "dumate") renderDumate(); else if (provider === "codearts") renderCodeArts(); else renderLoomy();
         });
         toggle.setAttribute("aria-expanded", String(view.open));
         heading.append(toggle);
@@ -2347,14 +2367,14 @@
         const sequence = ++view.sequence;
         view.loading = true;
         view.error = false;
-        if (provider === "workbuddy") renderAccounts(); else if (provider === "trae") renderTrae(); else if (provider.startsWith("qoder-")) void refreshQoder(); else if (provider === "dumate") renderDumate(); else renderLoomy();
+        if (provider === "workbuddy") renderAccounts(); else if (provider === "trae") renderTrae(); else if (provider.startsWith("qoder-")) void refreshQoder(); else if (provider === "dumate") renderDumate(); else if (provider === "codearts") renderCodeArts(); else renderLoomy();
         try {
           const query = refresh ? "?refresh=true" : "";
           const result = provider === "workbuddy"
             ? await request(`/accounts/${encodeURIComponent(account.id)}/models${query}`)
             : provider === "trae"
               ? await request(`/trae/v1/models${query}`, {root: true, headers: {"X-Trae-Account-Id": account.id}})
-              : provider.startsWith('qoder-') ? await request(`${provider === 'qoder-cn' ? '/qoder' : '/qoder-global'}/accounts/${encodeURIComponent(account.id)}/models${query}`) : provider === 'dumate' ? await request(`/dumate/accounts/${encodeURIComponent(account.id)}/models${query}`) : await request('/loomy/v1/models', {root: true, headers: {"X-Loomy-Account-Id": account.id}});
+              : provider.startsWith('qoder-') ? await request(`${provider === 'qoder-cn' ? '/qoder' : '/qoder-global'}/accounts/${encodeURIComponent(account.id)}/models${query}`) : provider === 'dumate' ? await request(`/dumate/accounts/${encodeURIComponent(account.id)}/models${query}`) : provider === 'codearts' ? await request(`/codearts/accounts/${encodeURIComponent(account.id)}/models${query}`) : await request('/loomy/v1/models', {root: true, headers: {"X-Loomy-Account-Id": account.id}});
           if (view.sequence !== sequence) return;
           const items = provider === "workbuddy" ? result && result.models : result && result.data;
           if (!Array.isArray(items)) throw new Error("invalid model list");
@@ -2366,7 +2386,7 @@
         } finally {
           if (view.sequence === sequence) {
             view.loading = false;
-            if (provider === "workbuddy") renderAccounts(); else if (provider === "trae") renderTrae(); else if (provider.startsWith("qoder-")) void refreshQoder(); else if (provider === "dumate") renderDumate(); else renderLoomy();
+            if (provider === "workbuddy") renderAccounts(); else if (provider === "trae") renderTrae(); else if (provider.startsWith("qoder-")) void refreshQoder(); else if (provider === "dumate") renderDumate(); else if (provider === "codearts") renderCodeArts(); else renderLoomy();
           }
         }
       }
@@ -3088,7 +3108,7 @@
         if (event.key === "Escape") { closeAddDialog(); return; }
         if (event.key !== "Tab") return;
         const choices = [document.getElementById("add-dialog-close"), els.associate,
-          document.getElementById("add-workbuddy-global"), document.getElementById("trae-add"), document.getElementById("qoder-add"), document.getElementById("qoder-global-add"), document.getElementById("loomy-add"), document.getElementById("dumate-add")].filter((el) => !el.disabled);
+          document.getElementById("add-workbuddy-global"), document.getElementById("trae-add"), document.getElementById("qoder-add"), document.getElementById("qoder-global-add"), document.getElementById("loomy-add"), document.getElementById("dumate-add"), document.getElementById("codearts-add")].filter((el) => !el.disabled);
         const first = choices[0], last = choices[choices.length - 1];
         if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
         else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
@@ -3112,7 +3132,7 @@
       let qoderAccounts = [];
       const qoderMetricsAt = new Map();
       function providerLabel(provider, backend) {
-        const labels = {'qoder-cn':'Qoder CN','qoder-global':'Qoder Global',loomy:'Loomy',dumate:'DuMate',trae:'Trae CN','workbuddy-global':'WorkBuddy Global'};
+        const labels = {'qoder-cn':'Qoder CN','qoder-global':'Qoder Global',loomy:'Loomy',dumate:'DuMate',codearts:'CodeArts Agent',trae:'Trae CN','workbuddy-global':'WorkBuddy Global'};
         if (Object.hasOwn(labels, provider)) return labels[provider];
         if (provider === 'workbuddy' || provider === 'workbuddy-cn') return backend === 'global' ? 'WorkBuddy Global' : 'WorkBuddy CN';
         return provider || '';
@@ -3349,6 +3369,184 @@
         finally { if (generation === dumateGeneration) dumateSubmit.disabled = false; }
       });
       void refreshDumate();
+
+      const codeartsList = document.getElementById('codearts-list');
+      const codeartsLogin = document.getElementById('codearts-login');
+      const codeartsProfile = document.getElementById('codearts-profile');
+      const codeartsStatus = document.getElementById('codearts-status');
+      const codeartsSubmit = document.getElementById('codearts-submit');
+      const codeartsClose = document.getElementById('codearts-close');
+      const codeartsOAuthStart = document.getElementById('codearts-oauth-start');
+      const codeartsOAuthLink = document.getElementById('codearts-oauth-link');
+      const codeartsOAuthCancel = document.getElementById('codearts-oauth-cancel');
+      let codeartsAccounts = [], codeartsActive = null, codeartsTarget = null, codeartsGeneration = 0, codeartsReturnFocus = null;
+      let codeartsSettings = {auto_checkin_enabled:false}, codeartsSettingsBusy = false;
+      let codeartsOAuthJob = null, codeartsOAuthPopup = null, codeartsOAuthTimer = null, codeartsOAuthStarting = false;
+      const codeartsCheckinBusy = new Set();
+      function resetCodeArtsOAuth() {
+        window.clearTimeout(codeartsOAuthTimer); codeartsOAuthTimer = null;
+        codeartsOAuthLink.hidden = true; codeartsOAuthLink.removeAttribute('href'); codeartsOAuthCancel.hidden = true;
+        codeartsOAuthStart.disabled = false; codeartsOAuthStarting = false;
+        if (codeartsOAuthPopup && !codeartsOAuthPopup.closed) codeartsOAuthPopup.close();
+        codeartsOAuthPopup = null;
+      }
+      function closeCodeArtsLogin() {
+        const job = codeartsOAuthJob; codeartsOAuthJob = null;
+        if (job) void request(`/codearts/logins/${encodeURIComponent(job)}`, {method:'DELETE', write:true}).catch(() => {});
+        resetCodeArtsOAuth();
+        codeartsGeneration += 1; codeartsLogin.hidden = true; codeartsTarget = null;
+        codeartsStatus.textContent = ''; codeartsProfile.replaceChildren();
+        if (codeartsReturnFocus?.focus) codeartsReturnFocus.focus();
+      }
+      async function openCodeArtsLogin(accountId = null, returnFocus = addButton) {
+        const generation = ++codeartsGeneration;
+        codeartsTarget = accountId; codeartsReturnFocus = returnFocus; codeartsLogin.hidden = false;
+        codeartsProfile.replaceChildren(); codeartsStatus.textContent = t('models.loading'); codeartsSubmit.disabled = true;
+        codeartsClose.focus();
+        try {
+          const result = await request('/codearts/desktop-profiles');
+          if (generation !== codeartsGeneration) return;
+          for (const profile of result.profiles || []) {
+            if (!profile.usable || (!accountId && profile.linked)) continue;
+            const option = document.createElement('option'); option.value = profile.profile_id;
+            option.textContent = profile.nickname || profile.profile_id;
+            codeartsProfile.append(option);
+          }
+          codeartsSubmit.disabled = !codeartsProfile.options.length;
+          codeartsStatus.textContent = codeartsSubmit.disabled ? t('codearts.empty') : '';
+          if (!codeartsSubmit.disabled) codeartsProfile.focus();
+        } catch (error) { if (generation === codeartsGeneration) codeartsStatus.textContent = error.message; }
+      }
+      async function startCodeArtsOAuth() {
+        if (codeartsOAuthJob || codeartsOAuthStarting) return;
+        codeartsOAuthStarting = true; codeartsOAuthStart.disabled = true;
+        const generation = codeartsGeneration;
+        codeartsOAuthPopup = window.open('about:blank', 'codearts-account-login', 'popup=yes,width=560,height=760,resizable=yes,scrollbars=yes');
+        if (codeartsOAuthPopup) { try { codeartsOAuthPopup.opener = null; codeartsOAuthPopup.document.body.textContent = t('trae.authorize'); } catch (_) {} }
+        let job;
+        try {
+          job = await request('/codearts/logins', {method:'POST', write:true, body:codeartsTarget ? {account_id:codeartsTarget} : {}});
+          if (generation !== codeartsGeneration) {
+            if (job?.job_id) void request(`/codearts/logins/${encodeURIComponent(job.job_id)}`, {method:'DELETE', write:true}).catch(() => {});
+            return;
+          }
+          const url = new URL(job.authorization_url);
+          if (!job.job_id || url.protocol !== 'https:' || url.hostname !== 'codearts.huaweicloud.com' || url.port || url.username || url.password || url.pathname !== '/portal/authorize') throw new Error(t('trae.invalidUrl'));
+          codeartsOAuthJob = job.job_id; codeartsOAuthStarting = false;
+          codeartsOAuthLink.href = url.href; codeartsOAuthLink.hidden = false; codeartsOAuthCancel.hidden = false;
+          if (codeartsOAuthPopup && !codeartsOAuthPopup.closed) codeartsOAuthPopup.location.href = url.href;
+          codeartsStatus.textContent = t('trae.authorize');
+          async function poll() {
+            if (codeartsOAuthJob !== job.job_id || generation !== codeartsGeneration) return;
+            try {
+              const current = await request(`/codearts/logins/${encodeURIComponent(job.job_id)}/poll`, {method:'POST', write:true});
+              if (codeartsOAuthJob !== job.job_id || generation !== codeartsGeneration) return;
+              if (current.status === 'pending') { codeartsOAuthTimer = window.setTimeout(poll, 2000); return; }
+              codeartsOAuthJob = null; resetCodeArtsOAuth();
+              if (current.status === 'success' || current.status === 'succeeded') {
+                closeCodeArtsLogin(); showNotice('codearts.success', 'success'); await refreshCodeArts();
+              } else codeartsStatus.textContent = current.message || t(current.status === 'cancelled' ? 'trae.loginCancelled' : 'trae.loginFailed');
+            } catch (error) {
+              if (codeartsOAuthJob === job.job_id && generation === codeartsGeneration) {
+                codeartsStatus.textContent = error.message; codeartsOAuthTimer = window.setTimeout(poll, 3000);
+              }
+            }
+          }
+          void poll();
+        } catch (error) {
+          if (job?.job_id && !codeartsOAuthJob) void request(`/codearts/logins/${encodeURIComponent(job.job_id)}`, {method:'DELETE', write:true}).catch(() => {});
+          if (generation === codeartsGeneration) { resetCodeArtsOAuth(); codeartsStatus.textContent = error.message; }
+        }
+      }
+      async function refreshCodeArts() {
+        try {
+          const result = await request('/codearts/accounts');
+          codeartsAccounts = result.accounts || []; codeartsActive = result.active_account_id || null;
+          codeartsSettings = result.settings || {auto_checkin_enabled:false};
+          renderCodeArts();
+        } catch (error) { showErrorNotice(error); }
+      }
+      function renderCodeArts() {
+        codeartsList.replaceChildren();
+        if (codeartsAccounts.length) {
+          const toolbar = document.createElement('div'); toolbar.className = 'settings-row';
+          const label = document.createElement('label'); label.className = 'settings-copy';
+          const input = document.createElement('input'); input.type = 'checkbox';
+          input.checked = codeartsSettings.auto_checkin_enabled === true; input.disabled = codeartsSettingsBusy;
+          input.addEventListener('change', async () => {
+            codeartsSettingsBusy = true; input.disabled = true;
+            try { codeartsSettings = await request('/codearts/settings', {method:'PATCH', write:true, body:{auto_checkin_enabled:input.checked}}); }
+            catch (error) { showErrorNotice(error); }
+            finally { codeartsSettingsBusy = false; await refreshCodeArts(); }
+          });
+          label.append(input, makeText('span', '', t('codearts.auto'))); toolbar.append(label); codeartsList.append(toolbar);
+        }
+        for (const account of codeartsAccounts) {
+          const card = document.createElement('div'); card.className = 'account-card';
+          const info = document.createElement('div'); info.className = 'account-info';
+          const checkin = account.checkin;
+          const status = ['checked','unchecked'].includes(checkin?.status) ? t(`checkin.${checkin.status}`) : t('codearts.checkinUnknown');
+          info.append(makeText('strong', 'account-name', 'CodeArts Agent · ' + (account.nickname || account.id)),
+            makeText('div', 'account-meta', checkin?.message || status),
+            renderProviderCredits('codearts', account), renderProviderModels('codearts', account));
+          const actions = document.createElement('div'); actions.className = 'account-actions';
+          const base = `/codearts/accounts/${encodeURIComponent(account.id)}`;
+          const checkinOperation = async claim => {
+            if (codeartsCheckinBusy.has(account.id)) return;
+            codeartsCheckinBusy.add(account.id); renderCodeArts();
+            try {
+              const result = await request(`${base}/${claim ? 'checkin' : 'checkin-status'}`, claim ? {method:'POST', write:true} : {});
+              account.checkin = result;
+              if (claim) creditViews.delete(`codearts:${account.id}`);
+            } catch (error) {
+              account.checkin = {status:'unknown', message:error.message || t('codearts.checkinUnknown')};
+            } finally { codeartsCheckinBusy.delete(account.id); renderCodeArts(); }
+          };
+          const query = makeButton(t('button.checkinQuery'), 'button small', () => checkinOperation(false));
+          const claim = makeButton(t('button.checkin'), 'button small', () => checkinOperation(true));
+          query.disabled = codeartsCheckinBusy.has(account.id);
+          claim.disabled = codeartsCheckinBusy.has(account.id) || checkin?.status !== 'unchecked' || checkin?.claimable !== true;
+          const activate = makeButton(t(codeartsActive === account.id ? 'qoder.default' : 'qoder.setDefault'), 'button small', async () => {
+            try { await request(`${base}/active`, {method:'POST', write:true}); await refreshCodeArts(); }
+            catch (error) { showErrorNotice(error); }
+          });
+          activate.disabled = codeartsActive === account.id;
+          const relogin = makeButton(t('button.relogin'), 'button small', () => openCodeArtsLogin(account.id, relogin));
+          actions.append(query, claim, activate, relogin, makeButton(t('button.delete'), 'button small', async () => {
+            if (!window.confirm(t('codearts.delete'))) return;
+            try { await request(base, {method:'DELETE', write:true}); modelViews.delete(`codearts:${account.id}`); creditViews.delete(`codearts:${account.id}`); await refreshCodeArts(); }
+            catch (error) { showErrorNotice(error); }
+          }));
+          card.append(info, actions); codeartsList.append(card);
+        }
+      }
+      document.getElementById('codearts-add').addEventListener('click', () => { closeAddDialog(); void openCodeArtsLogin(); });
+      codeartsClose.addEventListener('click', closeCodeArtsLogin);
+      codeartsOAuthStart.addEventListener('click', () => { void startCodeArtsOAuth(); });
+      codeartsOAuthCancel.addEventListener('click', async () => {
+        const job = codeartsOAuthJob; codeartsOAuthJob = null;
+        resetCodeArtsOAuth();
+        if (job) { try { await request(`/codearts/logins/${encodeURIComponent(job)}`, {method:'DELETE', write:true}); } catch (error) { codeartsStatus.textContent = error.message; return; } }
+        codeartsStatus.textContent = t('trae.loginCancelled');
+      });
+      codeartsLogin.addEventListener('click', event => { if (event.target === codeartsLogin) closeCodeArtsLogin(); });
+      codeartsLogin.addEventListener('keydown', event => {
+        if (event.key === 'Escape') { closeCodeArtsLogin(); return; }
+        if (event.key !== 'Tab') return;
+        const choices = [codeartsClose, codeartsProfile, codeartsSubmit, codeartsOAuthStart, codeartsOAuthLink, codeartsOAuthCancel].filter(el => !el.disabled && !el.hidden);
+        if (event.shiftKey && document.activeElement === choices[0]) { event.preventDefault(); choices.at(-1).focus(); }
+        else if (!event.shiftKey && document.activeElement === choices.at(-1)) { event.preventDefault(); choices[0].focus(); }
+      });
+      codeartsSubmit.addEventListener('click', async () => {
+        const generation = codeartsGeneration; codeartsSubmit.disabled = true;
+        try {
+          await request('/codearts/import-desktop', {method:'POST', write:true, body:{profile_id:codeartsProfile.value, ...(codeartsTarget ? {account_id:codeartsTarget} : {})}});
+          if (generation === codeartsGeneration) { closeCodeArtsLogin(); showNotice('codearts.success', 'success'); }
+          await refreshCodeArts();
+        } catch (error) { if (generation === codeartsGeneration) codeartsStatus.textContent = error.message; }
+        finally { if (generation === codeartsGeneration) codeartsSubmit.disabled = false; }
+      });
+      void refreshCodeArts();
 
       const loomyList = document.getElementById('loomy-list');
       const loomyLogin = document.getElementById('loomy-login');
@@ -3976,7 +4174,7 @@
       historyMonth.setDate(historyMonth.getDate() - 29);
       historyElement('start').value = localDate(historyMonth); historyElement('end').value = localDate(historyToday);
       function historySourceName(source) {
-          const provider = {'workbuddy':'WorkBuddy CN','workbuddy-global':'WorkBuddy Global','codebuddy':'CodeBuddy CLI','trae':'Trae','loomy':'Loomy','dumate':'DuMate','qoder-cn':'Qoder CN','qoder-global':'Qoder Global'}[source.provider] || source.provider;
+          const provider = {'workbuddy':'WorkBuddy CN','workbuddy-global':'WorkBuddy Global','codebuddy':'CodeBuddy CLI','trae':'Trae','loomy':'Loomy','dumate':'DuMate','codearts':'CodeArts Agent','qoder-cn':'Qoder CN','qoder-global':'Qoder Global'}[source.provider] || source.provider;
         return `${provider} · ${t(`history.${source.kind}`)}`;
       }
       function renderHistory(data) {
@@ -4029,7 +4227,7 @@
         const accountLabel = row => {
           const id = row.account_id;
           if (id === 'unknown' || id === 'unmanaged') return t('history.unknown');
-          const collection = row.provider?.startsWith('qoder-') ? qoderAccounts.filter(a => a.provider === row.provider) : row.provider==='trae' ? traeAccounts || [] : row.provider==='loomy' ? loomyAccounts || [] : row.provider==='dumate' ? dumateAccounts || [] : state.accounts;
+          const collection = row.provider?.startsWith('qoder-') ? qoderAccounts.filter(a => a.provider === row.provider) : row.provider==='trae' ? traeAccounts || [] : row.provider==='loomy' ? loomyAccounts || [] : row.provider==='dumate' ? dumateAccounts || [] : row.provider==='codearts' ? codeartsAccounts || [] : state.accounts;
           const account = selected?.kind === 'proxy' || all ? collection.find(a => a.id === id) : null;
           return account?.nickname || account?.phone || account?.uid || id;
         };
@@ -4037,7 +4235,7 @@
           const list = historyElement(id); list.replaceChildren();
           for (const row of [...rows].sort((a,b) => total(b)-total(a)).slice(0,20)) {
             const line = document.createElement('div'); line.className = 'history-row';
-            const providerLabel = row.provider ? ({workbuddy:'WorkBuddy CN','workbuddy-global':'WorkBuddy Global',trae:'Trae',loomy:'Loomy',dumate:'DuMate','qoder-cn':'Qoder CN','qoder-global':'Qoder Global',codebuddy:'CodeBuddy CLI'}[row.provider] || row.provider)+' · ' : '';
+            const providerLabel = row.provider ? ({workbuddy:'WorkBuddy CN','workbuddy-global':'WorkBuddy Global',trae:'Trae',loomy:'Loomy',dumate:'DuMate',codearts:'CodeArts Agent','qoder-cn':'Qoder CN','qoder-global':'Qoder Global',codebuddy:'CodeBuddy CLI'}[row.provider] || row.provider)+' · ' : '';
             line.append(makeText('span','',field === 'account_id' ? (all ? providerLabel : '')+accountLabel(row) : row[field] === 'unknown' ? t('history.unknown') : row[field]),makeText('strong','',format(total(row)))); list.append(line);
           }
         }
@@ -4123,7 +4321,7 @@
         if (data.accounts.length && !overviewAccountRows.size) list.replaceChildren();
         const put = (node,text) => { if (node.textContent!==String(text)) node.textContent = String(text); };
         for (const account of data.accounts) {
-          const source = account.provider.startsWith('qoder-') ? qoderAccounts.filter(a => a.provider === account.provider) : account.provider.startsWith('workbuddy') ? state.accounts : account.provider === 'trae' ? (traeAccounts || []) : account.provider === 'dumate' ? (dumateAccounts || []) : (loomyAccounts || []);
+          const source = account.provider.startsWith('qoder-') ? qoderAccounts.filter(a => a.provider === account.provider) : account.provider.startsWith('workbuddy') ? state.accounts : account.provider === 'trae' ? (traeAccounts || []) : account.provider === 'dumate' ? (dumateAccounts || []) : account.provider === 'codearts' ? (codeartsAccounts || []) : (loomyAccounts || []);
           const record = source.find(item => item.id === account.account_id || item.uid === account.account_id);
           const label = record && (record.nickname || record.phone || record.uid) || (account.account_id === 'unmanaged' ? t('overview.unmanaged') : account.account_id.slice(0, 12));
           const provider = providerLabel(account.provider, record?.backend);
@@ -4219,7 +4417,7 @@
         button.addEventListener("click", () => setSelectedBackend(button.dataset.backend));
       }
       if (els.language) els.language.addEventListener("change", () => setLanguage(els.language.value));
-      els.refresh.addEventListener("click", () => Promise.all([refreshAccounts(), refreshTrae(), refreshQoder(), refreshDumate(), refreshTravelSetting()]));
+      els.refresh.addEventListener("click", () => Promise.all([refreshAccounts(), refreshTrae(), refreshQoder(), refreshDumate(), refreshCodeArts(), refreshTravelSetting()]));
       els.associate.addEventListener("click", () => { closeAddDialog(); setSelectedBackend("domestic"); return startLogin(); });
       els.cancel.addEventListener("click", cancelLogin);
       els.retry.addEventListener("click", () => {

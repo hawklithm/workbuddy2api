@@ -330,7 +330,7 @@ async def track(provider, account_id, model, call):
         current_activity.reset(token)
     if not isinstance(response, StreamingResponse):
         # WorkBuddy and Trae are measured before aggregation/protocol conversion.
-        if provider in ('loomy', 'qoder-cn', 'qoder-global', 'dumate') and isinstance(response, JSONResponse):
+        if provider in ('loomy', 'qoder-cn', 'qoder-global', 'dumate', 'codearts') and isinstance(response, JSONResponse):
             try:
                 activity.feed(json.loads(response.body))
             except ValueError:
@@ -351,7 +351,7 @@ async def track(provider, account_id, model, call):
                     break
                 finally:
                     current_activity.reset(token)
-                if provider in ('loomy', 'qoder-cn', 'qoder-global', 'dumate'):
+                if provider in ('loomy', 'qoder-cn', 'qoder-global', 'dumate', 'codearts'):
                     pending += decoder.decode(raw) if isinstance(raw, bytes) else raw
                     lines = pending.split('\n')
                     pending = lines.pop()
@@ -365,7 +365,7 @@ async def track(provider, account_id, model, call):
                     if len(pending) > 1024 * 1024:
                         pending = ''
                 yield raw
-            if provider in ('loomy', 'qoder-cn', 'qoder-global', 'dumate') and pending.startswith('data:'):
+            if provider in ('loomy', 'qoder-cn', 'qoder-global', 'dumate', 'codearts') and pending.startswith('data:'):
                 try:
                     activity.feed(json.loads(pending[5:] + decoder.decode(b'', final=True)))
                 except ValueError:

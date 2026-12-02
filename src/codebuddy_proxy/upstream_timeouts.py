@@ -14,6 +14,7 @@ DEFAULTS = {
     'qoder': {'connect': 15, 'read': 300},
     'trae': {'connect': 15, 'read': 300},
     'dumate': {'connect': 15, 'read': 300},
+    'codearts': {'connect': 15, 'read': 300},
 }
 
 

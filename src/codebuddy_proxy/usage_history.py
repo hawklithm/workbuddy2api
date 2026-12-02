@@ -341,7 +341,7 @@ class UsageHistory:
             sources = []
             with self.connect() as db:
                 proxy_rows = db.execute('SELECT day,provider,account,model,SUM(input),SUM(output),COUNT(*),SUM(source != \'upstream\') FROM requests GROUP BY day,provider,account,model').fetchall()
-            for name in sorted({r[1] for r in proxy_rows} | {'workbuddy', 'trae', 'loomy', 'dumate'}):
+            for name in sorted({r[1] for r in proxy_rows} | {'workbuddy', 'trae', 'loomy', 'dumate', 'codearts'}):
                 rows = [dict(day=r[0], account_id=r[2], model=r[3], **dict(zip(FIELDS, [r[4], r[5], 0, r[6], r[7], 0]))) for r in proxy_rows if r[1] == name]
                 sources.append(self.source('proxy-' + name, name, 'proxy', rows))
             sources.extend(self.imports)

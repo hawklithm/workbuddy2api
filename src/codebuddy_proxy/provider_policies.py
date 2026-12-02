@@ -41,7 +41,7 @@ def validate_rules(rules):
         if not isinstance(rid, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', rid) or rid in ids:
             raise PolicyError('规则 ID 无效或重复')
         ids.add(rid)
-        if rule['provider'] not in ('workbuddy','trae','loomy','qoder-cn','qoder-global','dumate') or rule['kind'] not in KINDS or rule['on_exhausted'] not in ('return_error','switch'):
+        if rule['provider'] not in ('workbuddy','trae','loomy','qoder-cn','qoder-global','dumate','codearts') or rule['kind'] not in KINDS or rule['on_exhausted'] not in ('return_error','switch'):
             raise PolicyError('供应商、业务类型或处理动作无效')
         if type(rule['enabled']) is not bool or type(rule['check_balance']) is not bool:
             raise PolicyError('策略开关必须是布尔值')
@@ -273,6 +273,13 @@ runtime = PolicyRuntime()
 
 
 async def fetch_balance(manager, target):
+    if target['provider'] == 'codearts':
+        from codebuddy_proxy.model_routing import get_codearts_accounts
+        from codebuddy_proxy.codearts_gateway import credits_for_account
+        accounts = get_codearts_accounts(manager)
+        if accounts is None:
+            raise ValueError('CodeArts balance is unavailable')
+        return await credits_for_account(accounts, target['account_id'])
     if target['provider'] == 'dumate':
         from codebuddy_proxy.model_routing import get_dumate_accounts
         accounts = get_dumate_accounts(manager)
