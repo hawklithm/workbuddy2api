@@ -591,6 +591,8 @@
           <label class="loomy-field" for="dumate-profile"><span data-i18n="dumate.profile">桌面账号</span><select id="dumate-profile"></select></label>
           <p id="dumate-status" class="loomy-status" role="status" aria-live="polite"></p>
           <button id="dumate-submit" class="button primary loomy-submit" type="button" data-i18n="dumate.submit">验证并关联</button>
+          <button id="dumate-web-start" class="button loomy-submit" type="button" data-i18n="dumate.webStart">在本机浏览器登录</button>
+          <button id="dumate-web-cancel" class="button small" type="button" hidden data-i18n="trae.cancelLogin">取消登录</button>
         </div>
       </div>
     </div>
@@ -749,8 +751,9 @@
           "routing.orderEmpty": "暂未取得此模型的候选账号，请刷新模型列表。",
           "routing.autoAssign": "按会话自动分配",
           "qoder.auto": "自动签到（10:05 / 21:00）",
-          "dumate.title": "关联 DuMate 桌面账号",
-          "dumate.description": "请先在本机 DuMate 桌面客户端登录，再选择要关联的账号。凭据不会显示在页面中。",
+          "dumate.title": "关联 DuMate 账号",
+          "dumate.description": "可以在运行代理的电脑上使用浏览器登录，也可以关联已登录的桌面账号。",
+          "dumate.webStart": "在本机浏览器登录", "dumate.webPending": "请在运行代理的电脑弹出的浏览器中完成登录。",
           "dumate.profile": "桌面账号",
           "dumate.submit": "验证并关联",
           "dumate.empty": "未找到可用的桌面登录账号，请先在 DuMate 客户端登录。",
@@ -1223,8 +1226,9 @@
           "routing.orderEmpty": "No model candidates available. Refresh the model list.",
           "routing.autoAssign": "Assign by session",
           "qoder.auto": "Automatic check-in (10:05 / 21:00 UTC+8)",
-          "dumate.title": "Link a DuMate desktop account",
-          "dumate.description": "Sign in to the DuMate desktop app, then select an account. Credentials are never shown here.",
+          "dumate.title": "Link a DuMate account",
+          "dumate.description": "Sign in with a browser on the computer running the proxy, or link a signed-in desktop account.",
+          "dumate.webStart": "Sign in with local browser", "dumate.webPending": "Complete sign-in in the browser on the computer running the proxy.",
           "dumate.profile": "Desktop account",
           "dumate.submit": "Verify and link",
           "dumate.empty": "No usable desktop accounts found. Sign in to DuMate first.",
@@ -3259,10 +3263,17 @@
       const dumateStatus = document.getElementById('dumate-status');
       const dumateSubmit = document.getElementById('dumate-submit');
       const dumateClose = document.getElementById('dumate-close');
+      const dumateWebStart = document.getElementById('dumate-web-start');
+      const dumateWebCancel = document.getElementById('dumate-web-cancel');
+      let dumateWebJob = null, dumateWebTimer = null, dumateWebStarting = false;
       let dumateAccounts = [], dumateTarget = null, dumateGeneration = 0, dumateReturnFocus = null;
       let dumateSettings = {auto_checkin_enabled:false}, dumateActive = null, dumateSettingsBusy = false;
       const dumateCheckinBusy = new Set();
       function closeDumateLogin() {
+        const job = dumateWebJob; dumateWebJob = null;
+        window.clearTimeout(dumateWebTimer); dumateWebTimer = null;
+        dumateWebStarting = false; dumateWebStart.disabled = false; dumateWebCancel.hidden = true;
+        if (job) void request(`/dumate/logins/${encodeURIComponent(job)}`, {method:'DELETE', write:true}).catch(() => {});
         dumateGeneration += 1; dumateLogin.hidden = true; dumateTarget = null;
         dumateStatus.textContent = ''; dumateProfile.replaceChildren();
         if (dumateReturnFocus?.focus) dumateReturnFocus.focus();
@@ -3285,6 +3296,42 @@
           dumateStatus.textContent = dumateSubmit.disabled ? t('dumate.empty') : '';
           if (!dumateSubmit.disabled) dumateProfile.focus();
         } catch (error) { if (generation === dumateGeneration) dumateStatus.textContent = error.message; }
+      }
+      async function startDumateWebLogin() {
+        if (dumateWebJob || dumateWebStarting) return;
+        const generation = dumateGeneration;
+        dumateWebStarting = true; dumateWebStart.disabled = true;
+        let job;
+        try {
+          job = await request('/dumate/logins', {method:'POST', write:true, body:dumateTarget ? {account_id:dumateTarget} : {}});
+          if (generation !== dumateGeneration) {
+            if (job?.job_id) void request(`/dumate/logins/${encodeURIComponent(job.job_id)}`, {method:'DELETE', write:true}).catch(() => {});
+            return;
+          }
+          if (typeof job?.job_id !== 'string' || !job.job_id) throw new Error(t('trae.loginFailed'));
+          dumateWebJob = job.job_id; dumateWebStarting = false; dumateWebCancel.hidden = false;
+          dumateStatus.textContent = t('dumate.webPending');
+          async function poll() {
+            if (dumateWebJob !== job.job_id || generation !== dumateGeneration) return;
+            try {
+              const result = await request(`/dumate/logins/${encodeURIComponent(job.job_id)}/poll`, {method:'POST', write:true});
+              if (dumateWebJob !== job.job_id || generation !== dumateGeneration) return;
+              if (result.status === 'pending') { dumateWebTimer = window.setTimeout(poll, 2000); return; }
+              dumateWebJob = null; dumateWebCancel.hidden = true; dumateWebStart.disabled = false;
+              if (result.status === 'success' || result.status === 'succeeded') {
+                closeDumateLogin(); showNotice('dumate.success', 'success'); await refreshDumate();
+              } else dumateStatus.textContent = result.message || t(result.status === 'cancelled' ? 'trae.loginCancelled' : 'trae.loginFailed');
+            } catch (error) {
+              if (dumateWebJob === job.job_id && generation === dumateGeneration) {
+                dumateStatus.textContent = error.message; dumateWebTimer = window.setTimeout(poll, 3000);
+              }
+            }
+          }
+          void poll();
+        } catch (error) {
+          if (job?.job_id && !dumateWebJob) void request(`/dumate/logins/${encodeURIComponent(job.job_id)}`, {method:'DELETE', write:true}).catch(() => {});
+          if (generation === dumateGeneration) { dumateWebStarting = false; dumateWebStart.disabled = false; dumateStatus.textContent = error.message; }
+        }
       }
       async function refreshDumate() {
         try {
@@ -3351,11 +3398,18 @@
       }
       document.getElementById('dumate-add').addEventListener('click', () => { closeAddDialog(); void openDumateLogin(); });
       dumateClose.addEventListener('click', closeDumateLogin);
+      dumateWebStart.addEventListener('click', () => { void startDumateWebLogin(); });
+      dumateWebCancel.addEventListener('click', async () => {
+        const job = dumateWebJob; dumateWebJob = null; window.clearTimeout(dumateWebTimer);
+        dumateWebCancel.hidden = true; dumateWebStart.disabled = false;
+        if (job) { try { await request(`/dumate/logins/${encodeURIComponent(job)}`, {method:'DELETE', write:true}); } catch (error) { dumateStatus.textContent = error.message; return; } }
+        dumateStatus.textContent = t('trae.loginCancelled');
+      });
       dumateLogin.addEventListener('click', event => { if (event.target === dumateLogin) closeDumateLogin(); });
       dumateLogin.addEventListener('keydown', event => {
         if (event.key === 'Escape') { closeDumateLogin(); return; }
         if (event.key !== 'Tab') return;
-        const choices = [dumateClose, dumateProfile, dumateSubmit].filter(el => !el.disabled);
+        const choices = [dumateClose, dumateProfile, dumateSubmit, dumateWebStart, dumateWebCancel].filter(el => !el.disabled);
         if (event.shiftKey && document.activeElement === choices[0]) { event.preventDefault(); choices.at(-1).focus(); }
         else if (!event.shiftKey && document.activeElement === choices.at(-1)) { event.preventDefault(); choices[0].focus(); }
       });

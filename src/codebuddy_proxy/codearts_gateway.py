@@ -22,6 +22,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from buddy_agent_auth.providers.codebuddy.login_jobs import AccountManagerError
 from codebuddy_proxy import traffic
 from codebuddy_proxy.provider_policies import Failure
+from codebuddy_proxy.role_compat import adapt_developer_roles
 from codebuddy_proxy.routing_diagnostics import current_trace, error_fields, safe_text
 from codebuddy_proxy.upstream_timeouts import upstream_timeout
 
@@ -254,6 +255,8 @@ async def forward_codearts(body, accounts, account_id):
 
 
 async def _send(body, accounts, account_id):
+    messages, _ = adapt_developer_roles(body['messages'])
+    body = {**body, 'messages': messages}
     try:
         credentials = await accounts.credentials(account_id)
         client, response = await _open(credentials, 'POST', '/api/v2/chat/completions', body, body['model'])

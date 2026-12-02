@@ -151,7 +151,7 @@ function makePageElements() {
     'retry-button', 'manual-auth-link', 'auto-switch-toggle', 'settings-status',
     'auto-checkin-toggle', 'checkin-settings-status', 'travel-auto', 'travel-message', 'sync-status', 'language-select',
     'trae-list', 'trae-message', 'trae-login-status', 'trae-login-link', 'trae-cancel',
-    'trae-auto', 'trae-add', 'qoder-add', 'qoder-global-add', 'qoder-list', 'qoder-login-status', 'qoder-login-link', 'qoder-cancel', 'loomy-list', 'loomy-login', 'loomy-close', 'loomy-status', 'loomy-phone', 'loomy-code', 'loomy-add', 'loomy-send', 'loomy-submit', 'dumate-add', 'dumate-list', 'dumate-login', 'dumate-profile', 'dumate-status', 'dumate-submit', 'dumate-close', 'codearts-add', 'codearts-list', 'codearts-login', 'codearts-profile', 'codearts-status', 'codearts-submit', 'codearts-close', 'codearts-oauth-start', 'codearts-oauth-link', 'codearts-oauth-cancel', 'add-account-button', 'add-account-dialog', 'add-dialog-close', 'add-workbuddy-global',
+    'trae-auto', 'trae-add', 'qoder-add', 'qoder-global-add', 'qoder-list', 'qoder-login-status', 'qoder-login-link', 'qoder-cancel', 'loomy-list', 'loomy-login', 'loomy-close', 'loomy-status', 'loomy-phone', 'loomy-code', 'loomy-add', 'loomy-send', 'loomy-submit', 'dumate-add', 'dumate-list', 'dumate-login', 'dumate-profile', 'dumate-status', 'dumate-submit', 'dumate-close', 'dumate-web-start', 'dumate-web-cancel', 'codearts-add', 'codearts-list', 'codearts-login', 'codearts-profile', 'codearts-status', 'codearts-submit', 'codearts-close', 'codearts-oauth-start', 'codearts-oauth-link', 'codearts-oauth-cancel', 'add-account-button', 'add-account-dialog', 'add-dialog-close', 'add-workbuddy-global',
     'accounts-tab', 'routing-tab', 'accounts-panel', 'routing-panel', 'routing-refresh', 'routing-status', 'routing-list', 'routing-default-account', 'routing-default-trae',
     'switch-order-popover', 'switch-order-title', 'switch-order-close', 'switch-order-list', 'switch-order-status', 'switch-order-save', 'switch-order-reset',
     'mapping-open', 'mapping-dialog', 'mapping-close', 'mapping-scope', 'mapping-upstream', 'mapping-name', 'mapping-save', 'mapping-status', 'mapping-list',
@@ -1850,7 +1850,7 @@ async function verifyLoomyLoginDialog() {
 async function verifyDumateDesktopImport() {
   const elements = makePageElements(), document = makeDocument(elements), {window} = makeWindow(makeTimers());
   const writes = [];
-  let autoEnabled = false, unknownCredits = false;
+  let autoEnabled = false, unknownCredits = false, webStatus = 'pending';
   async function fetch(url) {
     if (url.endsWith('/accounts')) return jsonResponse(snapshotFixture([]));
     if (url.endsWith('/settings')) return jsonResponse(settingsFixture());
@@ -1863,6 +1863,9 @@ async function verifyDumateDesktopImport() {
     if (url.endsWith('/dumate/accounts/a1/checkin-status')) return jsonResponse({status:'unknown',message:'状态未确认'});
     if (url.endsWith('/dumate/accounts/a1/active')) { writes.push({action:'active',marked:options.headers.get('X-Account-Manager')}); return jsonResponse({ok:true}); }
     if (url.endsWith('/dumate/settings')) { autoEnabled = JSON.parse(options.body).auto_checkin_enabled; return jsonResponse({auto_checkin_enabled:autoEnabled}); }
+    if (url.endsWith('/dumate/logins')) { writes.push({action:'web-start',body:JSON.parse(options.body),marked:options.headers.get('X-Account-Manager')}); return jsonResponse({job_id:'job1'}); }
+    if (url.endsWith('/dumate/logins/job1/poll')) return jsonResponse({status:webStatus,account_id:'a1'});
+    if (url.endsWith('/dumate/logins/job1')) { writes.push({action:'web-cancel',marked:options.headers.get('X-Account-Manager')}); return jsonResponse({status:'cancelled'}); }
     if (url.endsWith('/import-desktop')) {
       writes.push({body:JSON.parse(options.body), marked:options.headers.get('X-Account-Manager')});
       return jsonResponse({account_id:'a1'});
@@ -1896,6 +1899,20 @@ async function verifyDumateDesktopImport() {
   assert.ok(nodes().some(node => node.textContent === '状态未确认'));
   await nodes().find(node => node.textContent === '设为默认').dispatch('click'); await flushMany();
   assert.deepEqual(writes[2], {action:'active',marked:'1'});
+  await elements['dumate-add'].dispatch('click'); await flushMany();
+  await elements['dumate-web-start'].dispatch('click'); await flushMany();
+  assert.deepEqual(writes[3], {action:'web-start',body:{},marked:'1'});
+  assert.equal(elements['dumate-web-cancel'].hidden, false);
+  await elements['dumate-web-cancel'].dispatch('click'); await flushMany();
+  assert.deepEqual(writes[4], {action:'web-cancel',marked:'1'});
+  assert.equal(elements['dumate-web-cancel'].hidden, true);
+  await elements['dumate-close'].dispatch('click');
+  const webRelogin = walk(elements['dumate-list']).find(node => node.textContent === '重新登录');
+  await webRelogin.dispatch('click'); await flushMany();
+  webStatus = 'success';
+  await elements['dumate-web-start'].dispatch('click'); await flushMany();
+  assert.deepEqual(writes[5], {action:'web-start',body:{account_id:'a1'},marked:'1'});
+  assert.equal(elements['dumate-login'].hidden, true);
 }
 
 async function verifyCodeArtsDesktopImport() {

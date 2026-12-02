@@ -1290,6 +1290,37 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
         except Exception as exc:
             _raise_manager_error(exc)
 
+    @router.post('/admin/api/dumate/logins', status_code=202)
+    async def dumate_login(request: Request):
+        _require_write_header(request)
+        payload = await _read_json_object(request, _MAX_LOGIN_BODY)
+        if (set(payload) - {'account_id'} or
+                ('account_id' in payload and (not isinstance(payload['account_id'], str) or not payload['account_id']))):
+            raise HTTPException(400, '请求参数无效')
+        try:
+            result = await dumate_manager().start_login(payload.get('account_id'))
+            return {key: result[key] for key in ('job_id',) if key in result}
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.post('/admin/api/dumate/logins/{job_id}/poll')
+    async def dumate_login_status(job_id: str, request: Request):
+        _require_write_header(request)
+        try:
+            result = await dumate_manager().login_job(job_id)
+            return {key: result[key] for key in ('status', 'account_id', 'message') if key in result}
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.delete('/admin/api/dumate/logins/{job_id}')
+    async def dumate_cancel_login(job_id: str, request: Request):
+        _require_write_header(request)
+        try:
+            result = await dumate_manager().login_job(job_id, cancel=True)
+            return {key: result[key] for key in ('status', 'account_id', 'message') if key in result}
+        except Exception as exc:
+            _raise_manager_error(exc)
+
     @router.post('/admin/api/dumate/import-desktop')
     async def dumate_import(request: Request):
         _require_write_header(request)

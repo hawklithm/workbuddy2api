@@ -9,6 +9,7 @@ dependencies = [
     "fastapi>=0.104.0",
     "uvicorn>=0.24.0",
     "httpx[socks]>=0.25.0",
+    "websockets>=12,<16",
     "cryptography>=41.0",
     "requests>=2.31.0",
     "buddy-agent-auth>=0.1.2,<0.2",

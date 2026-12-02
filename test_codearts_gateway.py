@@ -117,3 +117,29 @@ def test_fragmented_sse_business_error_keeps_code_and_redacts(tmp_path, monkeypa
     wire = asyncio.run(run())
     assert b'TM.00001041' in wire and b'"error"' in wire
     assert b'sk-secret-0123456789abcdef' not in wire
+
+
+@pytest.mark.parametrize('stream', [False, True])
+def test_codearts_maps_developer_role_for_upstream_without_mutating_client_request(tmp_path, monkeypatch, stream):
+    original_client = httpx.AsyncClient
+    sent = []
+    def handler(request):
+        sent.append(json.loads(request.content))
+        if stream:
+            return httpx.Response(200, content=b'data: [DONE]\n\n', headers={'Content-Type':'text/event-stream'})
+        return httpx.Response(200, json={'choices': []})
+    monkeypatch.setattr(gateway.httpx, 'AsyncClient', lambda **kw: original_client(transport=httpx.MockTransport(handler), **kw))
+    messages = [{'role':'developer', 'content':'instructions', 'name':'client'},
+                {'role':'user', 'content':[{'type':'text', 'text':'hi'}]},
+                {'role':'assistant', 'content':None, 'tool_calls':[{'id':'c', 'type':'function', 'function':{'name':'f', 'arguments':'{}'}}]},
+                {'role':'tool', 'tool_call_id':'c', 'content':'result'}]
+    body = {'model':'m', 'messages':messages, 'stream':stream}
+    before = json.dumps(body)
+    async def run():
+        response = await gateway.forward_codearts(body, Accounts(tmp_path), 'a')
+        assert response.status_code == 200
+        if stream:
+            _ = [chunk async for chunk in response.body_iterator]
+    asyncio.run(run())
+    assert sent[0]['messages'] == [{**messages[0], 'role':'system'}, *messages[1:]]
+    assert json.dumps(body) == before

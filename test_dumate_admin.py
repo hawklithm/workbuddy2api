@@ -29,6 +29,14 @@ class Accounts:
             raise AccountManagerError('账号身份不匹配', status_code=409)
         return {'account_id': 'account', 'token': 'secret'}
 
+    async def start_login(self, account=None):
+        self.calls.append(('start_login', account))
+        return {'job_id': 'job', 'cookie': 'secret'}
+
+    async def login_job(self, job, cancel=False):
+        self.calls.append(('login_job', job, cancel))
+        return {'status': 'cancelled' if cancel else 'pending', 'message': 'waiting', 'cookie': 'secret'}
+
     async def delete(self, account):
         self.calls.append(('delete', account))
 
@@ -84,3 +92,22 @@ def test_dumate_account_management_is_explicit_and_sanitized(tmp_path):
         assert client.delete('/admin/api/dumate/accounts/account', headers=headers).json() == {'ok': True}
     assert accounts.calls == [('p1', 'other'), ('p1', 'account'), ('checkin', 'account'),
                               ('settings', {'auto_checkin_enabled': True}), ('active', 'account'), ('delete', 'account')]
+
+
+def test_dumate_browser_login_requires_write_header_and_filters_secrets(tmp_path):
+    accounts = Accounts()
+    manager = SimpleNamespace(_lock=threading.Lock(), store=SimpleNamespace(root=tmp_path), dumate_accounts=accounts)
+    app = FastAPI()
+    app.include_router(create_admin_router(lambda: manager))
+    with TestClient(app, base_url='http://localhost', client=('127.0.0.1', 1234)) as client:
+        path = '/admin/api/dumate/logins'
+        assert client.post(path, json={}).status_code == 403
+        headers = {'X-Account-Manager':'1'}
+        assert client.post(path, headers=headers, json={'cookie':'x'}).status_code == 400
+        started = client.post(path, headers=headers, json={'account_id':'account'})
+        assert started.status_code == 202 and started.json() == {'job_id':'job'}
+        assert client.post(path + '/job/poll').status_code == 403
+        assert client.post(path + '/job/poll', headers=headers).json() == {'status':'pending', 'message':'waiting'}
+        assert client.delete(path + '/job').status_code == 403
+        assert client.delete(path + '/job', headers=headers).json() == {'status':'cancelled', 'message':'waiting'}
+    assert accounts.calls == [('start_login', 'account'), ('login_job', 'job', False), ('login_job', 'job', True)]
