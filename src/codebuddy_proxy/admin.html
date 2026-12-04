@@ -103,7 +103,7 @@
     .mapping-dialog .routing-row { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
     .mapping-dialog .routing-row input { width: 100%; min-width: 0; min-height: 38px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); background: var(--surface); font: inherit; }
     .mapping-dialog .routing-row span { overflow-wrap: anywhere; }
-    #mapping-list .routing-row { grid-template-columns: minmax(0, 1fr) auto; }
+    #mapping-list .routing-row, #zero-balance-list .routing-row { grid-template-columns: minmax(0, 1fr) auto; }
     .routing-toolbar { flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end; max-width: 100%; min-width: 0; }
     .routing-toolbar .button { white-space: normal; }
     .loomy-dialog { max-width: 440px; padding: 28px; }
@@ -344,7 +344,7 @@
         <div id="overview-live-panel">
         <div class="overview-metrics">
           <div class="overview-metric"><span data-i18n="overview.activeAccounts">请求中的账号</span><strong id="overview-account-count">—</strong></div>
-          <div class="overview-metric"><span data-i18n="overview.activeRequests">进行中的请求</span><strong id="overview-request-count">—</strong></div>
+          <div class="overview-metric"><span data-i18n="overview.activeRequests">进行中的请求</span><strong id="overview-request-count">—</strong><span id="overview-waiting-count" class="section-note"></span></div>
           <div class="overview-metric"><span data-i18n="overview.inputTotal">累计上行 token</span><strong id="overview-input-count">—</strong></div>
           <div class="overview-metric"><span data-i18n="overview.outputTotal">累计下行 token</span><strong id="overview-output-count">—</strong></div>
         </div>
@@ -364,7 +364,7 @@
           <path id="overview-chart-input" fill="none" stroke="var(--upload)" stroke-width="2.5" stroke-linejoin="round"/>
         </svg>
         <h3 data-i18n="overview.accountsTitle">近期活动账号 · 最近 5 分钟</h3>
-        <p class="section-note" data-i18n="overview.activityNote">展示正在请求或最近 5 分钟有 token 活动的账号。请求结束后保留至活动窗口到期；上方请求数仅统计进行中的请求。本地估算不等于已确认扣费。</p>
+        <p class="section-note" data-i18n="overview.activityNote">展示上游请求中、重试等待中或最近 5 分钟有 token 活动的账号。重试等待包含余额检查和退避等待；上游请求数不包括重试等待。本地估算不等于已确认扣费。</p>
         <div id="overview-accounts" class="routing-list" style="margin-top:12px"></div>
         <p class="footer-note" data-i18n="overview.scope">仅统计当前代理进程启动后的流量；重启清零，不含绕过本代理的调用。切走此页或隐藏窗口时暂停刷新。</p>
         </div>
@@ -477,6 +477,7 @@
         <div class="panel-heading"><div><h2 id="routing-heading" data-i18n="routing.heading">模型路由</h2>
           <p class="section-note" data-i18n="routing.description">为模型指定账号；未设置时根据模型清单选择供应商的默认账号。</p></div>
           <div class="toolbar routing-toolbar"><button id="mapping-open" class="button small" type="button" aria-haspopup="dialog" aria-controls="mapping-dialog" data-i18n="mapping.title">厂商模型名称映射</button>
+            <button id="zero-balance-open" class="button small" type="button" aria-haspopup="dialog" aria-controls="zero-balance-dialog" data-i18n="zeroBalance.title">零余额可用模型</button>
             <button id="policy-open" class="button small" type="button" aria-haspopup="dialog" aria-controls="policy-dialog" data-i18n="policy.title">供应商异常策略</button>
             <button id="routing-refresh" class="button small" type="button" data-i18n="routing.refresh">刷新模型</button></div></div>
         <div class="routing-row"><label for="routing-default-account" data-i18n="routing.defaultAccount">WorkBuddy 默认账号</label><select id="routing-default-account"></select></div>
@@ -509,6 +510,20 @@
         </div>
         <p id="mapping-status" class="settings-status" role="status" aria-live="polite"></p>
         <div id="mapping-list" class="routing-list"></div>
+      </div>
+    </dialog>
+    <dialog id="zero-balance-dialog" class="mapping-dialog" aria-labelledby="zero-balance-title" aria-describedby="zero-balance-description">
+      <div class="modal-card">
+        <div class="modal-heading"><div><h2 id="zero-balance-title" data-i18n="zeroBalance.title">零余额可用模型</h2>
+          <p id="zero-balance-description" class="section-note" data-i18n="zeroBalance.description">按厂商和原始模型 ID 配置；不受名称映射影响，仍遵守冷却和账号排除。</p></div>
+          <button id="zero-balance-close" class="modal-close" type="button" aria-label="关闭" data-i18n-aria-label="unified.close">×</button></div>
+        <div class="mapping-form">
+          <div class="routing-row"><label for="zero-balance-scope" data-i18n="mapping.provider">厂商</label><select id="zero-balance-scope" autofocus><option value="workbuddy-domestic" data-i18n="unified.cn">WorkBuddy 国内</option><option value="workbuddy-global">WorkBuddy Global</option><option value="trae">Trae CN</option><option value="loomy">Loomy</option><option value="qoder-cn">Qoder CN</option><option value="qoder-global">Qoder Global</option><option value="dumate">DuMate</option><option value="codearts">CodeArts Agent</option></select></div>
+          <div class="routing-row"><label for="zero-balance-upstream" data-i18n="mapping.upstream">原始模型 ID</label><input id="zero-balance-upstream" maxlength="256" autocomplete="off"></div>
+          <button id="zero-balance-save" class="button small primary" type="button" data-i18n="zeroBalance.add">允许此厂商模型零余额使用</button>
+        </div>
+        <p id="zero-balance-status" class="settings-status" role="status" aria-live="polite"></p>
+        <div id="zero-balance-list" class="routing-list"></div>
       </div>
     </dialog>
     <dialog id="policy-dialog" class="mapping-dialog policy-dialog" aria-labelledby="policy-title" aria-describedby="policy-description">
@@ -690,7 +705,7 @@
           "history.proxyScope": "仅记录此功能启用后已结束的请求，持久化保存；包含失败或取消前已观测的用量。",
           "overview.description": "实时视图每秒刷新账号活动；历史视图按日汇总。优先使用上游回报，缺失字段由本地分词估算。",
           "overview.activeAccounts": "请求中的账号",
-          "overview.activeRequests": "进行中的请求",
+          "overview.activeRequests": "上游请求中", "overview.retryWaitingCount": "{count} 个请求重试等待中", "overview.retryWaitingBadge": "重试等待",
           "overview.inputTotal": "累计上行 token",
           "overview.outputTotal": "累计下行 token",
           "overview.chartTitle": "Token 速率 · 上游优先",
@@ -706,7 +721,7 @@
           "overview.download": "下行 · 回复、思考与工具调用（左轴）",
           "overview.excluded": "含 {count} 个非文本输入块，本地估算不覆盖这些内容；上游回报的用量优先。",
           "overview.accountsTitle": "近期活动账号 · 最近 5 分钟",
-          "overview.activityNote": "展示正在请求或最近 5 分钟有 token 活动的账号。请求结束后保留至活动窗口到期；上方请求数仅统计进行中的请求。本地估算不等于已确认扣费。",
+          "overview.activityNote": "展示上游请求中、重试等待中或最近 5 分钟有 token 活动的账号。重试等待包含余额检查和退避等待；上游请求数不包括重试等待。本地估算不等于已确认扣费。",
           "overview.scope": "仅统计当前代理进程启动后的流量；重启清零，不含绕过本代理的调用。切走此页或隐藏窗口时暂停刷新。",
           "overview.loading": "正在读取…",
           "overview.live": "每秒更新",
@@ -762,7 +777,7 @@
           "dumate.delete": "确定删除这个 DuMate 账号？",
           "dumate.auto": "自动签到",
           "dumate.statusUnknown": "签到状态未知",
-          "codearts.title": "关联 CodeArts Agent 账号", "codearts.description": "选择浏览器授权登录，或关联本机 CodeArts Agent 桌面账号。凭据不会显示在页面中。", "codearts.profile": "桌面账号", "codearts.submit": "验证并关联", "codearts.oauthStart": "浏览器授权登录", "codearts.empty": "未找到可用的桌面登录账号，也可以使用浏览器授权登录。", "codearts.success": "CodeArts Agent 账号关联成功。", "codearts.delete": "确定删除这个 CodeArts Agent 账号？", "codearts.checkinUnknown": "签到状态未知，请先查询。", "codearts.auto": "自动领取每日签到积分",
+          "codearts.authDesktop": "桌面关联", "codearts.authOauth": "独立授权", "codearts.authValid": "有效", "codearts.authExpired": "已过期", "codearts.authRenewalDue": "待续期", "codearts.authReauthorize": "需重新授权", "codearts.authUnavailable": "不可用", "codearts.authExpires": "有效期至", "codearts.successOther": "已关联另一个 CodeArts 账号，原账号保持不变。", "codearts.title": "关联 CodeArts Agent 账号", "codearts.description": "选择浏览器授权登录，或关联本机 CodeArts Agent 桌面账号。凭据不会显示在页面中。", "codearts.profile": "桌面账号", "codearts.submit": "验证并关联", "codearts.oauthStart": "浏览器授权登录", "codearts.empty": "未找到可用的桌面登录账号，也可以使用浏览器授权登录。", "codearts.success": "CodeArts Agent 账号关联成功。", "codearts.delete": "确定删除这个 CodeArts Agent 账号？", "codearts.checkinUnknown": "签到状态未知，请先查询。", "codearts.auto": "自动领取每日签到积分",
           "qoder.keepalive": "令牌保活",
           "qoder.logs": "运行记录",
           "qoder.noLogs": "暂无运行记录",
@@ -778,7 +793,7 @@
           "routing.hideAccounts": "收起分配账号",
           "routing.assignmentEmpty": "暂无已确认支持该模型的账号，请刷新模型列表。",
           "routing.assignmentHelp": "仅确认提供此模型的勾选账号会参与分配；取消后，已绑定会话在下次请求时重新分配。",
-          "routing.bindingCount": "{count} 个会话",
+          "routing.bindingCount": "近 5 分钟活跃 {count} 个会话",
           "policy.title": "供应商异常策略",
           "policy.description": "先匹配精确业务码或错误类型，再保护明确的额度与认证错误，最后匹配 HTTP 状态码。同级按规则顺序匹配；空条件忽略，多个条件需同时满足。",
           "policy.reload": "重新加载", "policy.add": "新增规则", "policy.delete": "删除规则", "policy.defaults": "恢复默认草稿",
@@ -816,6 +831,7 @@
           "mapping.save": "保存映射",
           "mapping.delete": "删除映射",
           "mapping.empty": "暂无模型名称映射。",
+          "zeroBalance.add": "允许此厂商模型零余额使用", "zeroBalance.title": "零余额可用模型", "zeroBalance.description": "按厂商和原始模型 ID 配置；不受名称映射影响，仍遵守冷却和账号排除。", "zeroBalance.empty": "尚未配置。", "zeroBalance.remove": "移除", "zeroBalance.saved": "零余额模型设置已保存", "zeroBalance.required": "请填写原始模型 ID",
           "account.default": "默认账号",
           "unified.heading": "已关联账号",
           "unified.description": "在一个列表中管理 WorkBuddy、Trae CN 和 Qoder 账号。",
@@ -1165,7 +1181,7 @@
           "history.proxyScope": "Completed requests since this feature was enabled; persisted across restarts. Includes usage observed before failures or cancellation.",
           "overview.description": "Live account activity refreshes every second; history is grouped by day. Upstream usage takes priority; missing fields use local estimates.",
           "overview.activeAccounts": "Active accounts",
-          "overview.activeRequests": "In-flight requests",
+          "overview.activeRequests": "Upstream requests", "overview.retryWaitingCount": "{count} requests waiting to retry", "overview.retryWaitingBadge": "Retry backoff",
           "overview.inputTotal": "Upload tokens",
           "overview.outputTotal": "Download tokens",
           "overview.chartTitle": "Token rates · upstream first",
@@ -1181,7 +1197,7 @@
           "overview.download": "Download · replies, reasoning and tool calls (left axis)",
           "overview.excluded": "Contains {count} non-text input parts not covered by local estimates; reported upstream usage takes priority.",
           "overview.accountsTitle": "Recent accounts · Last 5 minutes",
-          "overview.activityNote": "Shows in-flight accounts and accounts with token activity in the last 5 minutes. Finished requests remain until their activity window expires. The request counter includes in-flight requests only. Local estimates do not confirm billing.",
+          "overview.activityNote": "Shows upstream requests, retry waits and token activity in the last 5 minutes. Retry waits include balance checks and backoff; upstream request counts exclude them. Local estimates do not confirm billing.",
           "overview.scope": "Current proxy process only, since startup. Restart resets statistics; calls bypassing this proxy are excluded. Refresh pauses when this tab or window is hidden.",
           "overview.loading": "Loading…",
           "overview.live": "Updated every second",
@@ -1237,7 +1253,7 @@
           "dumate.delete": "Delete this DuMate account?",
           "dumate.auto": "Automatic check-in",
           "dumate.statusUnknown": "Check-in status unknown",
-          "codearts.title": "Link a CodeArts Agent account", "codearts.description": "Sign in through your browser or link a local CodeArts Agent desktop account. Credentials are not shown here.", "codearts.profile": "Desktop account", "codearts.submit": "Verify and link", "codearts.oauthStart": "Sign in through browser", "codearts.empty": "No usable desktop account found. You can sign in through your browser.", "codearts.success": "CodeArts Agent account linked.", "codearts.delete": "Delete this CodeArts Agent account?", "codearts.checkinUnknown": "Check-in status unknown. Check status first.", "codearts.auto": "Automatically claim daily check-in credits",
+          "codearts.authDesktop": "Desktop link", "codearts.authOauth": "Independent login", "codearts.authValid": "Valid", "codearts.authExpired": "Expired", "codearts.authRenewalDue": "Renewal due", "codearts.authReauthorize": "Reauthorization required", "codearts.authUnavailable": "Unavailable", "codearts.authExpires": "Expires", "codearts.successOther": "A different CodeArts account was linked; the original account was kept.", "codearts.title": "Link a CodeArts Agent account", "codearts.description": "Sign in through your browser or link a local CodeArts Agent desktop account. Credentials are not shown here.", "codearts.profile": "Desktop account", "codearts.submit": "Verify and link", "codearts.oauthStart": "Sign in through browser", "codearts.empty": "No usable desktop account found. You can sign in through your browser.", "codearts.success": "CodeArts Agent account linked.", "codearts.delete": "Delete this CodeArts Agent account?", "codearts.checkinUnknown": "Check-in status unknown. Check status first.", "codearts.auto": "Automatically claim daily check-in credits",
           "qoder.keepalive": "Token keepalive",
           "qoder.logs": "Activity log",
           "qoder.noLogs": "No activity yet",
@@ -1253,7 +1269,7 @@
           "routing.hideAccounts": "Hide accounts",
           "routing.assignmentEmpty": "No accounts are confirmed to offer this model. Refresh the model list.",
           "routing.assignmentHelp": "Only checked accounts confirmed to offer this model are eligible. Existing sessions are reassigned on their next request after exclusion.",
-          "routing.bindingCount": "{count} sessions",
+          "routing.bindingCount": "{count} active sessions in 5 min",
           "policy.title": "Provider error policies",
           "policy.description": "Match exact business codes or error types first, then protect confirmed quota/auth errors, then match HTTP status. Rules of equal specificity use list order. Blank conditions are ignored; all specified conditions must match.",
           "policy.reload": "Reload", "policy.add": "Add rule", "policy.delete": "Delete rule", "policy.defaults": "Restore default draft",
@@ -1291,6 +1307,7 @@
           "mapping.save": "Save mapping",
           "mapping.delete": "Delete mapping",
           "mapping.empty": "No model name mappings yet.",
+          "zeroBalance.add": "Allow this provider model at zero balance", "zeroBalance.title": "Models usable at zero balance", "zeroBalance.description": "Configure by provider and original model ID. Name mappings do not change this rule; cooldowns and exclusions still apply.", "zeroBalance.empty": "No models configured.", "zeroBalance.remove": "Remove", "zeroBalance.saved": "Zero-balance model setting saved", "zeroBalance.required": "Enter the original model ID",
           "account.default": "Default account",
           "unified.heading": "Linked accounts",
           "unified.description": "Manage WorkBuddy, Trae CN and Qoder accounts in one list.",
@@ -3498,7 +3515,8 @@
               if (current.status === 'pending') { codeartsOAuthTimer = window.setTimeout(poll, 2000); return; }
               codeartsOAuthJob = null; resetCodeArtsOAuth();
               if (current.status === 'success' || current.status === 'succeeded') {
-                closeCodeArtsLogin(); showNotice('codearts.success', 'success'); await refreshCodeArts();
+                const differentAccount = codeartsTarget && current.account_id && current.account_id !== codeartsTarget;
+                closeCodeArtsLogin(); showNotice(differentAccount ? 'codearts.successOther' : 'codearts.success', 'success'); await refreshCodeArts();
               } else codeartsStatus.textContent = current.message || t(current.status === 'cancelled' ? 'trae.loginCancelled' : 'trae.loginFailed');
             } catch (error) {
               if (codeartsOAuthJob === job.job_id && generation === codeartsGeneration) {
@@ -3540,8 +3558,15 @@
           const info = document.createElement('div'); info.className = 'account-info';
           const checkin = account.checkin;
           const status = ['checked','unchecked'].includes(checkin?.status) ? t(`checkin.${checkin.status}`) : t('codearts.checkinUnknown');
-          info.append(makeText('strong', 'account-name', 'CodeArts Agent · ' + (account.nickname || account.id)),
-            makeText('div', 'account-meta', checkin?.message || status),
+          info.append(makeText('strong', 'account-name', 'CodeArts Agent · ' + (account.nickname || account.id)));
+          if (account.auth) {
+            const modes = {oauth:'codearts.authOauth', desktop:'codearts.authDesktop'};
+            const states = {valid:'codearts.authValid', expired:'codearts.authExpired', renewal_due:'codearts.authRenewalDue', reauthorize:'codearts.authReauthorize', unavailable:'codearts.authUnavailable'};
+            const details = [t(modes[account.auth.source] || 'codearts.authDesktop'), t(states[account.auth.status] || 'codearts.authUnavailable')];
+            if (account.auth.expires_at) details.push(t('codearts.authExpires') + ' ' + new Date(account.auth.expires_at).toLocaleString());
+            info.append(makeText('div', 'account-meta', details.join(' · ')));
+          }
+          info.append(makeText('div', 'account-meta', checkin?.message || status),
             renderProviderCredits('codearts', account), renderProviderModels('codearts', account));
           const actions = document.createElement('div'); actions.className = 'account-actions';
           const base = `/codearts/accounts/${encodeURIComponent(account.id)}`;
@@ -3718,7 +3743,7 @@
       });
       void refreshLoomy();
 
-      const routingView = {loaded: false, models: {}, routes: {}, autoSwitch: {}, autoAssign: {}, switchOrder: {}, exclusions: {}, bindingCounts: {}, mappings: {}, expanded: null, failed: 0};
+      const routingView = {loaded: false, models: {}, routes: {}, autoSwitch: {}, autoAssign: {}, switchOrder: {}, exclusions: {}, bindingCounts: {}, mappings: {}, zeroBalanceModels: {}, expanded: null, failed: 0};
       let routingSaveChain = Promise.resolve();
       const routingList = document.getElementById('routing-list');
       const routingStatus = document.getElementById('routing-status');
@@ -3851,6 +3876,16 @@
           }
         }
         if (!mappingList.children.length) mappingList.append(makeText('p', 'section-note', t('mapping.empty')));
+        const zeroList = document.getElementById('zero-balance-list'); zeroList.replaceChildren();
+        for (const [scope, models] of Object.entries(routingView.zeroBalanceModels)) {
+          for (const upstream of models) {
+            const row = document.createElement('div'); row.className = 'routing-row';
+            row.append(makeText('span', '', `${scope} · ${upstream}`));
+            row.append(makeButton(t('zeroBalance.remove'), 'button small', () => saveZeroBalance(scope, upstream, false)));
+            zeroList.append(row);
+          }
+        }
+        if (!zeroList.children.length) zeroList.append(makeText('p', 'section-note', t('zeroBalance.empty')));
         const fallback = document.getElementById('routing-default-account');
         fallback.replaceChildren();
         if (!state.accounts.length) {
@@ -4004,7 +4039,7 @@
         try {
           const data = await request(`/model-routing${refresh ? '?refresh=true' : ''}`);
           if (!data || !data.models || !data.routes) throw new Error('invalid routing');
-          routingView.models = data.models; routingView.routes = data.routes; routingView.autoSwitch = data.auto_switch || {}; routingView.autoAssign = data.auto_assign || {}; routingView.switchOrder = data.switch_order || {}; routingView.exclusions = data.assignment_exclusions || {}; routingView.bindingCounts = data.binding_counts || {}; routingView.mappings = data.mappings || {}; routingView.failed = data.unavailable_sources || 0; routingView.catalogError = data.catalog_error || ''; routingView.loaded = true;
+          routingView.models = data.models; routingView.routes = data.routes; routingView.autoSwitch = data.auto_switch || {}; routingView.autoAssign = data.auto_assign || {}; routingView.switchOrder = data.switch_order || {}; routingView.exclusions = data.assignment_exclusions || {}; routingView.bindingCounts = data.binding_counts || {}; routingView.mappings = data.mappings || {}; routingView.zeroBalanceModels = data.zero_balance_models || {}; routingView.failed = data.unavailable_sources || 0; routingView.catalogError = data.catalog_error || ''; routingView.loaded = true;
           renderRouting();
         } catch (_) { routingStatus.textContent = t('routing.failed'); }
         finally { document.getElementById('routing-refresh').disabled = false; }
@@ -4113,14 +4148,14 @@
       });
       for (const name of ['test-provider','test-http','test-code','test-type','test-message','test-after']) policyElement(name).addEventListener('input', () => { policyState.preview = null; renderPolicyFeedback(); });
       const cooldownElement = name => document.getElementById(`cooldown-${name}`);
-      const cooldownView = {model:null,data:null,error:null,loading:false,timer:null,controller:null,generation:0};
+      const cooldownView = {model:null,data:null,error:null,loading:false,timer:null,controller:null,generation:0,expandedHistory:new Set()};
       function stopCooldowns() {
         cooldownView.generation++; window.clearTimeout(cooldownView.timer); cooldownView.timer = null;
         cooldownView.controller?.abort(); cooldownView.controller = null; cooldownView.loading = false;
       }
       function closeCooldowns() { stopCooldowns(); cooldownView.model = null; cooldownElement('dialog').close(); }
       function openCooldowns(model) {
-        closeSwitchOrder(); stopCooldowns(); cooldownView.model = model; cooldownView.data = null; cooldownView.error = null;
+        closeSwitchOrder(); stopCooldowns(); cooldownView.model = model; cooldownView.data = null; cooldownView.error = null; cooldownView.expandedHistory.clear();
         cooldownElement('dialog').showModal(); renderCooldowns(); void loadCooldowns();
       }
       function renderCooldowns() {
@@ -4146,15 +4181,25 @@
           if (account.upstream_model!==data.model) card.append(makeText('p','section-note',t('cooldown.upstreamModel',{model:account.upstream_model})));
           if (account.excluded) card.append(makeText('p','',t(account.exclusion_active ? 'cooldown.excluded' : 'cooldown.exclusionInactive')));
           if (!account.cooling && !account.probing) card.append(makeText('p','section-note',t('cooldown.clear')));
+          const history = document.createElement('details');
+          const historyKey = JSON.stringify([account.provider,account.account_id]);
+          history.open = cooldownView.expandedHistory.has(historyKey);
+          history.addEventListener('toggle', () => { if (history.open) cooldownView.expandedHistory.add(historyKey); else cooldownView.expandedHistory.delete(historyKey); });
+          history.append(makeText('summary','',t('cooldown.history')));
+          let hasHistory = false;
           for (const source of account.sources) {
-            const parts = [...(source.active ? [] : [t('cooldown.history')]),t(`cooldown.source.${source.source}`),t(`cooldown.reason.${source.reason || 'unknown'}`)];
+            if (!source.active && !source.reason && !source.blocked_until && !source.failures) continue;
+            const parts = [t(`cooldown.source.${source.source}`),t(`cooldown.reason.${source.reason || 'unknown'}`)];
             if (source.rule_id) parts.push(t('cooldown.rule',{id:source.rule_id}));
             if (source.failures) parts.push(t('cooldown.failures',{count:source.failures}));
             if (source.blocked_until) parts.push(t(source.remaining_seconds>0 ? 'cooldown.until' : 'cooldown.expired',{time:stamp(source.blocked_until),seconds:source.remaining_seconds}));
             if (source.probing) parts.push(t('cooldown.status.retrying'));
             if (!source.enabled) parts.push(t('cooldown.inactive'));
-            card.append(makeText('p','section-note',parts.join(' · ')));
+            const line = makeText('p','section-note',parts.join(' · '));
+            if (source.active) card.append(line);
+            else { history.append(line); hasHistory = true; }
           }
+          if (hasHistory) card.append(history);
           if (account.registered && account.sources.some(source => source.active && source.reason === 'quota' && !source.probing)) {
             const button = makeText('button','button small',t('cooldown.clearQuota'));
             button.type = 'button'; button.title = t('cooldown.clearQuotaHelp');
@@ -4202,6 +4247,10 @@
       document.getElementById('mapping-open').addEventListener('click', () => mappingDialog.showModal());
       document.getElementById('mapping-close').addEventListener('click', () => mappingDialog.close());
       mappingDialog.addEventListener('click', (event) => { if (event.target === mappingDialog) mappingDialog.close(); });
+      const zeroBalanceDialog = document.getElementById('zero-balance-dialog');
+      document.getElementById('zero-balance-open').addEventListener('click', () => zeroBalanceDialog.showModal());
+      document.getElementById('zero-balance-close').addEventListener('click', () => zeroBalanceDialog.close());
+      zeroBalanceDialog.addEventListener('click', (event) => { if (event.target === zeroBalanceDialog) zeroBalanceDialog.close(); });
       async function saveMapping(scope, upstream, name) {
         const button = document.getElementById('mapping-save');
         const status = document.getElementById('mapping-status');
@@ -4218,6 +4267,20 @@
         const name = document.getElementById('mapping-name').value.trim();
         if (!upstream || !name) { document.getElementById('mapping-status').textContent = '请填写原始模型 ID 和映射名称'; return; }
         void saveMapping(scope, upstream, name);
+      });
+      async function saveZeroBalance(scope, upstream, enabled) {
+        const button = document.getElementById('zero-balance-save'), status = document.getElementById('zero-balance-status');
+        button.disabled = true;
+        try {
+          const data = await request('/zero-balance-models', {method:'PUT', write:true, body:{scope, upstream, enabled}});
+          routingView.zeroBalanceModels = data.zero_balance_models; renderRouting(); status.textContent = t('zeroBalance.saved');
+        } catch (error) { status.textContent = error.message || t('routing.failed'); }
+        finally { button.disabled = false; }
+      }
+      document.getElementById('zero-balance-save').addEventListener('click', () => {
+        const upstream = document.getElementById('zero-balance-upstream').value.trim();
+        if (!upstream) { document.getElementById('zero-balance-status').textContent = t('zeroBalance.required'); return; }
+        void saveZeroBalance(document.getElementById('zero-balance-scope').value, upstream, true);
       });
       let currentTab = 'accounts', overviewTimer = null, overviewController = null, overviewGeneration = 0, overviewData = null;
       let overviewView = 'live', historyData = null, historyStatusKey = null;
@@ -4344,6 +4407,7 @@
       function renderOverview(data) {
         document.getElementById('overview-account-count').textContent = data.active_accounts ?? data.accounts.filter(a=>a.requests>0).length;
         document.getElementById('overview-request-count').textContent = data.active_requests;
+        document.getElementById('overview-waiting-count').textContent = t('overview.retryWaitingCount',{count:data.waiting_requests ?? 0});
         document.getElementById('overview-input-count').textContent = data.tokens.input_tokens.toLocaleString();
         document.getElementById('overview-output-count').textContent = data.tokens.output_tokens.toLocaleString();
         document.getElementById('overview-source').textContent = t('overview.sources', data.usage_sources);
@@ -4390,15 +4454,18 @@
           put(entry.name,`${provider} · ${label}`);
           put(entry.models,(account.recent_models || Object.keys(account.models)).map(model=>Object.hasOwn(account.models,model) && account.models[model] ? `${model} × ${account.models[model]}` : model).join(' · '));
           const active = account.requests>0;
-          put(entry.requests,active ? t('overview.requests',{count:account.requests,seconds:Math.max(0,Math.floor(data.server_time-account.started_at))}) : t('overview.idle'));
+          const retryWaiting = account.waiting_requests || 0;
+          const requestText = active ? t('overview.requests',{count:account.requests,seconds:Math.max(0,Math.floor(data.server_time-account.started_at))}) : t('overview.idle');
+          put(entry.requests,retryWaiting ? requestText + ' · ' + t('overview.retryWaitingCount',{count:retryWaiting}) : requestText);
           const lastToken = account.last_token_at ?? account.last_output_at;
           entry.activity.hidden = lastToken===null || lastToken===undefined;
           if (!entry.activity.hidden) put(entry.activity,t('overview.lastActivity',{seconds:Math.max(0,Math.floor(data.server_time-lastToken))}));
-          put(entry.source,t('overview.accountSource',{source:t(`overview.source.${account.usage_source}`)}));
+          entry.source.hidden = !account.usage_source;
+          if (!entry.source.hidden) put(entry.source,t('overview.accountSource',{source:t(`overview.source.${account.usage_source}`)}));
           const lastOutput = account.active_last_output_at!==undefined ? account.active_last_output_at : account.last_output_at;
           const recent = active && lastOutput!==null && data.server_time-lastOutput<3;
           entry.badge.className = recent ? 'overview-live' : 'section-note';
-          put(entry.badge,t(!active ? 'overview.recentAccount' : recent ? 'overview.receiving' : lastOutput===null ? 'overview.waiting' : 'overview.active'));
+          put(entry.badge,t(!active ? retryWaiting ? 'overview.retryWaitingBadge' : 'overview.recentAccount' : recent ? 'overview.receiving' : lastOutput===null ? 'overview.waiting' : 'overview.active'));
         }
         if (!data.accounts.length && !list.children.length) list.append(makeText('p', 'empty', t('overview.empty')));
       }

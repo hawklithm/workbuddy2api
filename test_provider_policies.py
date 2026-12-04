@@ -174,7 +174,10 @@ def test_only_one_recovery_probe_and_rule_revision_bypasses_old_gate(tmp_path):
         async def recovery():
             calls.append(1);entered.set();await finish.wait();return JSONResponse({'choices':[]})
         first=asyncio.create_task(runner.run(recovery,target,'m',RouteTrace(),True));await entered.wait()
-        assert (await runner.run(recovery,target,'m',RouteTrace(),True)).status_code==429
+        events=[]
+        trace=RouteTrace(lambda event,**fields:events.append({'event':event,**fields}))
+        assert (await runner.run(recovery,target,'m',trace,True)).status_code==429
+        assert events[-1]['gate_reason']=='probe_in_progress'
         assert len(calls)==1
         finish.set();assert (await first).status_code==200
         assert not state.gates
@@ -199,7 +202,10 @@ def test_preflight_never_replays_content_and_error_in_one_chunk(tmp_path):
     asyncio.run(run())
 
 
-def test_balance_wait_blocks_other_calls_without_premature_switch(tmp_path):
+def test_balance_wait_blocks_other_calls_without_premature_switch(tmp_path, monkeypatch):
+    from codebuddy_proxy import traffic
+    meter=traffic.TrafficMeter()
+    monkeypatch.setattr(traffic,'meter',meter)
     async def run():
         started=asyncio.Event();finish=asyncio.Event();calls=[]
         async def balance(target):started.set();await finish.wait();return {'remaining':5}
@@ -209,9 +215,12 @@ def test_balance_wait_blocks_other_calls_without_premature_switch(tmp_path):
         doc=document(on_exhausted='switch');doc['rules'][0]['retry']['enabled']=False
         runner=PolicyRunner(tmp_path,doc,balance,PolicyRuntime());target={'provider':'loomy','account_id':'a'}
         first=asyncio.create_task(runner.run(send,target,'m',RouteTrace(),True));await started.wait()
+        snapshot=meter.snapshot()
+        assert snapshot['waiting_requests']==1 and snapshot['accounts'][0]['waiting_requests']==1
         blocked=await runner.run(send,target,'m',RouteTrace(),True)
         assert blocked.policy_terminal and not hasattr(blocked,'policy_switch_outcome') and len(calls)==1
         finish.set();assert (await first).policy_switch_outcome=='temporary'
+        assert meter.snapshot()['waiting_requests']==0
         assert (await runner.run(send,target,'m',RouteTrace(),True)).policy_switch_outcome=='temporary'
     asyncio.run(run())
 
@@ -394,3 +403,72 @@ def test_policy_exhaustion_never_falls_back_to_legacy_quota_or_rebinds(tmp_path,
         db=SessionRouting(tmp_path).connect()
         assert db.execute('SELECT COUNT(*) FROM availability').fetchone()[0]==0
         db.close()
+
+
+def test_retry_backoff_is_visible_and_removed_on_cancellation(tmp_path, monkeypatch):
+    from codebuddy_proxy import traffic
+    meter=traffic.TrafficMeter()
+    monkeypatch.setattr(traffic,'meter',meter)
+    async def run():
+        started=asyncio.Event()
+        async def sleep(delay):
+            started.set()
+            await asyncio.Event().wait()
+        async def send():
+            return JSONResponse({'error':{'code':429,'type':'rate_limit_error','message':'busy'}},status_code=429)
+        async def balance(target):return {'remaining':100}
+        state=PolicyRuntime()
+        runner=PolicyRunner(tmp_path,document(),balance,state,sleep)
+        target={'provider':'loomy','account_id':'a'}
+        job=asyncio.create_task(runner.run(send,target,'raw-model',RouteTrace(),True))
+        await started.wait()
+        snapshot=meter.snapshot()
+        assert snapshot['active_requests']==0 and snapshot['waiting_requests']==1
+        assert snapshot['accounts'][0]['waiting_requests']==1
+        assert snapshot['accounts'][0]['recent_models']==['raw-model']
+        assert snapshot['accounts'][0]['usage_source'] is None
+        assert meter.routing_load()=={('loomy','a'):1}
+        assert state.recent_limit_count(tmp_path,1,target,'raw-model')==1
+        job.cancel()
+        with pytest.raises(asyncio.CancelledError):await job
+        assert meter.snapshot()['waiting_requests']==0 and meter.snapshot()['accounts']==[]
+    asyncio.run(run())
+
+
+def test_recent_limit_expires_and_is_scoped_to_account_and_model(tmp_path):
+    async def run():
+        now=[100.0];state=PolicyRuntime(clock=lambda:now[0]);target={'provider':'loomy','account_id':'a'}
+        state.note_limit(state.key(tmp_path,1,target,'m'))
+        assert state.recent_limit_count(tmp_path,1,target,'m')==1
+        assert state.recent_limit_count(tmp_path,1,target,'other')==0
+        assert state.recent_limit_count(tmp_path,1,{'provider':'loomy','account_id':'b'},'m')==0
+        now[0]=160.0
+        assert state.recent_limit_count(tmp_path,1,target,'m')==0
+    asyncio.run(run())
+
+
+def test_retry_wait_clears_after_success(tmp_path, monkeypatch):
+    from codebuddy_proxy import traffic
+    meter=traffic.TrafficMeter()
+    monkeypatch.setattr(traffic,'meter',meter)
+    async def run():
+        started=asyncio.Event(); release=asyncio.Event(); calls=[]
+        async def sleep(delay):
+            started.set(); await release.wait()
+        async def send():
+            calls.append(1)
+            if len(calls)==1:
+                return JSONResponse({'error':{'code':429,'type':'rate_limit_error','message':'busy'}},status_code=429)
+            return JSONResponse({'choices':[]})
+        async def balance(target):return {'remaining':5}
+        now=[0.0]
+        async def timed_sleep(delay):
+            await sleep(delay); now[0]+=delay
+        runner=PolicyRunner(tmp_path,document(),balance,PolicyRuntime(clock=lambda:now[0]),timed_sleep)
+        job=asyncio.create_task(runner.run(send,{'provider':'loomy','account_id':'a'},'m',RouteTrace(),True))
+        await started.wait()
+        assert meter.snapshot()['waiting_requests']==1
+        release.set()
+        assert (await job).status_code==200
+        assert len(calls)==2 and meter.snapshot()['waiting_requests']==0
+    asyncio.run(run())

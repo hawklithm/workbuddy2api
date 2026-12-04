@@ -163,6 +163,13 @@ class CodeArtsAccounts:
     def configure_logging(self, logger):
         self.logger = logger
 
+    def _log_auth(self, stage, account_id, **fields):
+        if self.logger:
+            try:
+                self.logger('codearts_credentials', stage=stage, account_id=account_id, **fields)
+            except Exception:
+                pass
+
     def _load(self):
         if not self.path.exists():
             return {'accounts': [], 'active_account_id': None}
@@ -176,12 +183,38 @@ class CodeArtsAccounts:
         except (OSError, ValueError, TypeError):
             raise AccountManagerError('CodeArts 账号数据损坏', status_code=503) from None
 
+    def _auth_summary(self, account):
+        source = 'oauth' if account.get('source') == 'oauth' else 'desktop'
+        result = {'source': source, 'status': 'unavailable', 'expires_at': None}
+        try:
+            if source == 'oauth':
+                from codebuddy_proxy.codearts_oauth import SecretStore
+                session = SecretStore(self.root).read(account['identity'])
+            else:
+                session = _read_desktop(Path(account['source_dir']))
+            if _identity(session) != account['identity']:
+                return result
+            expiry = datetime.fromisoformat(session['expires_at'].replace('Z', '+00:00'))
+            if expiry.tzinfo is None:
+                expiry = expiry.replace(tzinfo=timezone.utc)
+            result['expires_at'] = expiry.isoformat()
+            if source == 'oauth' and session.get('refresh_pending'):
+                result['status'] = 'reauthorize'
+            elif expiry.timestamp() <= time.time():
+                result['status'] = 'renewal_due' if source == 'oauth' else 'expired'
+            else:
+                result['status'] = 'valid'
+        except (AccountManagerError, OSError, ValueError, TypeError, KeyError, OverflowError):
+            pass
+        return result
+
     async def snapshot(self):
         async with self.lock:
             state = self._load()
             runtime = self._runtime()
             return {'accounts': [{**{k: a.get(k) for k in ('id', 'nickname')},
-                                  'checkin': runtime['accounts'].get(a['id'], {}).get('checkin')}
+                                  'checkin': runtime['accounts'].get(a['id'], {}).get('checkin'),
+                                  'auth': self._auth_summary(a)}
                                  for a in state['accounts']],
                     'active_account_id': state.get('active_account_id'), 'settings': dict(runtime['settings'])}
 
@@ -234,11 +267,13 @@ class CodeArtsAccounts:
                 async with self.lock:
                     state = self._load()
                     old = next((a for a in state['accounts'] if a['id'] == account_id), None) if account_id else None
-                    if account_id and (not old or old['identity'] != identity):
-                        raise AccountManagerError('授权账号与原账号不一致', status_code=409)
-                    if any(a['identity'] == identity and a['id'] != account_id for a in state['accounts']):
-                        raise AccountManagerError('该账号已关联，请重新登录原账号', status_code=409)
-                    record_id = account_id or identity
+                    if account_id and not old:
+                        raise AccountManagerError('原账号已删除，请重新发起登录', status_code=404)
+                    matched = next((a for a in state['accounts'] if a['identity'] == identity), None)
+                    record_id = matched['id'] if matched else identity
+                    if account_id and record_id != account_id:
+                        self._log_auth('authorized_different_account', account_id,
+                                       existing_account=matched is not None)
                     credentials.update(domainId=domain, account={'id': user})
                     with _oauth_storage_lock(self.root):
                         SecretStore(self.root).write(identity, credentials)
@@ -248,7 +283,7 @@ class CodeArtsAccounts:
                     from codebuddy_proxy.codearts_gateway import CATALOGS
                     CATALOGS.pop((str(self.root), record_id), None)
                     return record_id
-            flow = LoginFlow(save)
+            flow = LoginFlow(save, logger=self.logger)
             await flow.start()
             self.login_jobs = {k: v for k, v in self.login_jobs.items() if v.status == 'pending'}
             self.login_jobs[flow.id] = flow
@@ -269,6 +304,7 @@ class CodeArtsAccounts:
         with _oauth_storage_lock(self.root):
             session = store.read(account['identity'])
             if session.get('refresh_pending'):
+                self._log_auth('renewal_unconfirmed', account['id'])
                 raise AccountManagerError('CodeArts 续期结果未确认，请重新登录', status_code=409)
             if _identity(session) != account['identity']:
                 raise AccountManagerError('CodeArts 登录账号身份不一致，请重新登录', status_code=409)
@@ -277,11 +313,17 @@ class CodeArtsAccounts:
             except (KeyError, ValueError, TypeError, OverflowError):
                 raise AccountManagerError('CodeArts 凭据有效期无效，请重新登录', status_code=409) from None
             if expiry <= time.time() + 60:
+                self._log_auth('renewal_started', account['id'])
                 session['refresh_pending'] = True
                 store.write(account['identity'], session)
-                refreshed = await exchange(None, session['verifier'], session['private'], 0, refresh_token=session['refresh_token'])
-                refreshed.update(domainId=session['domainId'], account=session['account'])
-                store.write(account['identity'], refreshed)
+                try:
+                    refreshed = await exchange(None, session['verifier'], session['private'], 0, refresh_token=session['refresh_token'])
+                    refreshed.update(domainId=session['domainId'], account=session['account'])
+                    store.write(account['identity'], refreshed)
+                except BaseException as exc:
+                    self._log_auth('renewal_failed', account['id'], error_type=type(exc).__name__, upstream_status=getattr(exc, 'upstream_status', None), upstream_code=getattr(exc, 'upstream_code', None))
+                    raise
+                self._log_auth('renewal_succeeded', account['id'])
                 session = refreshed
             _validated_session(session)
             return {k: session[k] for k in ('accessKey', 'secretKey', 'securitytoken', 'domainId', 'expires_at')} | {'domain_id': session['domainId']}

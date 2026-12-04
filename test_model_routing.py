@@ -506,6 +506,12 @@ def test_admin_only_accepts_offered_account_model_pair(tmp_path, monkeypatch):
         assert client.put('/admin/api/model-routing/auto-assign', json={'model':'shared','enabled':True}).status_code == 403
         assert client.put('/admin/api/model-routing/auto-assign', headers=headers, json={'model':'shared','enabled':True}).json()['auto_assign'] == {'shared':True}
         assert client.get('/admin/api/model-routing').json()['auto_assign'] == {'shared':True}
+        free = {'scope':'trae', 'upstream':'native', 'enabled':True}
+        assert client.put('/admin/api/zero-balance-models', json=free).status_code == 403
+        assert client.put('/admin/api/zero-balance-models', headers=headers, json=free).json()['zero_balance_models'] == {'trae':['native']}
+        assert client.get('/admin/api/model-routing').json()['zero_balance_models'] == {'trae':['native']}
+        assert client.put('/admin/api/zero-balance-models', headers=headers, json={**free, 'enabled':'yes'}).status_code == 400
+        assert client.put('/admin/api/zero-balance-models', headers=headers, json={**free, 'enabled':False}).json()['zero_balance_models'] == {}
         payload = {'model':'shared', 'provider':'trae', 'account_id':'t', 'enabled':False}
         assert client.put('/admin/api/model-routing/assignment-account', json=payload).status_code == 403
         assert client.put('/admin/api/model-routing/assignment-account', headers=headers, json={**payload, 'account_id':'wrong'}).status_code == 409
@@ -1062,4 +1068,60 @@ def test_loomy_routing_catalog_cache_tracks_session_and_refresh(tmp_path, monkey
         assert len(calls) == 3
         await accounts.delete('l')
         assert not accounts.model_cache
+    asyncio.run(run())
+
+
+def test_session_load_balancing_uses_live_pressure_only_for_new_or_blocked_bindings(tmp_path):
+    from codebuddy_proxy.session_routing import SessionRouting
+    a={'provider':'loomy','account_id':'a'}; b={'provider':'loomy','account_id':'b'}
+    store=SessionRouting(tmp_path)
+    busy={('loomy','a'):{'inflight':3,'recent_429':1}, ('loomy','b'):{'inflight':0,'recent_429':0}}
+    assert store.resolve('first','m',[a,b],switch_order=[a,b],live_loads=busy)==b
+    inverted={('loomy','a'):{'inflight':0,'recent_429':0}, ('loomy','b'):{'inflight':5,'recent_429':2}}
+    assert store.resolve('first','m',[a,b],switch_order=[a,b],live_loads=inverted)==b
+    assert store.resolve('second','m',[a,b],switch_order=[a,b],live_loads=inverted)==a
+    store.record('m',b,'quota',True,cooldown=120)
+    assert store.resolve('first','m',[a,b],switch_order=[a,b],live_loads=inverted)==a
+
+
+def test_recent_429_penalty_has_bound_and_does_not_override_exclusions(tmp_path):
+    from codebuddy_proxy.session_routing import SessionRouting
+    a={'provider':'loomy','account_id':'a'};b={'provider':'loomy','account_id':'b'}
+    store=SessionRouting(tmp_path)
+    loads={('loomy','a'):{'inflight':0,'recent_429':5},('loomy','b'):{'inflight':0,'recent_429':0}}
+    assert store.resolve('first','m',[a,b],switch_order=[a,b],live_loads=loads)==b
+    store.set_assignment_excluded('m','loomy','b',True)
+    assert store.resolve('second','m',[a,b],switch_order=[a,b],live_loads=loads)==a
+
+
+def test_unified_routing_uses_current_activity_for_new_sessions_but_keeps_existing_binding(tmp_path, monkeypatch):
+    from fastapi.responses import JSONResponse
+    import codebuddy_proxy.__main__ as proxy
+    import codebuddy_proxy.model_routing as routing
+    from codebuddy_proxy import traffic
+    meter=traffic.TrafficMeter()
+    monkeypatch.setattr(traffic,'meter',meter)
+    config=ModelRouting(tmp_path);config.set_auto_assign('m',True)
+    options=[{'provider':'workbuddy','account_id':'a'},{'provider':'workbuddy','account_id':'b'}]
+    manager=SimpleNamespace(store=SimpleNamespace(root=tmp_path,get_client=lambda account:account),trae_accounts=None)
+    async def candidates(*args,**kwargs):return {'m':options},0
+    seen=[]
+    async def send(body,protocol,original=None):
+        seen.append(proxy.get_request_state()._client)
+        return JSONResponse({'choices':[]})
+    monkeypatch.setattr(routing,'list_candidates',candidates)
+    monkeypatch.setattr(proxy,'forward_chat',send)
+    async def run():
+        active=meter.start('workbuddy','a','other')
+        token=proxy._request_state.set(SimpleNamespace(account_runtime=manager,inbound_headers={},write_log=lambda *a,**k:None))
+        try:
+            await proxy.route_model_chat({'model':'m','messages':[],'session_id':'one'},'openai')
+            active.finish()
+            active=meter.start('workbuddy','b','other')
+            await proxy.route_model_chat({'model':'m','messages':[],'session_id':'one'},'openai')
+            await proxy.route_model_chat({'model':'m','messages':[],'session_id':'two'},'openai')
+            assert seen==['b','b','a']
+        finally:
+            active.finish()
+            proxy._request_state.reset(token)
     asyncio.run(run())

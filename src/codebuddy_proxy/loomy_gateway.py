@@ -112,10 +112,11 @@ async def _send_loomy(body, account):
     except httpx.HTTPError as exc:
         await client.aclose()
         if trace is not None:
-            trace.emit('loomy_upstream_error', stage='connect', provider='loomy',
+            trace.emit('loomy_upstream_error', stage='upstream_response_wait' if isinstance(exc, httpx.ReadTimeout) else 'connect', provider='loomy',
                        account_id=account.get('id') or account.get('uid'), upstream_model=body.get('model'),
                        error_type=type(exc).__name__, elapsed_ms=round((time.monotonic()-started)*1000))
-        raise HTTPException(502, 'Loomy 上游连接失败') from None
+        message = 'Loomy 上游响应超时' if isinstance(exc, httpx.ReadTimeout) else 'Loomy 上游连接失败'
+        raise HTTPException(504 if isinstance(exc, httpx.ReadTimeout) else 502, message) from None
     retry_after = response.headers.get('retry-after', '')
     retry_headers = {'Retry-After': retry_after} if retry_after and len(retry_after) <= 128 and not any(c in retry_after for c in '\r\n') else None
     if response.status_code >= 400:
@@ -140,7 +141,7 @@ async def _send_loomy(body, account):
             if trace is not None:
                 trace.emit('loomy_upstream_error', stage='http_response', provider='loomy',
                            account_id=account.get('id') or account.get('uid'), upstream_model=body.get('model'),
-                           upstream_status=status, gateway_status=status if status in (401,403,429) else 502,
+                           upstream_status=status, gateway_status=status,
                            retry_after=safe_text(response.headers.get('retry-after'), 128, secrets),
                            error_body_truncated=truncated, error_body_parseable=isinstance(detail, dict),
                            body_read_error=read_error, elapsed_ms=round((time.monotonic()-started)*1000), **info)
@@ -148,9 +149,11 @@ async def _send_loomy(body, account):
             await response.aclose()
             await client.aclose()
         from codebuddy_proxy.provider_policies import Failure
-        rejection = HTTPException(status if status in (401, 403, 429) else 502, 'Loomy 上游请求失败', headers=retry_headers)
-        rejection.provider_failure = Failure(status,status,info.get('upstream_code'),info.get('upstream_error_type'),
-                                             info.get('upstream_reason') or 'Loomy 上游请求失败',retry_after or None)
+        failure = Failure(status, status, info.get('upstream_code') or str(status), info.get('upstream_error_type'),
+                          info.get('upstream_reason') or 'Loomy 上游请求失败', retry_after or None,
+                          info.get('upstream_request_id'))
+        rejection = HTTPException(status, failure.error(), headers=retry_headers)
+        rejection.provider_failure = failure
         raise rejection
     if trace is not None:
         trace.emit('loomy_upstream_response', provider='loomy', account_id=account.get('id') or account.get('uid'),

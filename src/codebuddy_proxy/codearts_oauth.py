@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import sys
@@ -165,6 +166,19 @@ async def exchange(code, verifier, private, port, refresh_token=None):
         if expires.tzinfo is None or expires.timestamp() <= time.time():
             raise ValueError()
         return result
+    except httpx.HTTPStatusError as exc:
+        code = None
+        try:
+            data = exc.response.json()
+            value = data.get('error_code') or data.get('error') if isinstance(data, dict) else None
+            if isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9_.-]{1,80}', value):
+                code = value
+        except (ValueError, TypeError):
+            pass
+        status = exc.response.status_code
+        error = AccountManagerError(f'CodeArts 授权服务返回 HTTP {status}' + (f' ({code})' if code else ''), status_code=502)
+        error.upstream_status, error.upstream_code = status, code
+        raise error from None
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         raise AccountManagerError('CodeArts 授权或续期失败，请重新登录', status_code=502) from None
 
@@ -176,19 +190,35 @@ async def identify(credentials):
         async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
             response = await client.get(IDENTITY_URL, headers=headers)
         response.raise_for_status()
-        user = response.json()['user']
-        domain, uid = user['domain_id'], user['id']
+        data = response.json()
+        user = data.get('user')
+        if isinstance(user, dict):
+            domain, uid = user['domain_id'], user['id']
+            label = user.get('name') or 'CodeArts'
+        else:
+            domain, uid, urn = data['account_id'], data['principal_id'], data['principal_urn']
+            if not isinstance(urn, str) or not urn:
+                raise ValueError()
+            label = urn.rsplit(':', 1)[-1].split('/', 1)[-1] or 'CodeArts'
+            if isinstance(uid, str) and ':' in uid:
+                from codebuddy_proxy.codearts_gateway import HOST
+                url = HOST + '/snap-manager/v1/current/user'
+                async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
+                    extra = await client.get(url, headers=sign_request(credentials, 'GET', url, headers=base_headers(credentials)))
+                extra.raise_for_status()
+                uid = extra.json()['user_id']
         if not isinstance(domain, str) or not domain.strip() or not isinstance(uid, str) or not uid.strip():
             raise ValueError()
-        return domain, uid, str(user.get('name') or 'CodeArts')[:100]
+        return domain.strip(), uid.strip(), str(label)[:100]
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         raise AccountManagerError('无法确认 CodeArts 账号身份，登录未保存', status_code=502) from None
 
 
 class LoginFlow:
-    def __init__(self, on_success):
+    def __init__(self, on_success, logger=None):
         self.on_success = on_success
-        self.id, self.state = secrets.token_hex(16), secrets.token_urlsafe(32)
+        self.logger = logger
+        self.id = secrets.token_hex(16)
         self.verifier, self.challenge, self.private = new_material()
         self.status, self.message = 'pending', ''
         self.account_id = None
@@ -196,15 +226,22 @@ class LoginFlow:
         self.accepted = False
         self.started = time.monotonic()
 
+    def _log(self, event, **fields):
+        if self.logger:
+            try:
+                self.logger(event, **fields)
+            except Exception:
+                pass
+
     async def start(self):
         self.server = await asyncio.start_server(self._handle, '127.0.0.1', 0, limit=8192)
         self.port = self.server.sockets[0].getsockname()[1]
         q = {'theme':'2','locale':'zh-cn','uri_scheme':'codearts-agent','client_id':'codearts-agent',
              'port':str(self.port),'code_challenge':self.challenge,'code_challenge_method':'SHA-256',
-             'ticket_id':secrets.token_hex(32),'plugin-name':'snap_AIIDE','plugin-version':'26.11.300',
-             'state':self.state}
+             'ticket_id':secrets.token_hex(32),'plugin-name':'snap_AIIDE','plugin-version':'26.11.300'}
         self.authorization_url = PORTAL + '/authorize?' + urlencode(q)
         self.watchdog = asyncio.create_task(self._expire())
+        self._log('codearts_login', stage='started')
 
     async def _expire(self):
         await asyncio.sleep(300)
@@ -225,7 +262,9 @@ class LoginFlow:
                     or self.status != 'pending' or self.accepted):
                 raise ValueError()
             query = parse_qs(uri.query, keep_blank_values=True)
-            if 'state' in query and query['state'] != [self.state]:
+            # The portal supplies its own state; it does not echo a client state.
+            # Bind the code to this flow through the PKCE verifier at the token endpoint.
+            if 'state' in query and (len(query['state']) != 1 or len(query['state'][0]) > 1024):
                 raise ValueError()
             if query.get('secret') and query.get('redirect'):
                 dest = query['redirect'][0]
@@ -238,11 +277,12 @@ class LoginFlow:
                 response = ('HTTP/1.1 307 Temporary Redirect\r\nLocation: '+dest+'\r\nContent-Length: 0\r\nConnection: close\r\n\r\n').encode('ascii')
             elif len(query.get('code', [])) == 1 and query['code'][0] and len(query['code'][0]) <= 4096:
                 self.accepted = True
+                self._log('codearts_login', stage='callback_received')
                 self.task = asyncio.create_task(self._exchange(query['code'][0]))
                 body = '授权已收到，请返回代理管理页查看登录状态。'.encode()
                 response = b'HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: '+str(len(body)).encode()+b'\r\nConnection: close\r\n\r\n'+body
-        except (ValueError, UnicodeError, asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
-            pass
+        except (ValueError, UnicodeError, asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError) as exc:
+            self._log('codearts_login', stage='callback_rejected', error_type=type(exc).__name__)
         finally:
             writer.write(response)
             try:
@@ -254,19 +294,27 @@ class LoginFlow:
 
     async def _exchange(self, code):
         try:
+            self._log('codearts_login', stage='token_exchange')
             credentials = await exchange(code, self.verifier, self.private, self.port)
+            self._log('codearts_login', stage='identity_check')
             domain, user, label = await identify(credentials)
+            self._log('codearts_login', stage='saving')
             self.account_id = await self.on_success(credentials, domain, user, label)
             await self.finish('success', '登录成功')
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except AccountManagerError as exc:
+            self._log('codearts_login', stage='failed', error_type=type(exc).__name__, status_code=exc.status_code, upstream_status=getattr(exc, 'upstream_status', None), upstream_code=getattr(exc, 'upstream_code', None))
+            await self.finish('error', exc.message)
+        except Exception as exc:
+            self._log('codearts_login', stage='failed', error_type=type(exc).__name__)
             await self.finish('error', '授权失败或无法确认账号身份，请重新登录')
 
     async def finish(self, status, message=''):
         if self.status != 'pending':
             return
         self.status, self.message = status, message
+        self._log('codearts_login', stage='finished', outcome=status)
         if self.server:
             self.server.close()
             await self.server.wait_closed()

@@ -203,9 +203,23 @@ class PolicyRuntime:
         self.clock = clock
         self.gates = {}
         self.balances = {}
+        self.recent_limits = {}
 
     def key(self, root, revision, target, model):
         return (id(asyncio.get_running_loop()),str(root),revision,target['provider'],target['account_id'],model)
+
+    def note_limit(self, key):
+        now = self.clock()
+        recent = [stamp for stamp in self.recent_limits.get(key, ()) if stamp > now - 60]
+        recent.append(now)
+        self.recent_limits[key] = recent[-10:]
+        if len(self.recent_limits) > 2000:
+            self.recent_limits = {k: v for k, v in self.recent_limits.items() if v and v[-1] > now - 60}
+
+    def recent_limit_count(self, root, revision, target, model):
+        key = self.key(root, revision, target, model)
+        now = self.clock()
+        return sum(stamp > now - 60 for stamp in self.recent_limits.get(key, ()))
 
     def block(self, key, failure, delay, rule, exhausted=False):
         self.gates[key] = {'until':self.clock()+delay,'failure':failure,'rule':rule,'probe':False,'exhausted':exhausted}
@@ -220,6 +234,7 @@ class PolicyRuntime:
         if gate['probe'] or delay > 0:
             response = gate['failure'].response(max(1,delay))
             response.policy_rule = gate['rule']
+            response.policy_gate_reason = 'probe_in_progress' if gate['probe'] else 'backoff'
             response.policy_can_switch = gate['exhausted']
             response.policy_cooldown = max(1,delay)
             return response, None
@@ -273,6 +288,12 @@ runtime = PolicyRuntime()
 
 
 async def fetch_balance(manager, target):
+    from codebuddy_proxy.balance_cache import balance_cache
+    return await balance_cache.get(manager.store.root, target['provider'], target['account_id'],
+                                   lambda: _fetch_balance(manager, target))
+
+
+async def _fetch_balance(manager, target):
     if target['provider'] == 'codearts':
         from codebuddy_proxy.model_routing import get_codearts_accounts
         from codebuddy_proxy.codearts_gateway import credits_for_account
@@ -363,7 +384,8 @@ class PolicyRunner:
                 else:
                     blocked.policy_terminal = True
                 trace.emit('provider_policy_throttled',rule_id=rule['id'],business_kind=rule['kind'],policy_revision=self.document['revision'],
-                           retry_after=blocked.headers.get('retry-after'),action='switch' if switch else 'return_error')
+                           retry_after=blocked.headers.get('retry-after'),gate_reason=blocked.policy_gate_reason,
+                           action='switch' if switch else 'return_error')
                 return blocked
             call_trace = trace.bind(policy_retry=retries)
             token = current_trace.set(call_trace)
@@ -373,6 +395,8 @@ class PolicyRunner:
                 except HTTPException as exc:
                     failure = Failure.from_exception(exc)
                     if self.match(target['provider'],failure) is None:
+                        if failure.status == 429 and confirmed_kind(target['provider'], failure) is None:
+                            self.runtime.note_limit(key)
                         raise
                     response = failure.response()
                 if isinstance(response,StreamingResponse) and any(rule['enabled'] and rule['provider']==target['provider'] for rule in self.document['rules']):
@@ -380,6 +404,8 @@ class PolicyRunner:
                     response = await preflight_stream(response,target['provider'],policy_matcher=self.match,only_policy=True)
                 failure = Failure.from_response(response)
                 rule = self.match(target['provider'],failure) if failure else None
+                if failure and failure.status == 429 and confirmed_kind(target['provider'], failure) is None:
+                    self.runtime.note_limit(key)
                 if rule is None:
                     if failure is None:
                         if lease is not None and self.runtime.gates.get(key) is lease:
@@ -400,7 +426,9 @@ class PolicyRunner:
                 lease = self.runtime.gates[key]
                 lease['probe'] = True
                 if rule['check_balance'] and not balance_checked:
-                    facts = await self.runtime.balance(key[:-1],lambda:self.balance_fetch(target))
+                    from codebuddy_proxy import traffic
+                    with traffic.meter.retry_wait(target['provider'], target['account_id'], model):
+                        facts = await self.runtime.balance(key[:-1],lambda:self.balance_fetch(target))
                     trace.emit('provider_policy_balance',rule_id=rule['id'],**facts)
                     balance_checked = True
                 if settings['enabled'] and retries < settings['max_retries'] and waited+delay <= settings['max_wait_seconds']:
@@ -409,9 +437,11 @@ class PolicyRunner:
                     trace.emit('provider_policy_retry',rule_id=rule['id'],policy_revision=self.document['revision'],
                                retry=retries+1,max_retries=settings['max_retries'],delay_seconds=delay,
                                delay_source='retry_after' if hint is not None and hint>=backoff else 'backoff')
-                    await self.sleep(delay)
-                    while self.runtime.clock() < deadline:
-                        await self.sleep(max(.001,deadline-self.runtime.clock()))
+                    from codebuddy_proxy import traffic
+                    with traffic.meter.retry_wait(target['provider'], target['account_id'], model):
+                        await self.sleep(delay)
+                        while self.runtime.clock() < deadline:
+                            await self.sleep(max(.001,deadline-self.runtime.clock()))
                     retries += 1
                     waited += delay
                     continue
@@ -440,6 +470,8 @@ class PolicyRunner:
     def stream_outcome(self, error, target, model, trace, mark_unavailable, allow_switch):
         failure = Failure.build(200,error)
         rule = self.match(target['provider'],failure)
+        if failure.status == 429 and confirmed_kind(target['provider'], failure) is None:
+            self.runtime.note_limit(self.runtime.key(self.root,self.document['revision'],target,model))
         if rule is None:
             return None
         delay = max(10,failure.delay_hint() or 0)

@@ -1358,6 +1358,17 @@ async def _route_model_chat(body, protocol, original=None):
     from codebuddy_proxy.provider_health import provider_health
     from codebuddy_proxy.routing_limits import MAX_REQUEST_ACCOUNTS
 
+    def routing_loads(options):
+        inflight = traffic.meter.routing_load()
+        loads = {}
+        for option in options:
+            target = {'provider': option['provider'], 'account_id': option['account_id']}
+            pair = (target['provider'], target['account_id'])
+            upstream_model = option.get('upstream_model', body.get('model'))
+            loads[pair] = {'inflight': inflight.get(pair, 0),
+                           'recent_429': policy_runner.runtime.recent_limit_count(root, policy_runner.document['revision'], target, upstream_model)}
+        return loads
+
     def healthy_candidates(options):
         blocked = {item['provider']: provider_health.remaining(root, name, item['provider']) for item in options}
         blocked = {provider: delay for provider, delay in blocked.items() if delay > 0}
@@ -1369,13 +1380,32 @@ async def _route_model_chat(body, protocol, original=None):
         if options and not usable:
             raise HTTPException(503, '模型供应商暂时不可用，请稍后重试')
         return usable
+
+    async def balance_candidates(options):
+        from codebuddy_proxy.balance_cache import confirmed_empty
+        from codebuddy_proxy.model_mappings import provider_scope
+        chargeable = [option for option in options
+                      if option.get('upstream_model', name) not in zero_balance_models.get(
+                          provider_scope(option['provider'], option.get('backend')), ())]
+        async def query(option):
+            try:
+                return await asyncio.wait_for(fetch_balance(manager, option), 3)
+            except Exception:
+                return None
+        results = await asyncio.gather(*(query(option) for option in chargeable))
+        empty = {(option['provider'], option['account_id']) for option, result in zip(chargeable, results)
+                 if confirmed_empty(result)}
+        if empty:
+            trace.emit('model_balance_filter', candidate_count=len(options), excluded_count=len(empty))
+        return [option for option in options if (option['provider'], option['account_id']) not in empty], empty
     try:
         policy_runner = PolicyRunner(root,ProviderPolicies(root).read(),lambda target: fetch_balance(manager,target))
     except PolicyError as exc:
         raise HTTPException(503,str(exc)) from None
     try:
-        from codebuddy_proxy.model_mappings import ModelMappings, MappingError
+        from codebuddy_proxy.model_mappings import ModelMappings, MappingError, ZeroBalanceModels
         mappings = ModelMappings(root).read()
+        zero_balance_models = ZeroBalanceModels(root).read()
         name = body.get('model')
         routing = ModelRouting(root)
         target = routing.read().get(name) if isinstance(name, str) else None
@@ -1394,6 +1424,7 @@ async def _route_model_chat(body, protocol, original=None):
             options = all_candidates.get(name, [])
             if auto_switch:
                 options = healthy_candidates(options)
+            options, empty_accounts = await balance_candidates(options)
             switch_priority = routing.order_candidates(name, options, configured_target) if auto_switch else None
             known = {('workbuddy', item['id']) for item in manager.store.list_accounts()} if failed else None
             trae_accounts = getattr(manager, 'trae_accounts', None)
@@ -1417,9 +1448,11 @@ async def _route_model_chat(body, protocol, original=None):
                     accounts = get_qoder_accounts(manager, region, create=False)
                     if accounts is not None:
                         known.update(('qoder-' + region, item['id']) for item in (await accounts.snapshot())['accounts'])
+            if known is not None:
+                known.difference_update(empty_accounts)
             session_routes = SessionRouting(root, event_logger=trace.emit)
             target = await asyncio.to_thread(session_routes.resolve, session, name, options, bool(failed), known,
-                                             switch_order=switch_priority)
+                                             switch_order=switch_priority, live_loads=routing_loads(options))
         except HTTPException:
             raise
         except SessionRoutingError as exc:
@@ -1449,7 +1482,10 @@ async def _route_model_chat(body, protocol, original=None):
     if auto_switch and not auto_assign:
         try:
             all_candidates, _ = await list_candidates(app, manager, **({'mappings': mappings} if mappings else {}))
-            options = routing.order_candidates(name, healthy_candidates(all_candidates.get(name, [])), initial)
+            available_options, empty_accounts = await balance_candidates(healthy_candidates(all_candidates.get(name, [])))
+            options = routing.order_candidates(name, available_options, initial)
+            if (initial['provider'], initial['account_id']) in empty_accounts and not options:
+                raise HTTPException(409, '该模型没有可用的候选账号：账号积分余额为零')
             target = failover_state.choose(root, name, initial, options)
             if options:
                 available = failover_state.available(root, name, initial, options)
@@ -1599,7 +1635,7 @@ async def _route_model_chat(body, protocol, original=None):
             if auto_assign:
                 try:
                     next_target = await asyncio.to_thread(session_routes.resolve, session, name, options, bool(failed), known, attempted,
-                                                          switch_order=switch_priority)
+                                                          switch_order=switch_priority, live_loads=routing_loads(options))
                 except SessionRoutingError as exc:
                     unavailable_reason = str(exc)
             else:

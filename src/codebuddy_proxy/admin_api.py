@@ -463,7 +463,7 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
     @router.get("/admin/api/model-routing")
     async def get_model_routing(request: Request, refresh: bool = False):
         from codebuddy_proxy.model_routing import ModelRouting, RoutingError, list_candidates, default_candidates
-        from codebuddy_proxy.model_mappings import ModelMappings, MappingError
+        from codebuddy_proxy.model_mappings import ModelMappings, MappingError, ZeroBalanceModels
         from codebuddy_proxy.session_routing import SessionRouting
         manager = get_manager()
         try:
@@ -481,7 +481,7 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
                                 for item in default_candidates(options, routes.get(model))]
                         for model, options in candidates.items()}
             routing_catalog.update(root=str(manager.store.root),models=candidates,failed=failed,at=time.time())
-            return {'routes': routes, 'auto_switch': routing.read_auto_switch(), 'auto_assign': routing.read_auto_assign(), 'switch_order': routing.read_switch_order(), 'default_switch_order': defaults, 'assignment_exclusions': exclusions, 'binding_counts': counts, 'models': candidates, 'unavailable_sources': failed, 'catalog_error': catalog_error, 'mappings': ModelMappings(manager.store.root).read()}
+            return {'routes': routes, 'auto_switch': routing.read_auto_switch(), 'auto_assign': routing.read_auto_assign(), 'switch_order': routing.read_switch_order(), 'default_switch_order': defaults, 'assignment_exclusions': exclusions, 'binding_counts': counts, 'models': candidates, 'unavailable_sources': failed, 'catalog_error': catalog_error, 'mappings': ModelMappings(manager.store.root).read(), 'zero_balance_models': ZeroBalanceModels(manager.store.root).read()}
         except MappingError as exc:
             raise HTTPException(503, str(exc)) from None
         except RoutingError:
@@ -529,6 +529,19 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
             return {'cleared': bool(session or failover or policy)}
         except (RoutingError, PolicyError) as exc:
             raise HTTPException(503, str(exc)) from None
+
+    @router.put('/admin/api/zero-balance-models')
+    async def set_zero_balance_model(request: Request):
+        from codebuddy_proxy.model_mappings import ZeroBalanceModels, MappingError
+        _require_write_header(request)
+        payload = await _read_json_object(request, _MAX_SETTINGS_BODY)
+        if set(payload) != {'scope', 'upstream', 'enabled'}:
+            raise HTTPException(400, '请求参数无效')
+        try:
+            return {'zero_balance_models': ZeroBalanceModels(get_manager().store.root).set(
+                payload['scope'], payload['upstream'], payload['enabled'])}
+        except MappingError as exc:
+            raise HTTPException(400, str(exc)) from None
 
     @router.put('/admin/api/model-mappings')
     async def set_model_mapping(request: Request):
@@ -710,7 +723,8 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
             raise HTTPException(status_code=404, detail="未找到该账号")
         try:
             client = manager.store.get_client(account_id)
-            return await workbuddy_credits(client)
+            from codebuddy_proxy.balance_cache import balance_cache
+            return await balance_cache.get(manager.store.root, 'workbuddy', account_id, lambda: workbuddy_credits(client), refresh=True)
         except CreditsError as exc:
             return JSONResponse({'error': str(exc)}, status_code=502)
         except Exception:
@@ -909,7 +923,8 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
             if not any(record['id'] == account_id for record in manager._records()):
                 raise HTTPException(status_code=404, detail="未找到该账号")
         try:
-            return await trae_credits(manager, account_id)
+            from codebuddy_proxy.balance_cache import balance_cache
+            return await balance_cache.get(get_manager().store.root, 'trae', account_id, lambda: trae_credits(manager, account_id), refresh=True)
         except CreditsError as exc:
             return JSONResponse({'error': str(exc)}, status_code=502)
         except Exception:
@@ -1061,7 +1076,10 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
     @router.get('/admin/api/qoder-global/accounts/{account_id}/credits')
     async def qoder_credits(account_id: str, request: Request):
         try:
-            return await qoder_manager(request).operate(account_id, 'credits')
+            from codebuddy_proxy.balance_cache import balance_cache
+            provider = 'qoder-global' if request.url.path.split('/')[3] == 'qoder-global' else 'qoder-cn'
+            return await balance_cache.get(get_manager().store.root, provider, account_id,
+                                           lambda: qoder_manager(request).operate(account_id, 'credits'), refresh=True)
         except Exception as exc:
             _raise_manager_error(exc)
 
@@ -1112,12 +1130,23 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
             return None
         return {key: value[key] for key in ('status', 'message', 'checked_at', 'campaign_id', 'claimable') if key in value}
 
+    def safe_codearts_auth(value):
+        if not isinstance(value, dict):
+            return None
+        source = value.get('source') if value.get('source') in ('desktop', 'oauth') else None
+        status = value.get('status') if value.get('status') in ('valid', 'expired', 'renewal_due', 'reauthorize', 'unavailable') else 'unavailable'
+        expires_at = value.get('expires_at')
+        if not isinstance(expires_at, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})', expires_at):
+            expires_at = None
+        return {'source': source, 'status': status, 'expires_at': expires_at}
+
     @router.get('/admin/api/codearts/accounts')
     async def codearts_list():
         try:
             data = await codearts_manager().snapshot()
             return {'accounts': [{**{k: a[k] for k in ('id', 'nickname') if k in a},
-                                  'checkin': safe_codearts_checkin(a.get('checkin'))} for a in data['accounts']],
+                                  'checkin': safe_codearts_checkin(a.get('checkin')),
+                                  'auth': safe_codearts_auth(a.get('auth'))} for a in data['accounts']],
                     'settings': {'auto_checkin_enabled': data.get('settings', {}).get('auto_checkin_enabled') is True},
                     'active_account_id': data.get('active_account_id')}
         except Exception as exc:
@@ -1209,7 +1238,10 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
     async def codearts_credits(account_id: str):
         try:
             from codebuddy_proxy.codearts_gateway import credits_for_account
-            return safe_dumate_credits(await credits_for_account(codearts_manager(), account_id))
+            from codebuddy_proxy.balance_cache import balance_cache
+            data = await balance_cache.get(get_manager().store.root, 'codearts', account_id,
+                                           lambda: credits_for_account(codearts_manager(), account_id), refresh=True)
+            return safe_dumate_credits(data)
         except HTTPException:
             raise
         except Exception as exc:
@@ -1364,7 +1396,10 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
     @router.get('/admin/api/dumate/accounts/{account_id}/credits')
     async def dumate_credits(account_id: str):
         try:
-            return safe_dumate_credits(await dumate_manager().credits(account_id))
+            from codebuddy_proxy.balance_cache import balance_cache
+            data = await balance_cache.get(get_manager().store.root, 'dumate', account_id,
+                                           lambda: dumate_manager().credits(account_id), refresh=True)
+            return safe_dumate_credits(data)
         except Exception as exc:
             _raise_manager_error(exc)
 
@@ -1450,7 +1485,9 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
     @router.get('/admin/api/loomy/accounts/{account_id}/credits')
     async def loomy_credits(account_id: str):
         try:
-            return await loomy_manager().credits(account_id)
+            from codebuddy_proxy.balance_cache import balance_cache
+            return await balance_cache.get(get_manager().store.root, 'loomy', account_id,
+                                           lambda: loomy_manager().credits(account_id), refresh=True)
         except Exception as exc:
             _raise_manager_error(exc)
 

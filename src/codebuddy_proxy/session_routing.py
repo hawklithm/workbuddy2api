@@ -9,6 +9,7 @@ from codebuddy_proxy.session_context import SESSION_HEADERS, text
 from codebuddy_proxy.routing_limits import ERROR_THRESHOLD, ERROR_WINDOW_SECONDS, MAX_SESSION_SWITCHES, SWITCH_WINDOW_SECONDS
 
 INACTIVE_BINDING_SECONDS = 30 * 24 * 3600
+ACTIVE_BINDING_SECONDS = 5 * 60
 
 
 class SessionRoutingError(ValueError):
@@ -57,7 +58,7 @@ class SessionRouting:
         db.execute('CREATE TABLE IF NOT EXISTS switch_events (session TEXT NOT NULL, model TEXT NOT NULL, changed REAL NOT NULL)')
         return db
 
-    def resolve(self, session, model, options, catalog_incomplete=False, known_accounts=None, attempted=None, switch_order=None):
+    def resolve(self, session, model, options, catalog_incomplete=False, known_accounts=None, attempted=None, switch_order=None, live_loads=None):
         now = time.time()
         eligible = {(o['provider'], o['account_id']) for o in options}
         db = self.connect()
@@ -92,7 +93,7 @@ class SessionRouting:
                     if eligible - excluded and not (eligible - excluded - blocked):
                         raise SessionRoutingError('该模型没有可用的候选账号：允许使用的账号均在冷却中，请稍后重试')
                 raise SessionRoutingError('该模型没有可用的候选账号')
-            loads = {(p, a): count for p, a, count in db.execute('SELECT provider,account,COUNT(*) FROM bindings WHERE model=? GROUP BY provider,account', (model,))}
+            loads = {(p, a): count for p, a, count in db.execute('SELECT provider,account,COUNT(*) FROM bindings WHERE model=? AND updated>=? GROUP BY provider,account', (model, now - ACTIVE_BINDING_SECONDS))}
             db.execute('DELETE FROM switch_events WHERE changed<?', (now - SWITCH_WINDOW_SECONDS,))
             if row:
                 switches = db.execute('SELECT COUNT(*) FROM switch_events WHERE session=? AND model=?', (session, model)).fetchone()[0]
@@ -102,7 +103,13 @@ class SessionRouting:
                                    reason='switch_budget', switches=switches, window_seconds=SWITCH_WINDOW_SECONDS)
                     raise SessionRoutingError('会话账号切换过于频繁，请稍后重试')
             ranks = {(item['provider'], item['account_id']): i for i, item in enumerate(switch_order or ())}
-            provider, account = min(candidates, key=lambda pair: (loads.get(pair, 0), ranks.get(pair, len(ranks)), pair[0] != 'workbuddy', pair))
+            live_loads = live_loads or {}
+            def pressure(pair):
+                data = live_loads.get(pair, {})
+                active = max(0, int(data.get('inflight', 0)))
+                recent = max(0, int(data.get('recent_429', 0)))
+                return active + min(recent, 2)
+            provider, account = min(candidates, key=lambda pair: (pressure(pair), loads.get(pair, 0), ranks.get(pair, len(ranks)), pair[0] != 'workbuddy', pair))
             db.execute('INSERT INTO bindings(session,model,provider,account,updated) VALUES(?,?,?,?,?) ON CONFLICT(session,model) DO UPDATE SET provider=excluded.provider,account=excluded.account,updated=excluded.updated', (session, model, provider, account, now))
             if row:
                 db.execute('INSERT INTO switch_events(session,model,changed) VALUES(?,?,?)', (session, model, now))
@@ -112,7 +119,9 @@ class SessionRouting:
             self.log_event('session_binding_changed', session_hash=session, model=model, reason=reason,
                            previous_provider=row[0] if row else None, previous_account_id=row[1] if row else None,
                            provider=provider, account_id=account, candidate_count=len(candidates),
-                           selected_load=loads.get((provider, account), 0), selection_basis='least_bindings',
+                           selected_load=loads.get((provider, account), 0), selection_basis='live_pressure_then_bindings',
+                           selected_inflight=live_loads.get((provider, account), {}).get('inflight', 0),
+                           selected_recent_429=live_loads.get((provider, account), {}).get('recent_429', 0),
                            previous_blocked_until=blocked_details[row][0] if row in blocked else None,
                            previous_block_reason=blocked_details[row][1] if row in blocked else None)
             return {'provider': provider, 'account_id': account}
@@ -206,7 +215,7 @@ class SessionRouting:
         db = self.connect()
         try:
             result = {}
-            for model, provider, account, count in db.execute('SELECT model,provider,account,COUNT(*) FROM bindings GROUP BY model,provider,account'):
+            for model, provider, account, count in db.execute('SELECT model,provider,account,COUNT(*) FROM bindings WHERE updated>=? GROUP BY model,provider,account', (time.time() - ACTIVE_BINDING_SECONDS,)):
                 result.setdefault(model, []).append({'provider': provider, 'account_id': account, 'count': count})
             return result
         finally:

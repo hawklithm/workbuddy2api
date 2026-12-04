@@ -222,10 +222,10 @@ async def preflight_stream(response, provider, policy_matcher=None, only_policy=
 
 
 def observe_response(response, root, model, initial, target, options, recorder=None, trace=None, classifier=None):
-    def record(outcome, error=None, stage='completed', error_type=None):
+    def record(outcome, error=None, stage='completed', error_type=None, **details):
         if trace is not None:
             trace.emit('model_route_response', outcome=outcome, stage=stage,
-                       http_status=response.status_code, error_type=error_type, **error_fields(error))
+                       http_status=response.status_code, error_type=error_type, **error_fields(error), **details)
         if recorder is not None:
             recorder(outcome)
         else:
@@ -259,8 +259,17 @@ def observe_response(response, root, model, initial, target, options, recorder=N
         outcome = 'success'
         completed = False
         recorded = False
+        done_seen = finish_seen = False
+        chunks_emitted = bytes_emitted = 0
+        started = time.monotonic()
+        def stream_details():
+            return {'stream_done_seen': done_seen, 'stream_finish_seen': finish_seen,
+                    'chunks_emitted': chunks_emitted, 'bytes_emitted': bytes_emitted,
+                    'elapsed_ms': round((time.monotonic() - started) * 1000)}
         try:
             async for raw in original:
+                chunks_emitted += 1
+                bytes_emitted += len(raw) if isinstance(raw, bytes) else len(raw.encode('utf-8'))
                 text = decoder.decode(raw) if isinstance(raw, bytes) else raw
                 pending += text
                 lines = pending.split('\n')
@@ -268,11 +277,18 @@ def observe_response(response, root, model, initial, target, options, recorder=N
                 for line in lines:
                     if not line.startswith('data:'):
                         continue
+                    value = line[5:].strip()
+                    if value == '[DONE]':
+                        done_seen = True
+                        continue
                     try:
-                        data = json.loads(line[5:].strip())
+                        data = json.loads(value)
                     except (ValueError, TypeError):
                         continue
                     if isinstance(data, dict):
+                        choices = data.get('choices')
+                        if data.get('type') in ('response.completed', 'message_stop') or (isinstance(choices, list) and any(isinstance(c, dict) and c.get('finish_reason') is not None for c in choices)):
+                            finish_seen = True
                         error = data.get('error')
                         if not error and data.get('type') == 'response.failed':
                             error = (data.get('response') or {}).get('error') or {}
@@ -287,16 +303,16 @@ def observe_response(response, root, model, initial, target, options, recorder=N
             completed = True
         except Exception as exc:
             if not recorded:
-                record('error', stage='stream_exception', error_type=type(exc).__name__)
+                record('error', stage='stream_exception', error_type=type(exc).__name__, **stream_details())
             raise
         except BaseException as exc:
             if trace is not None:
                 trace.emit('model_route_response', outcome='cancelled', stage='stream_cancelled',
-                           error_type=type(exc).__name__)
+                           error_type=type(exc).__name__, cancellation_source='unknown', **stream_details())
             raise
         finally:
             if completed and not recorded:
-                record(outcome)
+                record(outcome, **stream_details())
             close = getattr(original, 'aclose', None)
             if close is not None:
                 await close()
