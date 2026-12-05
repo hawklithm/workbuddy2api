@@ -71,7 +71,7 @@ DeepSeek Harness 的 OpenAI 兼容 `llm-pi-ai` 路由不一定发送 session ID�
 
 DuMate 明确返回 `user_rate_limit_exceeded` 时，自动切换开启且尚未输出有效内容的请求会对当前账号和公开模型记录短暂冷却，并尝试其他候选；优先使用 `Retry-After`，没有有效提示时冷却 10 秒。其他未匹配策略的 429 仍按一般临时异常处理；显式供应商异常策略优先。已输出内容的流不会重放。DuMate 上游 HTTP 拒绝日志包含脱敏的业务码、错误类型、原因、请求 ID 和重试提示，不记录凭据或请求正文。
 
-DuMate 桌面关联账号的模型请求会读取对应桌面数据目录中的原版设备 ID 并发送 `X-Dumate-Device-Id`；无法读取时不发送。独立浏览器账号没有可确认的桌面设备 ID，不借用其他账号的标识。设备头是否影响上游限流尚未证实。
+DuMate 桌面关联账号读取对应桌面数据目录中的原版设备 ID；独立浏览器账号使用代理为该账号生成并持久化的虚拟设备 ID，关联验证、令牌、积分、签到及模型请求使用同一标识，已有浏览器账号首次使用时补齐。两种账号不借用彼此的设备身份。虚拟标识遵循观察到的客户端格式；尚未证实其经过上游注册或会影响限流。
 
 管理接口 `GET /admin/api/model-routing` 返回保存的 `switch_order` 和当前候选的 `default_switch_order`；`PUT /admin/api/model-routing/switch-order` 接受 `{model, order:[{provider,account_id}]}`，空数组恢复默认，单个模型最多 100 项。接口沿用本机访问、写入头及来源检查，不允许重复或伪造新候选；保存时不重置故障切换和冷却。日志记录 `model_routing_changed.action=switch_order` 的前后值，路由配置与实际选择事件记录顺序，便于排查为何选择某个备用账号。需重启代理加载新接口与路由逻辑。
 

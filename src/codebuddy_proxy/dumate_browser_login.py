@@ -105,6 +105,7 @@ class DumateBrowserJobs:
             return
         process = socket = None
         try:
+            device_id = await self.accounts.browser_login_device(account_id)
             process = subprocess.Popen([
                 executable, '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0',
                 f'--user-data-dir={directory}', '--no-first-run', '--no-default-browser-check',
@@ -135,7 +136,7 @@ class DumateBrowserJobs:
                 cookies = _cloud_cookies(reply.get('result', {}).get('cookies', []))
                 if {'bce-sessionid', 'bce-user-info'} <= {c['name'] for c in cookies}:
                     try:
-                        result = await self.accounts.import_browser_cookies(cookies, account_id)
+                        result = await self.accounts.import_browser_cookies(cookies, account_id, device_id)
                     except AccountManagerError as exc:
                         from codebuddy_proxy.dumate_accounts import BrowserLoginPending
                         # Cookies can appear before the cloud identity endpoint is ready.

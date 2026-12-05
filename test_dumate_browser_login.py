@@ -22,8 +22,9 @@ def test_browser_job_saves_only_cloud_cookies_and_closes(tmp_path, monkeypatch):
         received = None
         logger = None
         async def get(self, account_id): return {'id':account_id}
-        async def import_browser_cookies(self, cookies, account_id):
-            self.received = (cookies, account_id)
+        async def browser_login_device(self, account_id): return 'login-device'
+        async def import_browser_cookies(self, cookies, account_id, device_id):
+            self.received = (cookies, account_id, device_id)
             return {'account_id':'id1'}
     class Process:
         returncode = None
@@ -55,7 +56,7 @@ def test_browser_job_saves_only_cloud_cookies_and_closes(tmp_path, monkeypatch):
         result=await jobs.poll(job['job_id'])
         assert result['status']=='success' and result['account_id']=='id1'
         assert [c['name'] for c in accounts.received[0]]==['bce-sessionid','bce-user-info']
-        assert accounts.received[1]=='existing' and 'private' not in json.dumps(result)
+        assert accounts.received[1:] == ('existing','login-device') and 'private' not in json.dumps(result)
         assert socket.sent[-1]['method']=='Browser.close'
         assert not (tmp_path / 'dumate-login-test').exists()
         await jobs.close()

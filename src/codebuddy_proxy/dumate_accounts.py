@@ -18,6 +18,7 @@ import httpx
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from buddy_agent_auth.providers.codebuddy.account_store import _atomic_json
 from buddy_agent_auth.providers.codebuddy.login_jobs import AccountManagerError
+from codebuddy_proxy.device_identity import DeviceIdentityStore, random_digest
 
 CLOUD = 'https://console.bce.baidu.com'
 BEIJING = timezone(timedelta(hours=8))
@@ -144,7 +145,12 @@ def _device_id(path):
     return None
 
 
-def _cloud_headers(cookies, path):
+def _new_browser_device():
+    platform = 'windows' if sys.platform == 'win32' else 'darwin' if sys.platform == 'darwin' else 'linux'
+    return f'1|{platform}.{random_digest()}'
+
+
+def _cloud_headers(cookies, path, device_id=None):
     selected = []
     csrf = None
     now = time.time()
@@ -173,7 +179,7 @@ def _cloud_headers(cookies, path):
     headers = {'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest',
                'Origin': CLOUD, 'Referer': CLOUD + '/', 'X-Dumate-Client-Type': 'desktop',
                'Cookie': '; '.join(selected), 'csrftoken': csrf}
-    device = _device_id(path)
+    device = device_id if device_id is not None else _device_id(path)
     if device:
         headers['X-Dumate-Device-Id'] = device
     try:
@@ -189,8 +195,8 @@ async def _fetch_token(path, data, profile):
     return await _fetch_token_cookies(_cookies(path, data, profile), path)
 
 
-async def _fetch_token_cookies(cookies, path):
-    headers = _cloud_headers(cookies, path)
+async def _fetch_token_cookies(cookies, path, device_id=None):
+    headers = _cloud_headers(cookies, path, device_id)
     try:
         async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
             response = await client.get(CLOUD + '/api/dumate/app/token/get', headers=headers)
@@ -253,10 +259,10 @@ def _safe_browser_cookies(cookies):
     return list(chosen.values())
 
 
-async def _browser_identity(cookies, path):
+async def _browser_identity(cookies, path, device_id=None):
     try:
         async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
-            response = await client.get(CLOUD + '/api/dumate/user/info', headers=_cloud_headers(cookies, path))
+            response = await client.get(CLOUD + '/api/dumate/user/info', headers=_cloud_headers(cookies, path, device_id))
         if response.status_code in (301, 302, 401, 403):
             raise BrowserLoginPending('DuMate 浏览器登录尚未完成', status_code=409)
         response.raise_for_status()
@@ -283,6 +289,7 @@ class DumateAccounts:
         self.lock = asyncio.Lock()
         self.tokens = {}
         self.model_cache = {}
+        self.device_store = DeviceIdentityStore(self.root)
         self.runtime_path = self.root / 'dumate' / 'runtime.json'
         self.checkin_lock = asyncio.Lock()
         self.task = None
@@ -391,11 +398,33 @@ class DumateAccounts:
     async def login_job(self, job_id, cancel=False):
         return await self.browser_jobs.poll(job_id, cancel)
 
-    async def import_browser_cookies(self, cookies, account_id=None):
+    def _browser_device(self, account_id, candidate=None):
+        try:
+            device = self.device_store.bind('dumate', account_id, candidate or _new_browser_device())
+            if not re.fullmatch(r'1\|(?:windows|darwin|linux)\.[0-9a-f]{64}', device):
+                raise ValueError('invalid stored DuMate device identity')
+            return device
+        except ValueError:
+            raise AccountManagerError('DuMate 设备身份无法读取或绑定，请检查本地设备数据', status_code=503) from None
+
+    async def browser_login_device(self, account_id=None):
+        if account_id:
+            async with self.lock:
+                account = next((a for a in self._load() if a['id'] == account_id), None)
+                if not account:
+                    raise AccountManagerError('请选择 DuMate 账号', status_code=404)
+                if account.get('source') == 'browser':
+                    return self._browser_device(account_id)
+        return _new_browser_device()
+
+    async def import_browser_cookies(self, cookies, account_id=None, device_id=None):
         cookies = _safe_browser_cookies(cookies)
         path = self.root / 'dumate' / 'browser'
-        identity, nickname = await _browser_identity(cookies, path)
-        token, expiry = await _fetch_token_cookies(cookies, path)
+        device = device_id or await self.browser_login_device(account_id)
+        if not isinstance(device, str) or not re.fullmatch(r'1\|(?:windows|darwin|linux)\.[0-9a-f]{64}', device):
+            raise AccountManagerError('DuMate 设备身份无效', status_code=400)
+        identity, nickname = await _browser_identity(cookies, path, device)
+        token, expiry = await _fetch_token_cookies(cookies, path, device)
         async with self.lock:
             records = self._load()
             existing = next((a for a in records if a['id'] == account_id), None) if account_id else None
@@ -406,6 +435,12 @@ class DumateAccounts:
             if any(a.get('identity') == identity and a['id'] != account_id for a in records):
                 raise AccountManagerError('该 DuMate 账号已关联，请使用重新登录', status_code=409)
             ident = account_id or hashlib.sha256(('dumate-browser\0' + identity).encode()).hexdigest()
+            bound_device = self._browser_device(ident, device)
+            if bound_device != device:
+                confirmed_identity, nickname = await _browser_identity(cookies, path, bound_device)
+                if confirmed_identity != identity:
+                    raise AccountManagerError('无法确认是同一 DuMate 账号，请选择原账号登录', status_code=409)
+                token, expiry = await _fetch_token_cookies(cookies, path, bound_device)
             secret_id = hashlib.sha256(('dumate-identity\0' + identity).encode()).hexdigest()
             _browser_store(self.root).write(secret_id, {'cookies':cookies})
             row = {'id':ident, 'source':'browser', 'identity':identity, 'secret_id':secret_id,
@@ -448,7 +483,7 @@ class DumateAccounts:
             if not account:
                 raise AccountManagerError('请选择 DuMate 账号', status_code=404)
             if account.get('source') == 'browser':
-                return None
+                return self._browser_device(account_id)
             return _device_id(Path(account['source_dir']))
 
     async def token(self, account_id, force=False):
@@ -463,7 +498,7 @@ class DumateAccounts:
                 cached = self.tokens.get(ident)
                 if not force and cached and cached[1] - 180 > time.time():
                     return cached[0]
-                token, expiry = await _fetch_token_cookies(cookies, path)
+                token, expiry = await _fetch_token_cookies(cookies, path, self._browser_device(ident))
                 self.tokens[ident] = (token, expiry)
                 return token
             path = Path(account['source_dir'])
@@ -498,6 +533,11 @@ class DumateAccounts:
             removed = next(a for a in records if a['id'] == account_id)
             if removed.get('source') == 'browser':
                 _browser_store(self.root).delete(removed['secret_id'])
+                try:
+                    self.device_store.remove('dumate', account_id)
+                except ValueError:
+                    if self.logger:
+                        self.logger('dumate_device_cleanup_error', account_id=account_id)
             self.tokens.pop(account_id, None)
             self.model_cache.pop(account_id, None)
             from codebuddy_proxy.dumate_gateway import CATALOGS
@@ -509,7 +549,8 @@ class DumateAccounts:
             if not account:
                 raise AccountManagerError('未找到 DuMate 账号', status_code=404)
             cookies, path = self._account_cookies(account)
-            headers = _cloud_headers(cookies, path)
+            device = self._browser_device(account_id) if account.get('source') == 'browser' else None
+            headers = _cloud_headers(cookies, path, device)
         try:
             async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
                 response = await client.request(method, CLOUD + suffix, headers=headers,

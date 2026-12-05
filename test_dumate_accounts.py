@@ -127,14 +127,24 @@ async def fail_async():
 def test_browser_accounts_are_verified_encrypted_and_support_cloud_operations(tmp_path, monkeypatch):
     original = httpx.AsyncClient
     calls = []
+    checked = [False]
     def handle(request):
-        calls.append(request.url.path)
+        calls.append((request.url.path, request.headers.get('x-dumate-device-id')))
+        if request.url.host == 'dumate-svc.baidu.com':
+            assert request.headers['authorization'] == 'Bearer token-secret'
+            return httpx.Response(200, json={'choices':[]})
         assert 'browser-session' in request.headers['cookie']
         assert request.headers['csrftoken'] == 'browser-info'
         if request.url.path == '/api/dumate/user/info':
             return httpx.Response(200, json={'success':True,'code':0,'result':{'bceUserId':'user-1','displayName':'User'}})
         if request.url.path == '/api/dumate/app/token/get':
             return httpx.Response(200, json={'result':{'token':'token-secret','expired_at':'2099-01-01T00:00:00Z'}})
+        if request.url.path == '/api/dumate/points/loginBonusInfo':
+            days = [module._today()] if checked[0] else []
+            return httpx.Response(200, json={'success':True,'code':0,'result':{'signInDays':days}})
+        if request.url.path == '/api/dumate/points/loginBonus':
+            checked[0] = True
+            return httpx.Response(200, json={'success':True,'code':0,'result':True})
         return httpx.Response(200, json={'success':True,'code':0,'result':{'value':1}})
     monkeypatch.setattr(module.httpx, 'AsyncClient', lambda **kw: original(transport=httpx.MockTransport(handle), **kw))
     cookies = [{'name':'bce-sessionid','value':'browser-session','domain':'.bce.baidu.com','expires':-1},
@@ -143,12 +153,20 @@ def test_browser_accounts_are_verified_encrypted_and_support_cloud_operations(tm
     async def run():
         manager = module.DumateAccounts(tmp_path)
         ident = (await manager.import_browser_cookies(cookies))['account_id']
-        assert await manager.device_id(ident) is None
+        device = await manager.device_id(ident)
+        assert device.startswith('1|') and len(device.split('.',1)[1]) == 64
+        assert await module.DumateAccounts(tmp_path).device_id(ident) == device
         row = (await manager.snapshot())['accounts'][0]
         assert row['nickname'] == 'User'
         assert await manager.token(ident) == 'token-secret'
         assert await manager._cloud_request(ident, '/test') == {'value':1}
         assert await manager.token(ident, force=True) == 'token-secret'
+        assert (await manager.checkin(ident))['status'] == 'checked'
+        from codebuddy_proxy.dumate_gateway import forward_dumate
+        assert (await forward_dumate({'model':'m','messages':[]}, manager, ident)).status_code == 200
+        await manager.import_browser_cookies(cookies, ident, await manager.browser_login_device(ident))
+        assert await manager.device_id(ident) == device
+        assert all(header == device for _, header in calls)
         for path in (tmp_path / 'dumate').rglob('*'):
             if path.is_file():
                 raw = path.read_bytes()
@@ -159,7 +177,7 @@ def test_browser_accounts_are_verified_encrypted_and_support_cloud_operations(tm
         assert (await manager.snapshot())['accounts'] == []
         assert not list((tmp_path / 'dumate' / 'browser').glob('*.json'))
     asyncio.run(run())
-    assert '/api/dumate/user/info' in calls and '/api/dumate/app/token/get' in calls
+    assert '/api/dumate/user/info' in [path for path, _ in calls] and '/api/dumate/app/token/get' in [path for path, _ in calls]
 
 
 def test_browser_relogin_rejects_different_identity_and_invalid_domains(tmp_path, monkeypatch):
@@ -191,10 +209,10 @@ def test_browser_cookie_selects_most_specific_cloud_domain():
 
 
 def test_two_browser_accounts_keep_independent_cookie_credentials(tmp_path, monkeypatch):
-    async def identity(cookies, path):
+    async def identity(cookies, path, device):
         uid = next(c['value'] for c in cookies if c['name'] == 'bce-user-info')
         return uid, uid
-    async def token(cookies, path):
+    async def token(cookies, path, device):
         uid = next(c['value'] for c in cookies if c['name'] == 'bce-user-info')
         return 'token-' + uid, time.time() + 3600
     monkeypatch.setattr(module, '_browser_identity', identity)
@@ -207,9 +225,27 @@ def test_two_browser_accounts_keep_independent_cookie_credentials(tmp_path, monk
         first = (await manager.import_browser_cookies(cookies('one')))['account_id']
         second = (await manager.import_browser_cookies(cookies('two')))['account_id']
         assert first != second
+        first_device, second_device = await manager.device_id(first), await manager.device_id(second)
+        assert first_device != second_device
+        await manager.import_browser_cookies(cookies('one'), first)
+        assert await manager.device_id(first) == first_device
         assert await manager.token(first, force=True) == 'token-one'
         assert await manager.token(second, force=True) == 'token-two'
         await manager.delete(first)
         assert await manager.token(second, force=True) == 'token-two'
         await manager.close()
+    asyncio.run(run())
+
+
+def test_existing_browser_account_gets_stable_device_without_relogin(tmp_path):
+    manager = module.DumateAccounts(tmp_path)
+    manager.path.parent.mkdir(parents=True)
+    manager.path.write_text(json.dumps([{'id':'legacy', 'source':'browser', 'identity':'old-user',
+                                         'secret_id':'old-secret', 'profile_id':'browser'}]))
+    before = manager.path.read_bytes()
+    async def run():
+        device = await manager.device_id('legacy')
+        assert await module.DumateAccounts(tmp_path).device_id('legacy') == device
+        assert await manager.browser_login_device('legacy') == device
+        assert manager.path.read_bytes() == before
     asyncio.run(run())
