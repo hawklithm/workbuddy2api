@@ -55,6 +55,42 @@ def test_session_cooldowns_exclusions_expiry_and_local_only_refresh(tmp_path,mon
     assert sessions.path.read_bytes()==before,'reading cooldowns must not modify routing state'
 
 
+def test_cached_zero_quota_and_free_model_statuses(tmp_path, monkeypatch):
+    import codebuddy_proxy.cooldown_status as status
+    from codebuddy_proxy.balance_cache import BalanceCache
+    from codebuddy_proxy.model_mappings import ZeroBalanceModels
+    app, manager, options, _, _ = fixture(tmp_path, monkeypatch)
+    cache = BalanceCache()
+    monkeypatch.setattr(status, 'balance_cache', cache)
+    ModelRouting(tmp_path).set_auto_assign('m', True)
+    ZeroBalanceModels(tmp_path).set('workbuddy-global', 'm', True)
+    catalog = {'root':str(tmp_path), 'models':{'m':options}, 'at':1, 'failed':0}
+    async def run():
+        async def zero(): return {'remaining':0}
+        async def positive(): return {'remaining':5}
+        async def partial(): return {'remaining':0, 'partial':True}
+        await cache.get(tmp_path, 'workbuddy', 'cold', zero)
+        await cache.get(tmp_path, 'workbuddy', 'ready', zero)
+        rows = {r['account_id']:r for r in (await status.model_cooldowns(manager,'m',catalog))['accounts']}
+        assert rows['cold']['status'] == 'quota_exhausted' and not rows['cold']['can_attempt']
+        assert rows['ready']['status'] == 'ready', 'zero-balance exemption follows provider and upstream model'
+        key = (asyncio.get_running_loop(), str(tmp_path), 'workbuddy', 'cold')
+        cache.entries[key]['expires'] = 0
+        rows = {r['account_id']:r for r in (await status.model_cooldowns(manager,'m',catalog))['accounts']}
+        assert rows['cold']['status'] == 'balance_stale' and not rows['cold']['can_attempt']
+        await cache.get(tmp_path, 'workbuddy', 'cold', partial, refresh=True)
+        rows = {r['account_id']:r for r in (await status.model_cooldowns(manager,'m',catalog))['accounts']}
+        assert rows['cold']['can_attempt'], 'partial zero must not be treated as exhausted'
+        await cache.get(tmp_path, 'workbuddy', 'cold', positive, refresh=True)
+        SessionRouting(tmp_path).record('m', options[0], 'quota', True, cooldown=120)
+        rows = {r['account_id']:r for r in (await status.model_cooldowns(manager,'m',catalog))['accounts']}
+        assert rows['cold']['status'] == 'quota_exhausted' and not rows['cold']['can_attempt']
+        SessionRouting(tmp_path).clear_quota('m', 'workbuddy', 'cold')
+        rows = {r['account_id']:r for r in (await status.model_cooldowns(manager,'m',catalog))['accounts']}
+        assert rows['cold']['can_attempt']
+    asyncio.run(run())
+
+
 def test_manual_mode_uses_process_state_and_marks_session_history_inactive(tmp_path,monkeypatch):
     app,manager,options,calls,state=fixture(tmp_path,monkeypatch)
     config=ModelRouting(tmp_path);config.set_auto_switch('m',True)

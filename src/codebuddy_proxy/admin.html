@@ -162,7 +162,7 @@
     .cooldown-account p { margin: 6px 0 0; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
     .cooldown-account strong { overflow-wrap: anywhere; }
     .cooldown-badge { border-radius: 8px; padding: 4px 8px; font-size: 12px; color: var(--muted); background: var(--surface-soft); }
-    .cooldown-badge[data-state="cooling"], .cooldown-badge[data-state="retrying"] { color: var(--danger); background: var(--danger-soft); }
+    .cooldown-badge[data-state="cooling"], .cooldown-badge[data-state="retrying"], .cooldown-badge[data-state="quota_exhausted"] { color: var(--danger); background: var(--danger-soft); }
     .cooldown-badge[data-state="ready"] { color: var(--success); background: var(--success-soft); }
     .routing-switch-control { display: flex; align-items: center; gap: 4px; }
     .routing-switch-control label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
@@ -489,7 +489,7 @@
     <dialog id="cooldown-dialog" class="mapping-dialog policy-dialog" aria-labelledby="cooldown-title" aria-describedby="cooldown-description">
       <div class="modal-card">
         <div class="modal-heading"><div><h2 id="cooldown-title"></h2>
-          <p id="cooldown-description" class="section-note" data-i18n="cooldown.description">按账号和模型展示实际路由状态，每秒刷新本地记录，不查询上游余额。可尝试只表示没有生效中的冷却或排除，不保证上游额度可用。</p></div>
+          <p id="cooldown-description" class="section-note" data-i18n="cooldown.description">每秒刷新本地冷却和积分缓存，不主动查询上游余额。可尝试不保证模型专属额度可用。</p></div>
           <button id="cooldown-close" class="modal-close" type="button" aria-label="关闭" data-i18n-aria-label="unified.close">×</button></div>
         <button id="cooldown-refresh" class="button small" type="button" data-i18n="cooldown.refresh">刷新状态</button>
         <p id="cooldown-status" class="settings-status" role="status" aria-live="polite"></p>
@@ -812,12 +812,13 @@
           "policy.previewResult": "判断来源：{basis}\n命中规则：{rule}\n业务含义：{kind}\n匹配状态码：{status}（原始 {transport}）\n检查余额：{balance}\n重试：{retry}\n耗尽动作：{action}\nRetry-After：{after}",
           "policy.retrySummary": "每 {interval} 秒，最多额外 {count} 次，累计等待不超过 {budget} 秒", "policy.yes": "是", "policy.no": "否", "policy.legacy": "沿用默认逻辑", "policy.none": "无",
           "cooldown.details": "详情", "cooldown.open": "{model} 账号冷却详情", "cooldown.title": "{model} · 账号冷却详情",
-          "cooldown.description": "按账号和模型展示实际路由状态，每秒刷新本地记录，不查询上游余额。可尝试只表示没有生效中的冷却或排除，不保证上游额度可用。",
+          "cooldown.description": "每秒刷新本地冷却和积分缓存，不主动查询上游余额。可尝试不保证模型专属额度可用。",
           "cooldown.refresh": "刷新状态", "cooldown.loading": "正在读取账号冷却状态…", "cooldown.failed": "刷新失败，展示的是上次状态，将自动重试：{reason}",
-          "cooldown.summary": "{total} 个账号 · {ready} 个可尝试 · {cooling} 个冷却或重试中 · {excluded} 个被排除 · 更新于 {time}",
+          "cooldown.summary": "{total} 个账号 · {ready} 个可尝试 · {quota} 个额度耗尽 · {cooling} 个冷却或重试中 · {excluded} 个被排除 · 更新于 {time}",
           "cooldown.catalog": "模型名单来自 {time} 的刷新，{failed} 个来源未成功。名单有变化时请在模型页刷新模型。",
           "cooldown.noCatalog": "尚未读取模型名单；请在模型页刷新模型，以确认账号是否提供此模型。", "cooldown.empty": "没有关联账号或该模型的历史路由状态。",
-          "cooldown.status.ready": "可尝试", "cooldown.status.cooling": "冷却中", "cooldown.status.retrying": "重试或恢复探测中", "cooldown.status.excluded": "已排除", "cooldown.status.unconfirmed": "未确认提供此模型", "cooldown.status.unavailable": "账号已不可用",
+          "cooldown.status.ready": "可尝试", "cooldown.status.cooling": "冷却中", "cooldown.status.retrying": "重试或恢复探测中", "cooldown.status.excluded": "已排除", "cooldown.status.unconfirmed": "未确认提供此模型", "cooldown.status.unavailable": "账号已不可用", "cooldown.status.quota_exhausted": "额度耗尽", "cooldown.status.balance_stale": "余额待刷新",
+          "cooldown.balanceEmpty": "账号积分缓存为零，自动分配和切换会跳过该账号。", "cooldown.balanceStale": "上次查询的账号积分为零，缓存已过期；请到账号列表查询积分。",
           "cooldown.source.session": "会话分配", "cooldown.source.model": "模型故障切换", "cooldown.source.policy": "供应商异常策略",
           "cooldown.source.provider": "供应商故障保护", "cooldown.reason.quota": "额度耗尽", "cooldown.reason.quota_window": "使用频率窗口受限", "cooldown.reason.auth": "认证异常", "cooldown.reason.restricted": "账号受限，请检查", "cooldown.reason.errors": "连续异常", "cooldown.reason.temporary": "临时异常", "cooldown.reason.rate_limit": "临时限流", "cooldown.reason.busy": "上游繁忙", "cooldown.reason.error": "上游异常", "cooldown.reason.unknown": "未记录原因",
           "cooldown.history": "历史记录（当前不生效）", "cooldown.clearQuota": "额度已补充，解除额度冷却", "cooldown.clearQuotaHelp": "只解除这个账号和模型的额度冷却；不会验证上游额度，也不会解除限流或其他冷却。",
@@ -1288,12 +1289,13 @@
           "policy.previewResult": "Source: {basis}\nMatched rule: {rule}\nMeaning: {kind}\nMatching status: {status} (original {transport})\nCheck balance: {balance}\nRetry: {retry}\nExhausted action: {action}\nRetry-After: {after}",
           "policy.retrySummary": "Every {interval}s, up to {count} extra retries, total wait at most {budget}s", "policy.yes": "Yes", "policy.no": "No", "policy.legacy": "Existing handling", "policy.none": "None",
           "cooldown.details": "Details", "cooldown.open": "{model} account cooldown details", "cooldown.title": "{model} · Account cooldowns",
-          "cooldown.description": "Shows actual account/model routing state. Refreshes local records every second without checking upstream balances. Ready to try means no effective cooldown or exclusion; it does not confirm available upstream quota.",
+          "cooldown.description": "Refreshes local cooldowns and cached balances each second without querying upstream. Ready to try does not confirm model-specific quota.",
           "cooldown.refresh": "Refresh status", "cooldown.loading": "Loading account cooldowns…", "cooldown.failed": "Refresh failed. Showing the last snapshot and retrying: {reason}",
-          "cooldown.summary": "{total} accounts · {ready} ready to try · {cooling} cooling or retrying · {excluded} excluded · Updated {time}",
+          "cooldown.summary": "{total} accounts · {ready} ready to try · {quota} quota exhausted · {cooling} cooling or retrying · {excluded} excluded · Updated {time}",
           "cooldown.catalog": "Model list last refreshed {time}; {failed} sources failed. Refresh models on the model page when the list changes.",
           "cooldown.noCatalog": "No model list snapshot. Refresh models on the model page to confirm which accounts offer this model.", "cooldown.empty": "No linked accounts or historical routing state for this model.",
-          "cooldown.status.ready": "Ready to try", "cooldown.status.cooling": "Cooling", "cooldown.status.retrying": "Retry or recovery probe", "cooldown.status.excluded": "Excluded", "cooldown.status.unconfirmed": "Model not confirmed", "cooldown.status.unavailable": "Account unavailable",
+          "cooldown.status.ready": "Ready to try", "cooldown.status.cooling": "Cooling", "cooldown.status.retrying": "Retry or recovery probe", "cooldown.status.excluded": "Excluded", "cooldown.status.unconfirmed": "Model not confirmed", "cooldown.status.unavailable": "Account unavailable", "cooldown.status.quota_exhausted": "Quota exhausted", "cooldown.status.balance_stale": "Balance needs refresh",
+          "cooldown.balanceEmpty": "Cached account balance is zero; automatic allocation and failover skip this account.", "cooldown.balanceStale": "The last account balance was zero and its cache expired; query credits in the account list.",
           "cooldown.source.session": "Session routing", "cooldown.source.model": "Model failover", "cooldown.source.policy": "Provider error policy",
           "cooldown.source.provider": "Provider circuit breaker", "cooldown.reason.quota": "Quota exhausted", "cooldown.reason.quota_window": "Usage window limited", "cooldown.reason.auth": "Authentication error", "cooldown.reason.restricted": "Account restricted; check account", "cooldown.reason.errors": "Consecutive errors", "cooldown.reason.temporary": "Temporary error", "cooldown.reason.rate_limit": "Temporary rate limit", "cooldown.reason.busy": "Upstream busy", "cooldown.reason.error": "Upstream error", "cooldown.reason.unknown": "No reason recorded",
           "cooldown.history": "Historical record (not active)", "cooldown.clearQuota": "Quota replenished: clear quota cooldown", "cooldown.clearQuotaHelp": "Clear only this account and model's quota cooldown. This does not verify quota or clear rate limits and other cooldowns.",
@@ -4166,7 +4168,7 @@
         cooldownElement('refresh').disabled = cooldownView.loading;
         cooldownElement('status').className = `settings-status${cooldownView.error ? ' error' : ''}`;
         cooldownElement('status').textContent = cooldownView.error ? t('cooldown.failed',{reason:cooldownView.error}) : data ? t('cooldown.summary',{
-          total:data.accounts.length,ready:data.accounts.filter(a=>a.can_attempt).length,cooling:data.accounts.filter(a=>a.cooling || a.probing).length,excluded:data.accounts.filter(a=>a.exclusion_active).length,time:stamp(data.server_time)
+          total:data.accounts.length,ready:data.accounts.filter(a=>a.can_attempt).length,quota:data.accounts.filter(a=>a.status==='quota_exhausted').length,cooling:data.accounts.filter(a=>a.status!=='quota_exhausted' && (a.cooling || a.probing)).length,excluded:data.accounts.filter(a=>a.exclusion_active).length,time:stamp(data.server_time)
         }) : t('cooldown.loading');
         cooldownElement('catalog').textContent = data?.catalog_at ? t('cooldown.catalog',{time:stamp(data.catalog_at),failed:data.catalog_failed || 0}) : t('cooldown.noCatalog');
         if (!data) return;
@@ -4180,7 +4182,7 @@
           card.append(makeText('p','section-note',account.account_id));
           if (account.upstream_model!==data.model) card.append(makeText('p','section-note',t('cooldown.upstreamModel',{model:account.upstream_model})));
           if (account.excluded) card.append(makeText('p','',t(account.exclusion_active ? 'cooldown.excluded' : 'cooldown.exclusionInactive')));
-          if (!account.cooling && !account.probing) card.append(makeText('p','section-note',t('cooldown.clear')));
+          if (!account.cooling && !account.probing) card.append(makeText('p','section-note',t(account.status==='quota_exhausted' ? 'cooldown.balanceEmpty' : account.status==='balance_stale' ? 'cooldown.balanceStale' : 'cooldown.clear')));
           const history = document.createElement('details');
           const historyKey = JSON.stringify([account.provider,account.account_id]);
           history.open = cooldownView.expandedHistory.has(historyKey);

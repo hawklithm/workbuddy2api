@@ -18,6 +18,8 @@ class Accounts:
     async def token(self, account_id, force=False):
         self.calls.append((account_id, force))
         return 'fresh-secret' if force else 'old-secret'
+    async def device_id(self, account_id):
+        return 'device-test'
 
 
 @pytest.fixture(autouse=True)
@@ -54,22 +56,34 @@ def test_catalog_refreshes_rejected_token_once_and_caches(monkeypatch):
 
 
 def test_http_error_preserves_code_reason_and_redacts_token(monkeypatch):
+    from codebuddy_proxy.routing_diagnostics import RouteTrace, current_trace
+    events = []
     install_transport(monkeypatch, lambda request: httpx.Response(429,
-        json={'error_code': 1234, 'error_message': 'user limited old-secret'},
+        json={'error_code': 1234, 'error_message': 'user limited old-secret device-test'},
         headers={'Retry-After': '15', 'x-request-id': 'request-1'}))
     async def run():
-        response = await gateway.forward_dumate({'model':'m', 'messages':[]}, Accounts(), 'id-1')
+        context = current_trace.set(RouteTrace(lambda event, **fields: events.append((event, fields))))
+        try:
+            response = await gateway.forward_dumate({'model':'m', 'messages':[]}, Accounts(), 'id-1')
+        finally:
+            current_trace.reset(context)
         assert response.status_code == 429
         error = json.loads(response.body)['error']
-        assert error['code'] == '1234' and error['message'] == 'user limited [redacted]'
+        assert error['code'] == '1234' and error['message'] == 'user limited [redacted] [redacted]'
         assert error['request_id'] == 'request-1' and response.headers['retry-after'] == '15'
         assert response.provider_failure.code == '1234'
     asyncio.run(run())
+    error_event = next(fields for event, fields in events if event == 'dumate_upstream_error')
+    assert error_event['upstream_status'] == 429 and error_event['upstream_code'] == '1234'
+    assert error_event['upstream_reason'] == 'user limited [redacted] [redacted]'
+    assert error_event['retry_after'] == '15' and error_event['upstream_request_id'] == 'request-1'
+    assert all(secret not in json.dumps(events) for secret in ('old-secret', 'device-test'))
 
 
 def test_successful_nonstream_forwards_request_and_usage(monkeypatch):
     def handle(request):
         body = json.loads(request.content)
+        assert request.headers['x-dumate-device-id'] == 'device-test'
         assert body['model'] == 'deepseek-test' and body['messages'][0]['content'] == 'hello'
         return httpx.Response(200, json={'choices':[{'message':{'role':'assistant','content':'world'}}],
                                          'usage':{'prompt_tokens':3,'completion_tokens':4}})

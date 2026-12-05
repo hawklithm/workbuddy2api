@@ -491,12 +491,13 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
     async def get_model_cooldowns(model: str):
         from codebuddy_proxy.cooldown_status import model_cooldowns
         from codebuddy_proxy.model_routing import RoutingError
+        from codebuddy_proxy.model_mappings import MappingError
         from codebuddy_proxy.provider_policies import PolicyError
         if not model.strip() or len(model)>256 or any(ord(c)<32 for c in model):
             raise HTTPException(400,'模型名称无效')
         try:
             return await model_cooldowns(get_manager(),model,routing_catalog)
-        except (RoutingError,PolicyError) as exc:
+        except (RoutingError,PolicyError,MappingError) as exc:
             raise HTTPException(503,str(exc)) from None
 
     @router.post('/admin/api/model-routing/cooldowns/clear-quota')

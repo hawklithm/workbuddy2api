@@ -132,6 +132,18 @@ def _cookies(path, data, profile):
         raise AccountManagerError('DuMate 登录凭据无法读取，请在桌面客户端重新登录', status_code=409) from None
 
 
+def _device_id(path):
+    for base in [path] + ([p for p in path.iterdir() if p.is_dir()] if path.is_dir() else []):
+        try:
+            meta = json.loads((base / 'data' / 'sts' / 'device_id.json').read_text(encoding='utf-8'))
+            device = meta.get('device_id')
+            if isinstance(device, str) and 0 < len(device) <= 256 and all(32 <= ord(c) < 127 for c in device):
+                return device
+        except (OSError, ValueError, TypeError):
+            pass
+    return None
+
+
 def _cloud_headers(cookies, path):
     selected = []
     csrf = None
@@ -161,15 +173,9 @@ def _cloud_headers(cookies, path):
     headers = {'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest',
                'Origin': CLOUD, 'Referer': CLOUD + '/', 'X-Dumate-Client-Type': 'desktop',
                'Cookie': '; '.join(selected), 'csrftoken': csrf}
-    for base in [path] + ([p for p in path.iterdir() if p.is_dir()] if path.is_dir() else []):
-        try:
-            meta = json.loads((base / 'data' / 'sts' / 'device_id.json').read_text(encoding='utf-8'))
-            device = meta.get('device_id')
-            if isinstance(device, str) and device and '\n' not in device and '\r' not in device:
-                headers['X-Dumate-Device-Id'] = device
-                break
-        except (OSError, ValueError, TypeError):
-            pass
+    device = _device_id(path)
+    if device:
+        headers['X-Dumate-Device-Id'] = device
     try:
         channel = (path / 'channel_distributor').read_text(encoding='utf-8').strip()
         if channel and '\n' not in channel and '\r' not in channel:
@@ -435,6 +441,15 @@ class DumateAccounts:
             if not account:
                 raise AccountManagerError('请选择 DuMate 账号', status_code=404)
             return {k: account.get(k) for k in ('id', 'nickname', 'profile_id')}
+
+    async def device_id(self, account_id):
+        async with self.lock:
+            account = next((a for a in self._load() if a['id'] == account_id), None)
+            if not account:
+                raise AccountManagerError('请选择 DuMate 账号', status_code=404)
+            if account.get('source') == 'browser':
+                return None
+            return _device_id(Path(account['source_dir']))
 
     async def token(self, account_id, force=False):
         async with self.lock:

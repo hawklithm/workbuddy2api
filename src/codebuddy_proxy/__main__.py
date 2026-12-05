@@ -1612,7 +1612,9 @@ async def _route_model_chat(body, protocol, original=None):
                     attempt_trace.emit('provider_circuit_opened', cooldown_seconds=opened,
                                        reason='distinct_account_upstream_failures')
 
-        if auto_switch and outcome == 'temporary' and not hasattr(response, 'policy_switch_outcome'):
+        dumate_user_limit = (target['provider'] == 'dumate' and
+                             error_fields(error).get('upstream_code') == 'user_rate_limit_exceeded')
+        if auto_switch and outcome == 'temporary' and not hasattr(response, 'policy_switch_outcome') and not dumate_user_limit:
             attempt_trace.emit('model_route_retry_decision', outcome=outcome, action='retain_binding',
                                reason='temporary_failure_without_explicit_switch_policy')
             record_outcome('error')

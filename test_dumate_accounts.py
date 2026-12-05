@@ -30,6 +30,9 @@ def desktop(tmp_path, monkeypatch):
 
 def test_import_verify_snapshot_cache_refresh_and_delete(tmp_path, monkeypatch):
     directory = desktop(tmp_path, monkeypatch)
+    device = directory / 'profile' / 'data' / 'sts' / 'device_id.json'
+    device.parent.mkdir(parents=True)
+    device.write_text(json.dumps({'device_id':'device-desktop'}))
     requests = []
     original = httpx.AsyncClient
     def handle(request):
@@ -44,6 +47,7 @@ def test_import_verify_snapshot_cache_refresh_and_delete(tmp_path, monkeypatch):
         profiles = (await accounts.list_desktop_profiles())['profiles']
         assert len(profiles) == 1 and not profiles[0]['linked'] and profiles[0]['usable']
         ident = (await accounts.import_desktop('profile-1'))['account_id']
+        assert await accounts.device_id(ident) == 'device-desktop'
         assert (await accounts.snapshot())['accounts'][0]['id'] == ident
         assert await accounts.token(ident) == 'private-token'
         assert len(requests) == 1
@@ -139,6 +143,7 @@ def test_browser_accounts_are_verified_encrypted_and_support_cloud_operations(tm
     async def run():
         manager = module.DumateAccounts(tmp_path)
         ident = (await manager.import_browser_cookies(cookies))['account_id']
+        assert await manager.device_id(ident) is None
         row = (await manager.snapshot())['accounts'][0]
         assert row['nickname'] == 'User'
         assert await manager.token(ident) == 'token-secret'

@@ -22,6 +22,8 @@ def error_outcome(error, provider=None):
         return 'quota_window'
     if provider == 'workbuddy' and str(code) == '11140':
         return 'restricted'
+    if provider == 'dumate' and str(code) == 'user_rate_limit_exceeded':
+        return 'temporary'
     if provider == 'codearts':
         if str(code) == 'TM.00001041':
             return 'temporary'
@@ -62,11 +64,10 @@ def cooldown_seconds(response, error, outcome):
 
 def cooldown_details(response, error, outcome):
     if outcome == 'temporary':
-        try:
-            delay = float(response.headers.get('retry-after', 10))
-        except ValueError:
-            delay = 10
-        return {'cooldown_seconds': max(10, min(delay, 86400)), 'cooldown_source': 'temporary_retry_after'}
+        from codebuddy_proxy.provider_policies import Failure
+        delay = Failure(429, 429, retry_after=response.headers.get('retry-after')).delay_hint()
+        return {'cooldown_seconds': max(10, min(delay if delay is not None else 10, 86400)),
+                'cooldown_source': 'temporary_retry_after' if delay is not None else 'temporary_default'}
     if outcome == 'restricted':
         return {'cooldown_seconds': 86400, 'cooldown_source': 'account_restricted'}
     if outcome not in ('quota', 'quota_window'):

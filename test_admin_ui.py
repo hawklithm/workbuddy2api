@@ -355,10 +355,10 @@ async function verifyQoderProviderLabels() {
 
 async function verifyCooldownDetails() {
   const elements=makePageElements(),document=makeDocument(elements),timers=makeTimers(),{window}=makeWindow(timers);
-  let fail=false,pending=null,late=false,calls=0,ready=false,cleared=null;
+  let fail=false,pending=null,late=false,calls=0,ready=false,cleared=null,quotaEmpty=false;
   const snapshot=model=>({model,server_time:1000,catalog_at:999,catalog_failed:0,accounts:[{
-    provider:'loomy',account_id:'lm',label:'<img src=x onerror=alert(1)>',backend:'loomy',upstream_model:'vendor',status:ready?'ready':'excluded',
-    registered:true,can_attempt:ready,cooling:!ready,probing:false,excluded:!ready,exclusion_active:!ready,
+    provider:'loomy',account_id:'lm',label:'<img src=x onerror=alert(1)>',backend:'loomy',upstream_model:'vendor',status:quotaEmpty?'quota_exhausted':ready?'ready':'excluded',
+    registered:true,can_attempt:ready&&!quotaEmpty,cooling:!ready,probing:false,excluded:!ready,exclusion_active:!ready,
     sources:[{source:'session',enabled:true,active:!ready,blocked_until:ready?999:1060,remaining_seconds:ready?0:60,failures:5,reason:'quota'}]
   }]});
   async function fetch(url,opts={}) {
@@ -395,6 +395,11 @@ async function verifyCooldownDetails() {
   ready=true;const [id,row]=polling()[0];timers.timeouts.delete(id);await row.fn();
   assert.match(walk(elements['cooldown-list']).map(n=>n.textContent).join(' '),/可尝试/);
   assert.equal(walk(elements['cooldown-list']).find(n=>n.tagName==='DETAILS').open,true,'refresh keeps history expanded');
+  quotaEmpty=true; await elements['cooldown-refresh'].dispatch('click'); await flushMany();
+  assert.ok(walk(elements['cooldown-list']).some(n=>n.textContent==='额度耗尽'));
+  assert.ok(!walk(elements['cooldown-list']).some(n=>n.textContent==='可尝试'));
+  assert.match(elements['cooldown-status'].textContent,/0 个可尝试/);
+  quotaEmpty=false;
   fail=true;await elements['cooldown-refresh'].dispatch('click');
   assert.match(elements['cooldown-status'].textContent,/上次状态/);assert.equal(elements['cooldown-list'].children.length,1);
   fail=false;document.hidden=true;await document.dispatch('visibilitychange');assert.equal(polling().length,0);

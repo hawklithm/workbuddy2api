@@ -34,7 +34,7 @@ def _retry_after(headers):
     return {'Retry-After': value} if value and len(value) <= 128 and not any(c in value for c in '\r\n') else {}
 
 
-async def _error_response(response, token):
+async def _error_response(response, token, device=None):
     payload = bytearray()
     async def read():
         async for chunk in response.aiter_bytes():
@@ -49,11 +49,11 @@ async def _error_response(response, token):
         raw = json.loads(payload)
     except (ValueError, UnicodeError, RecursionError):
         raw = {}
-    info = error_fields(raw, secrets=(token,))
+    info = error_fields(raw, secrets=(token, device))
     # DuMate uses error_message alongside error_code in some rejection bodies.
-    message = info.get('upstream_reason') or safe_text(raw.get('error_message'), secrets=(token,)) if isinstance(raw, dict) else None
+    message = info.get('upstream_reason') or safe_text(raw.get('error_message'), secrets=(token, device)) if isinstance(raw, dict) else None
     message = message or f'DuMate 上游请求失败 (HTTP {response.status_code})'
-    request_id = safe_text(response.headers.get('x-request-id') or response.headers.get('request-id'), 128, (token,))
+    request_id = safe_text(response.headers.get('x-request-id') or response.headers.get('request-id'), 128, (token, device))
     error = {'type': info.get('upstream_error_type') or 'upstream_error',
              'code': info.get('upstream_code') or str(response.status_code), 'message': message}
     if request_id:
@@ -120,6 +120,10 @@ async def _send(body, accounts, account_id):
         upstream['stream_options'] = {'include_usage': True}
     trace = current_trace.get()
     started = time.monotonic()
+    try:
+        device = await accounts.device_id(account_id)
+    except AccountManagerError as exc:
+        raise _account_error(exc) from None
     for attempt in range(2):
         try:
             token = await accounts.token(account_id, force=bool(attempt))
@@ -129,20 +133,30 @@ async def _send(body, accounts, account_id):
         response = None
         try:
             headers = {**_headers(token), 'Content-Type': 'application/json'}
+            if device:
+                headers['X-Dumate-Device-Id'] = device
             if upstream.get('stream'):
                 headers['Accept'] = 'text/event-stream'
             request = client.build_request('POST', GATEWAY_URL + '/chat/completions', headers=headers, json=upstream)
             response = await client.send(request, stream=True)
             if trace:
                 trace.emit('dumate_upstream_response', upstream_status=response.status_code,
-                           upstream_request_id=safe_text(response.headers.get('x-request-id'), 128, (token,)),
+                           upstream_request_id=safe_text(response.headers.get('x-request-id'), 128, (token, device)),
                            elapsed_ms=round((time.monotonic()-started)*1000), token_refresh=bool(attempt))
             if response.status_code == 401 and not attempt:
                 await response.aclose()
                 await client.aclose()
                 continue
             if not 200 <= response.status_code < 300:
-                result = await _error_response(response, token)
+                result = await _error_response(response, token, device)
+                if trace:
+                    failure = result.provider_failure
+                    trace.emit('dumate_upstream_error', stage='http_response',
+                               upstream_status=failure.transport_status, upstream_code=failure.code,
+                               upstream_error_type=failure.error_type, upstream_reason=failure.message,
+                               upstream_request_id=failure.request_id,
+                               retry_after=safe_text(failure.retry_after, 128, (token, device)),
+                               elapsed_ms=round((time.monotonic()-started)*1000))
                 await response.aclose()
                 await client.aclose()
                 return result
