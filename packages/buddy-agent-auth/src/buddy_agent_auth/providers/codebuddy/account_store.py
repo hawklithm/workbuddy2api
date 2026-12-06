@@ -19,6 +19,7 @@ from .backend_profile import (
     resolve_backend,
 )
 from .client import CodeBuddyClient, CodeBuddyError
+from .session_security import secure_session_file
 
 
 _INDEX_VERSION = 1
@@ -68,6 +69,7 @@ def _atomic_json(path: pathlib.Path, payload: dict[str, Any]) -> None:
             prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
         )
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            secure_session_file(pathlib.Path(temp_name))
             json.dump(payload, stream, ensure_ascii=False, indent=2)
             stream.write("\n")
             stream.flush()
@@ -116,6 +118,7 @@ def _restore_file(path: pathlib.Path, contents: bytes | None) -> None:
             prefix=f".{path.name}.", suffix=".rollback.tmp", dir=path.parent
         )
         with os.fdopen(fd, "wb") as stream:
+            secure_session_file(pathlib.Path(temp_name))
             stream.write(contents)
             stream.flush()
             os.fsync(stream.fileno())
@@ -487,6 +490,7 @@ class AccountStore:
                             dir=self.root,
                         )
                         with os.fdopen(fd, "wb") as stream:
+                            secure_session_file(pathlib.Path(temp_name))
                             stream.write(saved_bytes)
                             stream.flush()
                             os.fsync(stream.fileno())

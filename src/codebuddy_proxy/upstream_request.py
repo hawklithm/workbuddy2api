@@ -153,8 +153,14 @@ class ChatRequestPreparer:
                 upstream_body["prompt_cache_key"] = prompt_cache_key(auth.get("X-User-Id", ""), context.conversation_id)
             if self.client.profile.key == "global":
                 messages = upstream_body.get("messages")
-                if isinstance(messages, list) and (not messages or not isinstance(messages[0], dict) or messages[0].get("role") != "system"):
-                    messages.insert(0, {"role": "system", "content": "You are a helpful assistant."})
+                if isinstance(messages, list) and messages:
+                    first = messages[0]
+                    if not isinstance(first, dict) or first.get("role") != "system":
+                        messages.insert(0, {"role": "system", "content": "You are a helpful assistant."})
+                    else:
+                        content = first.get("content")
+                        if not ((isinstance(content, str) and content.strip()) or (isinstance(content, list) and content)):
+                            first["content"] = "You are a helpful assistant."
 
         headers = {
             "User-Agent": "Mozilla/5.0 (compatible; Genie-IDE/1.0)",

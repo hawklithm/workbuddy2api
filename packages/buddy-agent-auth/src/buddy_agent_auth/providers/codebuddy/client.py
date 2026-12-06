@@ -24,6 +24,7 @@ import webbrowser
 from typing import Any, Iterator
 
 from buddy_agent_auth.locking import directory_lock
+from .session_security import secure_session_file
 from .backend_profile import (
     BackendProfile,
     ResolvedBackend,
@@ -223,6 +224,7 @@ class CodeBuddyClient:
                     dir=self.session_file.parent,
                 )
                 with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                    secure_session_file(pathlib.Path(temp_name))
                     json.dump(persisted_session, stream, ensure_ascii=False, indent=2)
                     stream.write("\n")
                     stream.flush()
