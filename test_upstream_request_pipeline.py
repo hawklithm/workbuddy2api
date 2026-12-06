@@ -61,6 +61,25 @@ def _preparer(client, *, desensitize=False, effects=None, desensitize_fn=None,
     )
 
 
+@pytest.mark.parametrize("content", ["", "   ", None, []])
+def test_global_gateway_repairs_empty_leading_system_without_changing_input(content):
+    client = FakeClient(endpoint="https://www.workbuddy.ai", backend="global")
+    body = {"messages": [{"role": "system", "content": content}, {"role": "user", "content": "hello"}]}
+    original = deepcopy(body)
+    prepared = _preparer(client).prepare(body, "openai")
+    assert prepared.body["messages"][0]["content"] == "You are a helpful assistant."
+    assert len(prepared.body["messages"]) == 2
+    assert body == original
+    assert prepared.headers["X-Conversation-ID"]
+
+
+def test_global_gateway_preserves_empty_history_and_nonempty_system():
+    client = FakeClient(endpoint="https://www.workbuddy.ai", backend="global")
+    assert _preparer(client).prepare({"messages": []}, "openai").body["messages"] == []
+    messages = [{"role": "system", "content": [{"type": "text", "text": "hello"}]}]
+    assert _preparer(client).prepare({"messages": messages}, "openai").body["messages"] == messages
+
+
 @pytest.mark.parametrize("stream", [True, False, None])
 def test_preparer_normalizes_choice_and_forces_stream_without_mutating_client(stream):
     client = FakeClient()
