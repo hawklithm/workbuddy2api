@@ -4,7 +4,9 @@
 
 > **中文版文档见 [README_zh.md](README_zh.md).**
 
-Login is provided by `buddy-agent-auth` and check-in by `buddy-agent-checkin`; both are available on PyPI and installed as dependencies. Python 3.10 or later is required.
+> **Version status (2026-12-06):** This README describes the `2.0.9` main-branch source. PyPI currently offers WorkBuddy2API `2.0.8`; the `0.1.2` authentication and `0.1.4` check-in dependencies required by `2.0.9` have not yet been published. Published packages may have different features. See [installation](#installation).
+
+Login is provided by `buddy-agent-auth`; check-in and travel use `buddy-agent-checkin` (DailyCheckin). Python 3.10 or later is required. The current source requires authentication `>=0.1.2,<0.2` and check-in `>=0.1.4,<0.2`.
 
 For unexplained Windows process exits, use the [independent process monitor](docs/external-process-monitor.md) to collect uv/Python exit codes, lifecycle, memory, health, and available Windows events without restarting the proxy.
 
@@ -18,27 +20,28 @@ The account management page can query remaining WorkBuddy and Trae CN credits pe
 
 Qoder CN and Global accounts support persistent credit/check-in status, manual claims, token keepalive, and an independent automatic check-in setting (off by default). Their models participate in unified routing, model-name mappings, account cooldowns, and token statistics. Global model discovery, text generation, token refresh, and a two-turn Responses tool call were tested with a real account; no daily reward was available to validate an actual claim, and CN has only offline coverage. See [Qoder provider integration](docs/qoder-provider-integration.md) for API details, scheduling, and activation requirements.
 
-DuMate accounts can sign in through an isolated browser on the machine running the proxy, or be explicitly linked from a signed-in desktop profile. Browser credentials are stored separately per account and encrypted with Windows user DPAPI or a local key on other systems. For desktop links, the proxy stores a profile reference and requires re-linking if the desktop identity changes. Gateway tokens stay in memory. It supports a default account, credit queries, manual check-in and opt-in automatic check-in. Unknown check-in state is not claimed, and an unconfirmed claim is not retried the same day. The Windows desktop flow, basic model requests and read-only credit/check-in status were verified with one real account; independent browser sign-in, real claims, other platforms and live tool calls are not verified. Set `DUMATE_USER_DATA` for a nonstandard desktop data directory.
+DuMate accounts can sign in through an isolated browser on the machine running the proxy, or be explicitly linked from a signed-in desktop profile. Browser credentials are stored separately per account and encrypted with Windows user DPAPI or a local key on other systems. For desktop links, the proxy stores a profile reference and requires re-linking if the desktop identity changes. Gateway tokens stay in memory. It supports a default account, credit queries, manual check-in and opt-in automatic check-in. Unknown check-in state is not claimed, and an unconfirmed claim is not retried the same day. On Windows, the desktop flow and basic model requests were tested. Browser sign-in, identity, token acquisition and read-only check-in status were also checked; browser model calls, real claims, other platforms and live tool calls remain unverified. Set `DUMATE_USER_DATA` for a nonstandard desktop data directory.
 
-CodeArts Agent accounts can use independent browser authorization or be linked from a signed-in Windows desktop profile. Browser accounts are matched by cloud identity; authorizing another account adds it or updates its existing record without changing the original account or routes. Browser credentials are stored separately and renewed by the proxy, using Windows user DPAPI or a local encryption key on other systems; an uncertain renewal requires reauthorization. For desktop links, the proxy checks the identity and reads short-lived credentials without storing, refreshing, or rewriting them; renew the login in the official client when needed. The integration supports models, credits, and opt-in daily check-in. Model calls can consume credits. Basic real model calls and read-only status/credits were verified on Windows; The account page shows the login method, credential expiry and renewal status; the proxy also schedules proactive renewal and retries connection failures; an uncertain renewal requires reauthorization. Independent browser authorization and renewal, live check-in claims, other platforms, and live tool calls remain unverified. `CODEARTS_USER_DATA` selects a nonstandard desktop data directory.
+CodeArts Agent accounts can use independent browser authorization or be linked from a signed-in Windows desktop profile. Browser accounts are matched by cloud identity; authorizing another account adds it or updates its existing record without changing the original account or routes. Browser credentials are stored separately and renewed by the proxy, using Windows user DPAPI or a local encryption key on other systems; an uncertain renewal requires reauthorization. For desktop links, the proxy checks the identity and reads short-lived credentials without storing, refreshing, or rewriting them; renew the login in the official client when needed. The integration supports models, credits, and opt-in daily check-in. Model calls can consume credits. On Windows, basic model calls, browser authorization, identity and read-only credit queries were checked. The account page shows login method, expiry and renewal status. Live credential renewal, check-in claims, other platforms and live tool calls remain unverified. `CODEARTS_USER_DATA` selects a nonstandard desktop data directory.
 
 Use the Model routing tab to select a provider and account for each model offered by the account catalogs. Configured routes apply to `/v1/chat/completions`, `/v1/responses`, and `/v1/messages`; unconfigured models use a default account whose catalog offers the requested model, preferring WorkBuddy when multiple providers offer it. Missing model catalogs or route targets return an error; per-model automatic switching is off by default.
 
 ![Account management example](docs/images/account-manager-checkin.png)
 
-*Screenshot uses demonstration accounts and credits.*
+*Historical interface example with demonstration accounts and credits; the current interface includes more providers and account notes.*
 
 ## ✨ Core Features
 
 - **Protocol conversion** - Supports three standard formats: OpenAI Chat Completions, Anthropic Messages API, and Responses
 - **Optional prompt handling** - Use `--desensitize` for supported prompt transformations or configure a custom system prompt; upstream acceptance is not guaranteed
-- **Message compression** - Intelligently compresses historical messages to dramatically reduce token usage (ideal for long-context scenarios such as Codex CLI)
-- **Tool call support** - Full support for function calling and tool use, with automatic filtering of invalid tool definitions
+- **Optional context handling** - Configure context optimization and prompt handling for supported clients
+- **Tool calls** - Convert supported function calls and tool results across the three protocols
 - **DSML parsing** - Automatically detects and converts DeepSeek Markup Language (DSML) tool calls
 - **Streaming responses** - SSE streaming output, returning generated content in real time, with configurable upstream timeouts
 - **Domestic and international backends** - Uses domestic CodeBuddy by default and switches to the international CodeBuddy service with `--global`, with isolated sessions and model catalogs
-- **Multi-provider accounts** - Link WorkBuddy, Trae CN, Loomy, and Qoder accounts and inspect models and available credits
-- **Model and session routing** - Select an account per model, with optional session assignment and account switching
+- **Multi-provider accounts** - Link WorkBuddy, Trae CN, Loomy, Qoder CN/Global, DuMate and CodeArts Agent; inspect available models, credits and account notes
+- **Model and session routing** - Configure provider model mappings, priorities, cooldowns, zero-balance exceptions and optional session-stable account switching
+- **Usage overview** - Inspect active accounts, token-rate curves and historical usage with source selection ([measurement details](docs/proxy-overview.md))
 - **Daily check-in** - Check status or check in manually, or enable background check-ins separately for each provider
 
 ---
@@ -68,10 +71,11 @@ No need to manually activate the virtual environment on subsequent starts; just 
 Run the following commands from the project root to use the workspace source code instead of the published PyPI version:
 
 ```bash
-# After buddy-agent-auth 0.1.2 and buddy-agent-checkin 0.1.4 are published
+# Before publication, clone DailyCheckin next to this repository (or adjust its path).
+uv build --wheel packages/buddy-agent-auth --out-dir dist/local
+uv build --wheel ../DailyCheckin --out-dir dist/local
 uv venv
-uv pip install -e "packages/buddy-agent-auth[trae]" fastapi uvicorn "httpx[socks]" requests "tiktoken>=0.12,<1"
-uv pip install "buddy-agent-checkin[workbuddy]>=0.1.4,<0.2" -e .
+uv pip install --find-links dist/local -e .
 uv run --no-sync python -m codebuddy_proxy --desensitize
 ```
 
@@ -423,14 +427,14 @@ uv run --with workbuddy2api python -m codebuddy_proxy --desensitize --optimize-c
 
 ### Account management and model routing
 
-Start the proxy and open [http://127.0.0.1:8787/admin](http://127.0.0.1:8787/admin). Add an account and select WorkBuddy or Trae CN to complete its login flow. The account list supports re-login, removal, credit queries, model lists, and check-ins. Failed or unreadable credit queries are shown as unknown.
+Start the proxy and open [http://127.0.0.1:8787/admin](http://127.0.0.1:8787/admin). Add an account and select the appropriate provider to complete its login flow. The account list supports re-login, removal, credit queries, model lists, and check-ins. Failed or unreadable credit queries are shown as unknown.
 
 In **Model routing**, set a default account for each provider and optionally select a model-capable account for a specific model. Without an explicit route, the proxy selects from provider defaults whose catalogs offer the model, preferring WorkBuddy if both offer it. It returns an error when availability cannot be established.
 
 Each model has two independent options, both off by default:
 
 - **Automatic session assignment** requires a stable client session ID, for example `X-Session-Id`. A session and model stay bound to an account. Excluded accounts and accounts not confirmed to offer the model cannot be assigned.
-- **Automatic account switching** selects another eligible account for subsequent requests after quota exhaustion or five consecutive upstream errors. When session assignment is enabled, its account selection restrictions also apply. In-flight requests are not replayed; no eligible candidates results in an error.
+- **Automatic account switching** can try another eligible account for confirmed quota, authentication or access failures before useful output is sent, subject to configured policies and candidate limits. Temporary throttling can retain the binding or use a configured retry policy. A stream that has already emitted useful content is not replayed; if no candidate is available, the request fails.
 
 See [session routing](docs/session-account-routing.md) for persistence, cooldowns, and the DeepSeek Harness session ID integration.
 
@@ -438,9 +442,9 @@ Credentials are stored under `~/.workbuddy2api/accounts` by default; `--accounts
 
 The **WorkBuddy cat travel** controls can query status, send a cat, or claim rewards. Automatic travel is off by default and applies to domestic accounts only; it checks on startup, then checks claims every 15 minutes and departures every 30 minutes. Uncertain outcomes block duplicate submissions.
 
-The published `buddy-agent-checkin` version does not yet include travel. For local development, build and install the updated DailyCheckin source using `python scripts/prepare_dailycheckin_dev.py --dailycheckin <source-directory>`.
+The published `buddy-agent-checkin 0.1.3` contains the travel module but requires `buddy-agent-auth >=0.1.2`, which is not yet published. The current source requires check-in `0.1.4`; use matching local wheels before publication.
 
-The login device preallocation changes in this working tree are not yet published to PyPI: new accounts use a preallocated profile associated with the user ID after login; conflicting existing bindings are not overwritten, and legacy accounts retain their prior device identity.
+Trae account login uses a preallocated device profile associated with the user ID after login; conflicting bindings are not overwritten, and legacy accounts keep their existing device identity.
 
 Automatic check-in settings are independent per provider and off by default; background check-in requires the proxy process to remain running. The admin page and `/admin/api` are limited to loopback access. The `--login` and `--session-file` options remain available for WorkBuddy terminal login and import.
 
