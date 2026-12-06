@@ -272,6 +272,15 @@ class FailoverState:
                     state.setdefault('error_window_start', {}).pop(pair, None)
                     state.get('reasons',{}).pop(pair,None)
 
+    def clear_auth(self, root, provider, account):
+        pair = (provider, account)
+        with self.lock:
+            for (state_root, _), state in self.models.items():
+                if state_root == str(root) and state.get('reasons', {}).get(pair) == 'auth':
+                    state['failed'].pop(pair, None)
+                    state['counts'].pop(pair, None)
+                    state['reasons'].pop(pair, None)
+
     def available(self, root, model, initial, options, attempted=()):
         self.choose(root, model, initial, options)
         with self.lock:

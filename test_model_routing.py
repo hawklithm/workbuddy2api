@@ -1,6 +1,7 @@
 import asyncio
 import json
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -192,6 +193,43 @@ def test_assignment_exclusions_apply_to_existing_and_new_sessions(tmp_path):
         store.resolve('existing', 'm', [a, b], True, {('workbuddy','a'), ('trae','b')})
     store.set_assignment_excluded('m', 'workbuddy', 'a', False)
     assert store.resolve('existing', 'm', [a, b]) == a
+
+
+def test_expired_trae_session_switches_and_login_clears_auth_block(tmp_path, monkeypatch):
+    from fastapi.responses import JSONResponse
+    from codebuddy_proxy.session_routing import SessionRouting, session_key
+    from codebuddy_proxy.trae_credentials import TraeAccountUnavailable
+    import codebuddy_proxy.__main__ as proxy
+    import codebuddy_proxy.model_routing as routing
+    import codebuddy_proxy.trae_gateway as gateway
+    trae = {'provider':'trae','account_id':'t'}
+    work = {'provider':'workbuddy','account_id':'w'}
+    config = ModelRouting(tmp_path)
+    config.set_auto_assign('m', True)
+    config.set_auto_switch('m', True)
+    session = session_key({'session_id':'s'}, {})
+    store = SessionRouting(tmp_path)
+    assert store.resolve(session, 'm', [trae]) == trae
+    manager = SimpleNamespace(store=SimpleNamespace(root=tmp_path, get_client=lambda value: value),
+                              trae_accounts=SimpleNamespace(lock=threading.RLock(), _records=lambda: [{'id':'t'}]))
+    async def candidates(*args, **kwargs): return {'m':[trae, work]}, 0
+    async def wb(*args, **kwargs): return JSONResponse({'selected':'workbuddy'})
+    def expired(*args): raise TraeAccountUnavailable('expired')
+    monkeypatch.setattr(routing, 'list_candidates', candidates)
+    monkeypatch.setattr(proxy, 'forward_chat', wb)
+    monkeypatch.setattr(gateway, 'load_account', expired)
+    async def run():
+        token = proxy._request_state.set(SimpleNamespace(account_runtime=manager, inbound_headers={}, write_log=lambda *a, **k: None))
+        try:
+            response = await proxy.route_model_chat({'model':'m','session_id':'s','messages':[]}, 'openai')
+            assert json.loads(response.body)['selected'] == 'workbuddy'
+        finally:
+            proxy._request_state.reset(token)
+    asyncio.run(run())
+    blocked = next(row for row in store.model_status('m')[0] if row['provider'] == 'trae')
+    assert blocked['reason'] == 'auth' and blocked['blocked_until'] > time.time() + 29 * 86400
+    assert store.clear_auth('trae', 't') == 1
+    assert store.resolve(session, 'm', [trae, work]) == work
 
 
 def test_excluded_bound_account_is_not_reused_during_catalog_failure(tmp_path):

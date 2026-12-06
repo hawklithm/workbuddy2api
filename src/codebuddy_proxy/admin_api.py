@@ -383,6 +383,41 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
             raise HTTPException(status_code=503, detail="管理页面暂不可用") from None
         return HTMLResponse(html)
 
+    @router.get('/admin/api/account-notes')
+    async def account_notes():
+        from codebuddy_proxy.account_notes import AccountNotes
+        return {'notes': await asyncio.to_thread(AccountNotes(get_manager().store.root).list)}
+
+    @router.put('/admin/api/account-notes')
+    async def save_account_note(request: Request):
+        from codebuddy_proxy.account_notes import AccountNotes
+        from codebuddy_proxy.model_routing import get_loomy_accounts, get_dumate_accounts, get_codearts_accounts, get_qoder_accounts
+        _require_write_header(request)
+        payload = await _read_json_object(request, _MAX_SETTINGS_BODY)
+        if set(payload) != {'provider', 'account_id', 'note'}:
+            raise HTTPException(400, '请求参数无效')
+        provider, account_id, note = payload['provider'], payload['account_id'], payload['note']
+        if (provider not in ('workbuddy', 'trae', 'loomy', 'qoder-cn', 'qoder-global', 'dumate', 'codearts')
+                or not isinstance(account_id, str) or not account_id or len(account_id) > 256
+                or not isinstance(note, str) or len(note) > 120 or any(ord(c) < 32 or ord(c) == 127 for c in note)):
+            raise HTTPException(400, '备注须为不超过 120 个字符的单行文字')
+        manager = get_manager()
+        if provider == 'workbuddy':
+            records = manager.store.list_accounts()
+        elif provider == 'trae':
+            records = trae_manager().snapshot()['accounts']
+        else:
+            accounts = (get_loomy_accounts(manager) if provider == 'loomy' else
+                        get_dumate_accounts(manager) if provider == 'dumate' else
+                        get_codearts_accounts(manager) if provider == 'codearts' else
+                        get_qoder_accounts(manager, 'global' if provider == 'qoder-global' else 'cn', create=False))
+            records = (await accounts.snapshot())['accounts'] if accounts is not None else []
+        if not any(item.get('id') == account_id for item in records):
+            raise HTTPException(404, '未找到供应商账号')
+        note = note.strip()
+        await asyncio.to_thread(AccountNotes(manager.store.root).set, provider, account_id, note)
+        return {'provider': provider, 'account_id': account_id, 'note': note}
+
     @router.get('/admin/api/provider-error-policies')
     async def get_provider_policies():
         import copy
@@ -1139,7 +1174,8 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
         expires_at = value.get('expires_at')
         if not isinstance(expires_at, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})', expires_at):
             expires_at = None
-        return {'source': source, 'status': status, 'expires_at': expires_at}
+        reason = value.get('reason') if value.get('reason') in ('rejected', 'unconfirmed', 'connection_retry') else None
+        return {'source': source, 'status': status, 'expires_at': expires_at, 'reason': reason}
 
     @router.get('/admin/api/codearts/accounts')
     async def codearts_list():
@@ -1157,7 +1193,7 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
     async def codearts_profiles():
         try:
             data = await codearts_manager().list_desktop_profiles()
-            return {'profiles': [{k: p[k] for k in ('profile_id', 'nickname', 'usable', 'linked') if k in p}
+            return {'profiles': [{k: p[k] for k in ('profile_id', 'nickname', 'usable', 'linked', 'linked_account_id') if k in p}
                                  for p in data['profiles']]}
         except Exception as exc:
             _raise_manager_error(exc)

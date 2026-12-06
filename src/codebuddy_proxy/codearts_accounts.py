@@ -132,8 +132,11 @@ class CodeArtsAccounts:
         self.checkin_lock = asyncio.Lock()
         self.runtime_path = self.root / 'codearts' / 'runtime.json'
         self.task = None
+        self.renewal_task = None
         self.logger = None
         self._next_check = {}
+        self._renew_schedule = {}
+        self._renew_retry = {}
         self.login_jobs = {}
 
     def _runtime(self):
@@ -200,10 +203,13 @@ class CodeArtsAccounts:
             result['expires_at'] = expiry.isoformat()
             if source == 'oauth' and session.get('refresh_pending'):
                 result['status'] = 'reauthorize'
+                result['reason'] = 'rejected' if session.get('refresh_error') == 'rejected' else 'unconfirmed'
             elif expiry.timestamp() <= time.time():
                 result['status'] = 'renewal_due' if source == 'oauth' else 'expired'
             else:
                 result['status'] = 'valid'
+            if source == 'oauth' and not session.get('refresh_pending') and time.monotonic() < self._renew_retry.get(account['id'], 0):
+                result['reason'] = 'connection_retry'
         except (AccountManagerError, OSError, ValueError, TypeError, KeyError, OverflowError):
             pass
         return result
@@ -229,9 +235,10 @@ class CodeArtsAccounts:
                 usable = True
             except AccountManagerError:
                 usable = False
-            linked = any(a['identity'] == identity for a in self._load()['accounts'])
+            linked_account = next((a for a in self._load()['accounts'] if a['identity'] == identity), None)
             return {'profiles': [{'profile_id': identity, 'nickname': str(account.get('label') or 'CodeArts')[:100],
-                                  'usable': usable, 'linked': linked}]}
+                                  'usable': usable, 'linked': linked_account is not None,
+                                  'linked_account_id': linked_account['id'] if linked_account else None}]}
 
     async def import_desktop(self, profile_id, account_id=None):
         async with self.lock:
@@ -297,23 +304,28 @@ class CodeArtsAccounts:
             await flow.finish('cancelled', '登录已取消')
         return flow.snapshot()
 
-    async def _oauth_credentials(self, account):
+    async def _oauth_credentials(self, account, force=False, expected_expiry=None):
         from codebuddy_proxy.codearts_oauth import SecretStore, exchange
         store = SecretStore(self.root)
         # SQLite's exclusive writer lock serializes token rotation across proxy processes.
         with _oauth_storage_lock(self.root):
             session = store.read(account['identity'])
             if session.get('refresh_pending'):
-                self._log_auth('renewal_unconfirmed', account['id'])
-                raise AccountManagerError('CodeArts 续期结果未确认，请重新登录', status_code=409)
+                rejected = session.get('refresh_error') == 'rejected'
+                self._log_auth('renewal_rejected' if rejected else 'renewal_unconfirmed', account['id'])
+                raise AccountManagerError('CodeArts 刷新令牌已被授权服务拒绝，请重新登录' if rejected else 'CodeArts 续期结果未确认，请重新登录', status_code=409)
             if _identity(session) != account['identity']:
                 raise AccountManagerError('CodeArts 登录账号身份不一致，请重新登录', status_code=409)
+            if force and expected_expiry != session.get('expires_at'):
+                force = False
+                self._renew_schedule.pop(account['id'], None)
+                self._log_auth('renewal_already_updated', account['id'])
             try:
                 expiry = datetime.fromisoformat(session['expires_at'].replace('Z', '+00:00')).timestamp()
             except (KeyError, ValueError, TypeError, OverflowError):
                 raise AccountManagerError('CodeArts 凭据有效期无效，请重新登录', status_code=409) from None
-            if expiry <= time.time() + 60:
-                self._log_auth('renewal_started', account['id'])
+            if (force or expiry <= time.time() + 60) and time.monotonic() >= self._renew_retry.get(account['id'], 0):
+                self._log_auth('renewal_started', account['id'], trigger='background' if force else 'request')
                 session['refresh_pending'] = True
                 store.write(account['identity'], session)
                 try:
@@ -321,10 +333,28 @@ class CodeArtsAccounts:
                     refreshed.update(domainId=session['domainId'], account=session['account'])
                     store.write(account['identity'], refreshed)
                 except BaseException as exc:
-                    self._log_auth('renewal_failed', account['id'], error_type=type(exc).__name__, upstream_status=getattr(exc, 'upstream_status', None), upstream_code=getattr(exc, 'upstream_code', None))
-                    raise
+                    retryable = getattr(exc, 'safe_to_retry', False) is True
+                    rejected = (getattr(exc, 'upstream_status', None) in (400, 401, 403)
+                                and getattr(exc, 'upstream_code', None) in ('invalid_grant', 'STS5.1806'))
+                    if retryable:
+                        session.pop('refresh_pending', None)
+                        store.write(account['identity'], session)
+                        self._renew_retry[account['id']] = time.monotonic() + 60
+                    elif rejected:
+                        session['refresh_error'] = 'rejected'
+                        store.write(account['identity'], session)
+                    self._log_auth('renewal_failed', account['id'], error_type=type(exc).__name__, upstream_status=getattr(exc, 'upstream_status', None), upstream_code=getattr(exc, 'upstream_code', None), retryable=retryable, result_uncertain=not (retryable or rejected), rejected=rejected)
+                    if not retryable or expiry <= time.time():
+                        raise
+                    self._log_auth('renewal_retry_scheduled', account['id'], retry_seconds=60)
+                    _validated_session(session)
+                    return {k: session[k] for k in ('accessKey', 'secretKey', 'securitytoken', 'domainId', 'expires_at')} | {'domain_id': session['domainId']}
                 self._log_auth('renewal_succeeded', account['id'])
+                self._renew_retry.pop(account['id'], None)
+                self._renew_schedule.pop(account['id'], None)
                 session = refreshed
+            elif expiry <= time.time():
+                raise AccountManagerError('CodeArts 凭据已过期，正在等待安全重试续期', status_code=503)
             _validated_session(session)
             return {k: session[k] for k in ('accessKey', 'secretKey', 'securitytoken', 'domainId', 'expires_at')} | {'domain_id': session['domainId']}
 
@@ -478,6 +508,51 @@ class CodeArtsAccounts:
     async def start(self):
         if self.task is None:
             self.task = asyncio.create_task(self._loop())
+        if self.renewal_task is None:
+            self.renewal_task = asyncio.create_task(self._renewal_loop())
+
+    async def run_renewals(self):
+        from codebuddy_proxy.codearts_oauth import SecretStore
+        async with self.lock:
+            accounts = [a for a in self._load()['accounts'] if a.get('source') == 'oauth']
+        active_ids = {a['id'] for a in accounts}
+        self._renew_schedule = {k: v for k, v in self._renew_schedule.items() if k in active_ids}
+        self._renew_retry = {k: v for k, v in self._renew_retry.items() if k in active_ids}
+        for account in accounts:
+            try:
+                async with self.lock:
+                    current = next((a for a in self._load()['accounts'] if a['id'] == account['id'] and a.get('source') == 'oauth' and a['identity'] == account['identity']), None)
+                    if not current:
+                        continue
+                    session = SecretStore(self.root).read(current['identity'])
+                    if session.get('refresh_pending'):
+                        continue
+                    expiry_text = session['expires_at']
+                    expiry = datetime.fromisoformat(expiry_text.replace('Z', '+00:00')).timestamp()
+                    scheduled = self._renew_schedule.get(current['id'])
+                    if not scheduled or scheduled[0] != expiry_text:
+                        remaining = expiry - time.time()
+                        delay = max(0, min(max(1800, min(7200, remaining / 2)), remaining - 60))
+                        scheduled = (expiry_text, time.monotonic() + delay)
+                        self._renew_schedule[current['id']] = scheduled
+                        self._log_auth('renewal_scheduled', current['id'], delay_seconds=round(delay), expires_at=expiry_text)
+                    if time.monotonic() >= max(scheduled[1], self._renew_retry.get(current['id'], 0)):
+                        await self._oauth_credentials(current, force=True, expected_expiry=expiry_text)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self._renew_retry[account['id']] = time.monotonic() + 60
+                self._log_auth('renewal_scheduler_error', account['id'], error_type=type(exc).__name__, retry_seconds=60)
+
+    async def _renewal_loop(self):
+        while True:
+            try:
+                await self.run_renewals()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self._log_auth('renewal_scheduler_error', None, error_type=type(exc).__name__, retry_seconds=60)
+            await asyncio.sleep(60)
 
     async def _loop(self):
         while True:
@@ -497,6 +572,13 @@ class CodeArtsAccounts:
         for flow in self.login_jobs.values():
             await flow.finish('cancelled', '服务已关闭')
         self.login_jobs.clear()
+        if self.renewal_task is not None:
+            self.renewal_task.cancel()
+            try:
+                await self.renewal_task
+            except asyncio.CancelledError:
+                pass
+            self.renewal_task = None
         if self.task is not None:
             self.task.cancel()
             try:

@@ -1580,6 +1580,8 @@ async def _route_model_chat(body, protocol, original=None):
                     record_outcome('error' if outcome == 'temporary' else outcome)
                 raise
             response = JSONResponse({'error': detail}, status_code=exc.status_code, headers=exc.headers)
+            if getattr(exc, 'trae_local_auth', False):
+                response.trae_local_auth = True
             if normalized_failure is not None:
                 response.provider_failure = normalized_failure
         finally:
@@ -1624,6 +1626,8 @@ async def _route_model_chat(body, protocol, original=None):
             from codebuddy_proxy.model_failover import cooldown_details
             cooldown_info = ({'cooldown_seconds':response.policy_cooldown,'cooldown_source':'provider_policy'}
                              if hasattr(response,'policy_cooldown') else cooldown_details(response, error, outcome))
+            if outcome == 'auth' and getattr(response, 'trae_local_auth', False):
+                cooldown_info = {'cooldown_seconds': 30 * 86400, 'cooldown_source': 'trae_local_auth'}
             attempt_trace.emit('model_route_retry_decision', outcome=outcome,
                                http_status=response.status_code, **error_fields(error), **cooldown_info)
             record_outcome(outcome, cooldown_info['cooldown_seconds'])

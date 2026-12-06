@@ -143,7 +143,7 @@ def test_active_trae_account_persists_and_explicit_selection_wins(manager, tmp_p
     class FakeAuth:
         def __init__(self, creds_file):
             uid = json.loads(creds_file.read_text(encoding='utf-8'))['auth']['userId']
-            self.creds = SimpleNamespace(user_id=uid)
+            self.creds = SimpleNamespace(user_id=uid, expired_at='2099-01-01T00:00:00Z', token_release_at='')
             self.device = SimpleNamespace(device_id='device', machine_id='machine')
             self.http = SimpleNamespace(close=lambda: None)
         def load(self): pass
@@ -182,7 +182,7 @@ def test_trae_credits_are_for_requested_account(manager, monkeypatch):
         assert selected_manager is manager and selected_id == account_id
         return {'remaining': 10, 'packages': []}
     monkeypatch.setattr(credits, 'trae_credits', fake_credits)
-    owner = SimpleNamespace(_lock=threading.RLock(), trae_accounts=manager)
+    owner = SimpleNamespace(_lock=threading.RLock(), trae_accounts=manager, store=SimpleNamespace(root=manager.root.parent))
     app = FastAPI()
     app.include_router(create_admin_router(lambda: owner))
     with TestClient(app, base_url='http://localhost', client=('127.0.0.1', 1234)) as client:

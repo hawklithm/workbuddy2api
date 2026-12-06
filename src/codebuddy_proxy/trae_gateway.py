@@ -140,19 +140,26 @@ def headers(jwt, device_id, machine_id):
 def load_account(accounts, requested):
     from buddy_agent_auth.providers.trae.auth import TraeAuth
     from codebuddy_proxy.trae_accounts import selected_record
+    from codebuddy_proxy.trae_credentials import renew_owned_account, TraeAccountUnavailable, access_refresh_due
     with accounts.lock:
-        record = selected_record(accounts, requested)
+        try:
+            record = selected_record(accounts, requested)
+        except ValueError:
+            if requested:
+                raise TraeAccountUnavailable('Trae account no longer available') from None
+            raise
         path = accounts._path(record["id"]) / "credentials.json"
         auth = TraeAuth(creds_file=path)
         try:
-            auth.load()
+            try:
+                auth.load()
+            except (ValueError, FileNotFoundError):
+                raise TraeAccountUnavailable('Trae account credentials invalid') from None
             if auth.creds.user_id != record["uid"]:
-                raise ValueError("Trae account identity mismatch")
-            if not auth.token_valid() and auth.cloudide_token_expired():
-                raise ValueError("Trae account expired; log in again")
-            token = auth.get_jwt()
+                raise TraeAccountUnavailable("Trae account identity mismatch")
+            token = auth.get_jwt() if auth.token_valid() and not access_refresh_due(auth) else renew_owned_account(accounts, record, auth)
             if not token or not auth.device.device_id or not auth.device.machine_id:
-                raise ValueError("Trae account credentials or device identity missing")
+                raise TraeAccountUnavailable("Trae account credentials or device identity missing")
             return record["uid"], token, auth.device.device_id, auth.device.machine_id
         finally:
             auth.http.close()
@@ -301,6 +308,7 @@ async def trae_chat(request: Request):
 
 
 async def forward_trae(body, accounts, account_id=None):
+    from codebuddy_proxy.trae_credentials import TraeAccountUnavailable
     try:
         # Validate before any account/network operation.
         prepare_body(body, "validation", "validation", "validation")
@@ -311,6 +319,10 @@ async def forward_trae(body, accounts, account_id=None):
             raise HTTPException(503, "Trae account management unavailable")
         uid, token, device, machine = await asyncio.to_thread(load_account, accounts, account_id)
         upstream = prepare_body(body, uid, device, machine)
+    except TraeAccountUnavailable:
+        error = HTTPException(401, "Trae account authentication unavailable; renew or sign in again")
+        error.trae_local_auth = True
+        raise error from None
     except ValueError:
         raise HTTPException(400, "Set a current Trae account or select one with X-Trae-Account-Id; ensure it is logged in") from None
     except HTTPException:

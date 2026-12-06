@@ -166,6 +166,10 @@ async def exchange(code, verifier, private, port, refresh_token=None):
         if expires.tzinfo is None or expires.timestamp() <= time.time():
             raise ValueError()
         return result
+    except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
+        error = AccountManagerError('无法连接 CodeArts 授权服务，将稍后重试', status_code=502)
+        error.safe_to_retry = True
+        raise error from None
     except httpx.HTTPStatusError as exc:
         code = None
         try:
@@ -229,7 +233,7 @@ class LoginFlow:
     def _log(self, event, **fields):
         if self.logger:
             try:
-                self.logger(event, **fields)
+                self.logger(event, job_id=self.id, **fields)
             except Exception:
                 pass
 
@@ -241,7 +245,8 @@ class LoginFlow:
              'ticket_id':secrets.token_hex(32),'plugin-name':'snap_AIIDE','plugin-version':'26.11.300'}
         self.authorization_url = PORTAL + '/authorize?' + urlencode(q)
         self.watchdog = asyncio.create_task(self._expire())
-        self._log('codearts_login', stage='started')
+        self._log('codearts_login', stage='started', listen_host='127.0.0.1', listen_port=self.port,
+                  authorization_port=int(q['port']), timeout_seconds=300)
 
     async def _expire(self):
         await asyncio.sleep(300)
@@ -250,6 +255,7 @@ class LoginFlow:
 
     async def _handle(self, reader, writer):
         response = b'HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
+        reason = 'malformed_request'
         try:
             raw = await asyncio.wait_for(reader.readuntil(b'\r\n\r\n'), 5)
             lines = raw.decode('iso-8859-1').split('\r\n')
@@ -260,29 +266,36 @@ class LoginFlow:
             if (method != 'GET' or version not in ('HTTP/1.1','HTTP/1.0') or uri.scheme or uri.netloc
                     or uri.path != CALLBACK or hosts != [f'127.0.0.1:{self.port}']
                     or self.status != 'pending' or self.accepted):
+                reason = ('invalid_method' if method != 'GET' else 'invalid_target' if uri.scheme or uri.netloc or uri.path != CALLBACK
+                          else 'host_mismatch' if hosts != [f'127.0.0.1:{self.port}'] else 'inactive_or_duplicate')
                 raise ValueError()
             query = parse_qs(uri.query, keep_blank_values=True)
             # The portal supplies its own state; it does not echo a client state.
             # Bind the code to this flow through the PKCE verifier at the token endpoint.
             if 'state' in query and (len(query['state']) != 1 or len(query['state'][0]) > 1024):
+                reason = 'invalid_state'
                 raise ValueError()
             if query.get('secret') and query.get('redirect'):
                 dest = query['redirect'][0]
                 parsed = urlsplit(dest)
                 host = (parsed.hostname or '').lower()
                 if parsed.scheme != 'https' or parsed.username or parsed.password or parsed.port not in (None, 443) or not any(host == d or host.endswith('.'+d) for d in ('huaweicloud.com','huaweicloud.cn','huawei.com','myhuaweicloud.com','myhuaweicloud.cn')):
+                    reason = 'invalid_redirect'
                     raise ValueError()
                 if any(c in dest for c in '\r\n'):
                     raise ValueError()
                 response = ('HTTP/1.1 307 Temporary Redirect\r\nLocation: '+dest+'\r\nContent-Length: 0\r\nConnection: close\r\n\r\n').encode('ascii')
+                self._log('codearts_login', stage='callback_redirect', listen_port=self.port)
             elif len(query.get('code', [])) == 1 and query['code'][0] and len(query['code'][0]) <= 4096:
                 self.accepted = True
-                self._log('codearts_login', stage='callback_received')
+                self._log('codearts_login', stage='callback_received', listen_port=self.port)
                 self.task = asyncio.create_task(self._exchange(query['code'][0]))
                 body = '授权已收到，请返回代理管理页查看登录状态。'.encode()
                 response = b'HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: '+str(len(body)).encode()+b'\r\nConnection: close\r\n\r\n'+body
+            else:
+                self._log('codearts_login', stage='callback_rejected', listen_port=self.port, reason='missing_code_or_redirect')
         except (ValueError, UnicodeError, asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError) as exc:
-            self._log('codearts_login', stage='callback_rejected', error_type=type(exc).__name__)
+            self._log('codearts_login', stage='callback_rejected', listen_port=self.port, reason=reason, error_type=type(exc).__name__)
         finally:
             writer.write(response)
             try:
@@ -314,7 +327,9 @@ class LoginFlow:
         if self.status != 'pending':
             return
         self.status, self.message = status, message
-        self._log('codearts_login', stage='finished', outcome=status)
+        self._log('codearts_login', stage='finished', outcome=status, listen_port=self.port,
+                  elapsed_seconds=round(time.monotonic() - self.started, 1), callback_received=self.accepted,
+                  reason='timeout' if message == '登录已超时，请重新发起' else status)
         if self.server:
             self.server.close()
             await self.server.wait_closed()

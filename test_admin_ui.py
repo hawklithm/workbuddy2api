@@ -1947,6 +1947,36 @@ async function verifyDumateDesktopImport() {
   assert.equal(elements['dumate-login'].hidden, true);
 }
 
+async function verifyCodeArtsLinkedProfileAndRefresh() {
+  const elements=makePageElements(), document=makeDocument(elements), {window}=makeWindow(makeTimers());
+  let status='expired';
+  async function fetch(url) {
+    if (url.endsWith('/accounts')) return jsonResponse(snapshotFixture([]));
+    if (url.endsWith('/settings')) return jsonResponse(settingsFixture());
+    return jsonResponse({});
+  }
+  fetch.codearts = async url => {
+    if (url.endsWith('/desktop-profiles')) return jsonResponse({profiles:[{profile_id:'p1',nickname:'hawky',usable:true,linked:true,linked_account_id:'a1'}]});
+    if (url.endsWith('/codearts/accounts')) return jsonResponse({accounts:[{id:'a1',nickname:'hawky',auth:{source:'desktop',status,expires_at:'2026-12-06T04:04:20Z'}}],settings:{auto_checkin_enabled:false}});
+    return jsonResponse({});
+  };
+  startPage(document,window,fetch); await flushMany();
+  let nodes=()=>walk(elements['codearts-list']);
+  assert.ok(nodes().some(node=>node.textContent.includes('已过期')));
+  status='valid'; await document.dispatch('visibilitychange'); await flushMany();
+  assert.ok(nodes().some(node=>node.textContent.includes('有效')));
+  await elements['codearts-add'].dispatch('click'); await flushMany();
+  assert.equal(elements['codearts-profile'].options.length,1);
+  assert.equal(elements['codearts-profile'].options[0].disabled,true);
+  assert.ok(elements['codearts-status'].textContent.includes('已关联'));
+  await elements['codearts-close'].dispatch('click');
+  await nodes().find(node=>node.tagName==='BUTTON' && node.textContent==='重新登录').dispatch('click');
+  await flushMany();
+  assert.equal(elements['codearts-profile'].options.length,1);
+  assert.equal(elements['codearts-profile'].options[0].disabled,false);
+  assert.ok(elements['codearts-profile'].options[0].textContent.includes('hawky'));
+}
+
 async function verifyCodeArtsDesktopImport() {
   const elements = makePageElements(), document = makeDocument(elements), {window} = makeWindow(makeTimers());
   let active = false, autoEnabled = false; const writes = [];
@@ -2167,7 +2197,38 @@ async function verifyCatTravelControls() {
   assert.match(walk(findAccountCard(elements, 'existing')).map(node => node.textContent).join(' '), /已派出/);
 }
 
+async function verifyAccountNotes() {
+  const elements = makePageElements(), document = makeDocument(elements), {window} = makeWindow(makeTimers());
+  const saves = [];
+  window.prompt = () => '<operator note>';
+  async function fetch(url, options = {}) {
+    if (url.endsWith('/account-notes')) {
+      if (options.method === 'PUT') {
+        const body = JSON.parse(options.body); saves.push(body);
+        assert.equal(options.headers.get('X-Account-Manager'), '1');
+        return jsonResponse(body);
+      }
+      return jsonResponse({notes:[{provider:'workbuddy',account_id:'existing',note:'previous'}]});
+    }
+    if (url.endsWith('/accounts')) return jsonResponse(snapshotFixture());
+    if (url.endsWith('/settings')) return jsonResponse(settingsFixture());
+    if (url.endsWith('/model-routing')) return jsonResponse({models:{},routes:{}});
+    return jsonResponse({});
+  }
+  startPage(document, window, fetch);
+  await flush(); await flush(); await flush();
+  const nodes = walk(elements['account-list']);
+  const value = nodes.find(node => node.className === 'account-note-value');
+  const edit = nodes.find(node => node.tagName === 'BUTTON' && node.textContent === '编辑备注');
+  assert.ok(value && edit);
+  assert.ok(value.textContent.includes('previous'));
+  await edit.dispatch('click');
+  assert.deepEqual(saves[0], {provider:'workbuddy',account_id:'existing',note:'<operator note>'});
+  assert.ok(value.textContent.includes('<operator note>'));
+}
+
 (async () => {
+  await verifyAccountNotes();
   await verifyOverviewPolling();
   await verifyRecentOverviewRows();
   await verifyAllHistorySources();
@@ -2180,6 +2241,7 @@ async function verifyCatTravelControls() {
   await verifyLoomyLoginDialog();
   await verifyDumateDesktopImport();
   await verifyCodeArtsDesktopImport();
+  await verifyCodeArtsLinkedProfileAndRefresh();
   await verifyLoomyStatusFeedback();
   await verifyQoderGlobalControls();
   await verifyQoderProviderControls();

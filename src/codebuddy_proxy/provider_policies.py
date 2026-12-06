@@ -393,6 +393,8 @@ class PolicyRunner:
                 try:
                     response = await send()
                 except HTTPException as exc:
+                    if getattr(exc, 'trae_local_auth', False):
+                        raise
                     failure = Failure.from_exception(exc)
                     if self.match(target['provider'],failure) is None:
                         if failure.status == 429 and confirmed_kind(target['provider'], failure) is None:

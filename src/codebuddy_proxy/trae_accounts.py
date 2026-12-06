@@ -1,5 +1,7 @@
 """Host-side Trae account selection layered on DailyCheckin coordination."""
+import asyncio
 import json
+import logging
 from buddy_agent_auth.providers.codebuddy.account_store import _atomic_json
 from buddy_agent_auth.providers.codebuddy.login_jobs import AccountManagerError
 from daily_checkin.trae_accounts import TraeAccounts as _TraeAccounts
@@ -21,6 +23,55 @@ def selected_record(accounts, requested=None):
 
 class TraeAccounts(_TraeAccounts):
     """Keep proxy account selection independent of login and check-in state."""
+
+    def _login_committed(self, account_id):
+        super()._login_committed(account_id)
+        try:
+            (self._path(account_id) / 'refresh-pending.json').unlink(missing_ok=True)
+            from codebuddy_proxy.trae_credentials import clear_auth_state
+            clear_auth_state(self, account_id)
+        except Exception as exc:
+            logging.getLogger(__name__).warning('Trae login recovery failed: account_id=%s error_type=%s', account_id, type(exc).__name__)
+
+    async def start(self):
+        await super().start()
+        if getattr(self, '_renewal_task', None) is None:
+            self._renewal_task = asyncio.create_task(self._renewal_loop())
+
+    def _renew_accounts(self):
+        from codebuddy_proxy.trae_gateway import load_account
+        from codebuddy_proxy.trae_credentials import TraeAccountUnavailable
+        with self.lock:
+            records = self._records()
+        for record in records:
+            try:
+                load_account(self, record['id'])
+            except TraeAccountUnavailable as exc:
+                logging.getLogger(__name__).warning('Trae account unavailable: account_id=%s reason=%s', record['id'], str(exc))
+                continue
+            except Exception as exc:
+                logging.getLogger(__name__).warning('Trae renewal check failed: account_id=%s error_type=%s', record['id'], type(exc).__name__)
+
+    async def _renewal_loop(self):
+        while True:
+            try:
+                await asyncio.to_thread(self._renew_accounts)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logging.getLogger(__name__).warning('Trae renewal scheduler failed: error_type=%s', type(exc).__name__)
+            await asyncio.sleep(300)
+
+    async def close(self):
+        task = getattr(self, '_renewal_task', None)
+        if task is not None:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            self._renewal_task = None
+        await super().close()
 
     def start_login(self, account_id=None):
         with self.lock:

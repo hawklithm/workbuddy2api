@@ -188,6 +188,16 @@ class SessionRouting:
         finally:
             db.close()
 
+    def clear_auth(self, provider, account):
+        if not self.path.exists():
+            return 0
+        db = self.connect()
+        try:
+            return db.execute('DELETE FROM availability WHERE provider=? AND account=? AND reason=?',
+                              (provider, account, 'auth')).rowcount
+        finally:
+            db.close()
+
     def clear_bindings(self, model):
         db = self.connect()
         try:
