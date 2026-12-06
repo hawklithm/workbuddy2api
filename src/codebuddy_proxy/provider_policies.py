@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
 import json
 import math
+import random
 from pathlib import Path
 import re
 import time
@@ -40,7 +41,7 @@ def validate_rules(rules):
         if not isinstance(rid, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', rid) or rid in ids:
             raise PolicyError('规则 ID 无效或重复')
         ids.add(rid)
-        if rule['provider'] not in ('workbuddy','trae','loomy','qoder-cn','qoder-global') or rule['kind'] not in KINDS or rule['on_exhausted'] not in ('return_error','switch'):
+        if rule['provider'] not in ('workbuddy','trae','loomy','qoder-cn','qoder-global','dumate','codearts') or rule['kind'] not in KINDS or rule['on_exhausted'] not in ('return_error','switch'):
             raise PolicyError('供应商、业务类型或处理动作无效')
         if type(rule['enabled']) is not bool or type(rule['check_balance']) is not bool:
             raise PolicyError('策略开关必须是布尔值')
@@ -172,7 +173,11 @@ class Failure:
 
 def confirmed_kind(provider, failure):
     kind, text = (failure.error_type or '').lower(), failure.message.lower()
-    if failure.status == 401 or (provider == 'workbuddy' and failure.code == '11140') or kind == 'authentication_error':
+    if provider == 'workbuddy' and failure.code == '11140':
+        return 'restricted'
+    if provider == 'workbuddy' and failure.code == '6004':
+        return 'quota_window'
+    if failure.status == 401 or kind == 'authentication_error':
         return 'auth'
     if ((provider == 'trae' and failure.code == '4008') or (provider == 'workbuddy' and failure.code == '14018') or kind == 'insufficient_quota'
             or any(word in text for word in ('余额不足','积分不足','额度耗尽','额度已用完','额度已用尽','usage quota exhausted','credits exhausted','insufficient balance'))):
@@ -198,9 +203,23 @@ class PolicyRuntime:
         self.clock = clock
         self.gates = {}
         self.balances = {}
+        self.recent_limits = {}
 
     def key(self, root, revision, target, model):
         return (id(asyncio.get_running_loop()),str(root),revision,target['provider'],target['account_id'],model)
+
+    def note_limit(self, key):
+        now = self.clock()
+        recent = [stamp for stamp in self.recent_limits.get(key, ()) if stamp > now - 60]
+        recent.append(now)
+        self.recent_limits[key] = recent[-10:]
+        if len(self.recent_limits) > 2000:
+            self.recent_limits = {k: v for k, v in self.recent_limits.items() if v and v[-1] > now - 60}
+
+    def recent_limit_count(self, root, revision, target, model):
+        key = self.key(root, revision, target, model)
+        now = self.clock()
+        return sum(stamp > now - 60 for stamp in self.recent_limits.get(key, ()))
 
     def block(self, key, failure, delay, rule, exhausted=False):
         self.gates[key] = {'until':self.clock()+delay,'failure':failure,'rule':rule,'probe':False,'exhausted':exhausted}
@@ -215,6 +234,7 @@ class PolicyRuntime:
         if gate['probe'] or delay > 0:
             response = gate['failure'].response(max(1,delay))
             response.policy_rule = gate['rule']
+            response.policy_gate_reason = 'probe_in_progress' if gate['probe'] else 'backoff'
             response.policy_can_switch = gate['exhausted']
             response.policy_cooldown = max(1,delay)
             return response, None
@@ -232,6 +252,14 @@ class PolicyRuntime:
                  'blocked_until':wall+gate['until']-now,'failures':0,'reason':gate['rule']['kind'],
                  'rule_id':gate['rule']['id'],'probing':gate['probe']}
                 for key,gate in tuple(self.gates.items()) if key[:3]==(loop,str(root),revision)]
+
+    def clear_quota(self, root, revision, provider, account, model):
+        key = (id(asyncio.get_running_loop()), str(root), revision, provider, account, model)
+        gate = self.gates.get(key)
+        if gate is None or gate['rule']['kind'] != 'quota' or gate['probe']:
+            return False
+        del self.gates[key]
+        return True
 
     async def balance(self, key, fetch):
         now = self.clock()
@@ -260,6 +288,25 @@ runtime = PolicyRuntime()
 
 
 async def fetch_balance(manager, target):
+    from codebuddy_proxy.balance_cache import balance_cache
+    return await balance_cache.get(manager.store.root, target['provider'], target['account_id'],
+                                   lambda: _fetch_balance(manager, target))
+
+
+async def _fetch_balance(manager, target):
+    if target['provider'] == 'codearts':
+        from codebuddy_proxy.model_routing import get_codearts_accounts
+        from codebuddy_proxy.codearts_gateway import credits_for_account
+        accounts = get_codearts_accounts(manager)
+        if accounts is None:
+            raise ValueError('CodeArts balance is unavailable')
+        return await credits_for_account(accounts, target['account_id'])
+    if target['provider'] == 'dumate':
+        from codebuddy_proxy.model_routing import get_dumate_accounts
+        accounts = get_dumate_accounts(manager)
+        if accounts is None:
+            raise ValueError('DuMate balance is unavailable')
+        return await accounts.credits(target['account_id'])
     if target['provider'].startswith('qoder-'):
         from codebuddy_proxy.model_routing import get_qoder_accounts
         result = await get_qoder_accounts(manager, target['provider'][6:]).operate(target['account_id'], 'credits')
@@ -333,11 +380,12 @@ class PolicyRunner:
                 rule = blocked.policy_rule
                 switch = rule['on_exhausted']=='switch' and allow_switch and blocked.policy_can_switch
                 if switch:
-                    blocked.policy_switch_outcome = 'quota' if rule['kind'] in ('quota','quota_window') else 'auth' if rule['kind']=='auth' else 'temporary'
+                    blocked.policy_switch_outcome = rule['kind'] if rule['kind'] in ('quota','quota_window','auth') else 'temporary'
                 else:
                     blocked.policy_terminal = True
                 trace.emit('provider_policy_throttled',rule_id=rule['id'],business_kind=rule['kind'],policy_revision=self.document['revision'],
-                           retry_after=blocked.headers.get('retry-after'),action='switch' if switch else 'return_error')
+                           retry_after=blocked.headers.get('retry-after'),gate_reason=blocked.policy_gate_reason,
+                           action='switch' if switch else 'return_error')
                 return blocked
             call_trace = trace.bind(policy_retry=retries)
             token = current_trace.set(call_trace)
@@ -345,8 +393,12 @@ class PolicyRunner:
                 try:
                     response = await send()
                 except HTTPException as exc:
+                    if getattr(exc, 'trae_local_auth', False):
+                        raise
                     failure = Failure.from_exception(exc)
                     if self.match(target['provider'],failure) is None:
+                        if failure.status == 429 and confirmed_kind(target['provider'], failure) is None:
+                            self.runtime.note_limit(key)
                         raise
                     response = failure.response()
                 if isinstance(response,StreamingResponse) and any(rule['enabled'] and rule['provider']==target['provider'] for rule in self.document['rules']):
@@ -354,6 +406,8 @@ class PolicyRunner:
                     response = await preflight_stream(response,target['provider'],policy_matcher=self.match,only_policy=True)
                 failure = Failure.from_response(response)
                 rule = self.match(target['provider'],failure) if failure else None
+                if failure and failure.status == 429 and confirmed_kind(target['provider'], failure) is None:
+                    self.runtime.note_limit(key)
                 if rule is None:
                     if failure is None:
                         if lease is not None and self.runtime.gates.get(key) is lease:
@@ -368,12 +422,15 @@ class PolicyRunner:
                            check_balance=rule['check_balance'],retry_settings=rule['retry'],on_exhausted=rule['on_exhausted'])
                 settings = rule['retry']
                 hint = failure.delay_hint() if settings['respect_retry_after'] else None
-                delay = max(settings['interval_seconds'],hint or 0)
+                backoff = settings['interval_seconds'] * (2 ** retries) * random.uniform(1.0, 1.2)
+                delay = max(backoff, hint or 0)
                 self.runtime.block(key,failure,delay,rule)
                 lease = self.runtime.gates[key]
                 lease['probe'] = True
                 if rule['check_balance'] and not balance_checked:
-                    facts = await self.runtime.balance(key[:-1],lambda:self.balance_fetch(target))
+                    from codebuddy_proxy import traffic
+                    with traffic.meter.retry_wait(target['provider'], target['account_id'], model):
+                        facts = await self.runtime.balance(key[:-1],lambda:self.balance_fetch(target))
                     trace.emit('provider_policy_balance',rule_id=rule['id'],**facts)
                     balance_checked = True
                 if settings['enabled'] and retries < settings['max_retries'] and waited+delay <= settings['max_wait_seconds']:
@@ -381,10 +438,12 @@ class PolicyRunner:
                     lease['until'] = deadline
                     trace.emit('provider_policy_retry',rule_id=rule['id'],policy_revision=self.document['revision'],
                                retry=retries+1,max_retries=settings['max_retries'],delay_seconds=delay,
-                               delay_source='retry_after' if hint is not None and hint>=settings['interval_seconds'] else 'configured')
-                    await self.sleep(delay)
-                    while self.runtime.clock() < deadline:
-                        await self.sleep(max(.001,deadline-self.runtime.clock()))
+                               delay_source='retry_after' if hint is not None and hint>=backoff else 'backoff')
+                    from codebuddy_proxy import traffic
+                    with traffic.meter.retry_wait(target['provider'], target['account_id'], model):
+                        await self.sleep(delay)
+                        while self.runtime.clock() < deadline:
+                            await self.sleep(max(.001,deadline-self.runtime.clock()))
                     retries += 1
                     waited += delay
                     continue
@@ -401,7 +460,7 @@ class PolicyRunner:
                 self.runtime.block(key,failure,cooldown,rule,exhausted=True)
                 result = failure.response(cooldown)
                 if switch:
-                    result.policy_switch_outcome = 'quota' if rule['kind']=='quota_window' else rule['kind'] if rule['kind'] in ('quota','auth') else 'temporary'
+                    result.policy_switch_outcome = rule['kind'] if rule['kind'] in ('quota','quota_window','auth') else 'temporary'
                     result.policy_cooldown = cooldown
                 else:
                     result.policy_terminal = True
@@ -413,6 +472,8 @@ class PolicyRunner:
     def stream_outcome(self, error, target, model, trace, mark_unavailable, allow_switch):
         failure = Failure.build(200,error)
         rule = self.match(target['provider'],failure)
+        if failure.status == 429 and confirmed_kind(target['provider'], failure) is None:
+            self.runtime.note_limit(self.runtime.key(self.root,self.document['revision'],target,model))
         if rule is None:
             return None
         delay = max(10,failure.delay_hint() or 0)
@@ -423,5 +484,5 @@ class PolicyRunner:
         trace.emit('provider_policy_finished',rule_id=rule['id'],policy_revision=self.document['revision'],
                    business_kind=rule['kind'],action='stream_error_no_replay',retries=0,cooldown_seconds=delay)
         if rule['on_exhausted']=='switch' and allow_switch:
-            mark_unavailable('quota' if rule['kind'] in ('quota','quota_window') else 'auth' if rule['kind']=='auth' else 'temporary',delay)
+            mark_unavailable(rule['kind'] if rule['kind'] in ('quota','quota_window','auth') else 'temporary',delay)
         return 'policy_handled'

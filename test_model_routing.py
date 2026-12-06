@@ -1,6 +1,7 @@
 import asyncio
 import json
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -192,6 +193,43 @@ def test_assignment_exclusions_apply_to_existing_and_new_sessions(tmp_path):
         store.resolve('existing', 'm', [a, b], True, {('workbuddy','a'), ('trae','b')})
     store.set_assignment_excluded('m', 'workbuddy', 'a', False)
     assert store.resolve('existing', 'm', [a, b]) == a
+
+
+def test_expired_trae_session_switches_and_login_clears_auth_block(tmp_path, monkeypatch):
+    from fastapi.responses import JSONResponse
+    from codebuddy_proxy.session_routing import SessionRouting, session_key
+    from codebuddy_proxy.trae_credentials import TraeAccountUnavailable
+    import codebuddy_proxy.__main__ as proxy
+    import codebuddy_proxy.model_routing as routing
+    import codebuddy_proxy.trae_gateway as gateway
+    trae = {'provider':'trae','account_id':'t'}
+    work = {'provider':'workbuddy','account_id':'w'}
+    config = ModelRouting(tmp_path)
+    config.set_auto_assign('m', True)
+    config.set_auto_switch('m', True)
+    session = session_key({'session_id':'s'}, {})
+    store = SessionRouting(tmp_path)
+    assert store.resolve(session, 'm', [trae]) == trae
+    manager = SimpleNamespace(store=SimpleNamespace(root=tmp_path, get_client=lambda value: value),
+                              trae_accounts=SimpleNamespace(lock=threading.RLock(), _records=lambda: [{'id':'t'}]))
+    async def candidates(*args, **kwargs): return {'m':[trae, work]}, 0
+    async def wb(*args, **kwargs): return JSONResponse({'selected':'workbuddy'})
+    def expired(*args): raise TraeAccountUnavailable('expired')
+    monkeypatch.setattr(routing, 'list_candidates', candidates)
+    monkeypatch.setattr(proxy, 'forward_chat', wb)
+    monkeypatch.setattr(gateway, 'load_account', expired)
+    async def run():
+        token = proxy._request_state.set(SimpleNamespace(account_runtime=manager, inbound_headers={}, write_log=lambda *a, **k: None))
+        try:
+            response = await proxy.route_model_chat({'model':'m','session_id':'s','messages':[]}, 'openai')
+            assert json.loads(response.body)['selected'] == 'workbuddy'
+        finally:
+            proxy._request_state.reset(token)
+    asyncio.run(run())
+    blocked = next(row for row in store.model_status('m')[0] if row['provider'] == 'trae')
+    assert blocked['reason'] == 'auth' and blocked['blocked_until'] > time.time() + 29 * 86400
+    assert store.clear_auth('trae', 't') == 1
+    assert store.resolve(session, 'm', [trae, work]) == work
 
 
 def test_excluded_bound_account_is_not_reused_during_catalog_failure(tmp_path):
@@ -506,6 +544,12 @@ def test_admin_only_accepts_offered_account_model_pair(tmp_path, monkeypatch):
         assert client.put('/admin/api/model-routing/auto-assign', json={'model':'shared','enabled':True}).status_code == 403
         assert client.put('/admin/api/model-routing/auto-assign', headers=headers, json={'model':'shared','enabled':True}).json()['auto_assign'] == {'shared':True}
         assert client.get('/admin/api/model-routing').json()['auto_assign'] == {'shared':True}
+        free = {'scope':'trae', 'upstream':'native', 'enabled':True}
+        assert client.put('/admin/api/zero-balance-models', json=free).status_code == 403
+        assert client.put('/admin/api/zero-balance-models', headers=headers, json=free).json()['zero_balance_models'] == {'trae':['native']}
+        assert client.get('/admin/api/model-routing').json()['zero_balance_models'] == {'trae':['native']}
+        assert client.put('/admin/api/zero-balance-models', headers=headers, json={**free, 'enabled':'yes'}).status_code == 400
+        assert client.put('/admin/api/zero-balance-models', headers=headers, json={**free, 'enabled':False}).json()['zero_balance_models'] == {}
         payload = {'model':'shared', 'provider':'trae', 'account_id':'t', 'enabled':False}
         assert client.put('/admin/api/model-routing/assignment-account', json=payload).status_code == 403
         assert client.put('/admin/api/model-routing/assignment-account', headers=headers, json={**payload, 'account_id':'wrong'}).status_code == 409
@@ -620,7 +664,7 @@ def test_trae_routed_nonstream_converts_protocol(tmp_path, monkeypatch, protocol
     asyncio.run(run())
 
 
-def test_auto_assign_tries_all_candidates_for_explicit_rejections(tmp_path, monkeypatch):
+def test_auto_assign_limits_same_request_attempts_for_explicit_rejections(tmp_path, monkeypatch):
     from fastapi.responses import JSONResponse
     import codebuddy_proxy.__main__ as proxy
     import codebuddy_proxy.model_routing as routing
@@ -643,12 +687,14 @@ def test_auto_assign_tries_all_candidates_for_explicit_rejections(tmp_path, monk
         token = proxy._request_state.set(SimpleNamespace(account_runtime=manager, inbound_headers={}, write_log=lambda *a, **k: None))
         try:
             result = await proxy.route_model_chat({'model':'m', 'session_id':'session'}, 'openai')
-            assert json.loads(result.body)['selected'] == 'w6'
-            assert calls == [f'w{i}' for i in range(7)]
+            payload = json.loads(result.body)
+            assert payload['routing']['reason'] == 'attempt_budget'
+            assert payload['error']['code'] == '6004'
+            assert calls == [f'w{i}' for i in range(3)]
             calls.clear()
             result = await proxy.route_model_chat({'model':'m', 'session_id':'another'}, 'openai')
-            assert json.loads(result.body)['selected'] == 'w6'
-            assert calls == ['w6']
+            assert json.loads(result.body)['routing']['reason'] == 'attempt_budget'
+            assert calls == ['w3', 'w4', 'w5']
         finally:
             proxy._request_state.reset(token)
     asyncio.run(run())
@@ -662,8 +708,8 @@ def test_explicit_rejections_cooldown_expiry(tmp_path, monkeypatch):
     store = routing.SessionRouting(tmp_path)
     a = {'provider':'workbuddy', 'account_id':'a'}
     b = {'provider':'workbuddy', 'account_id':'b'}
-    assert error_outcome({'code':6004, 'message':'rate limit'}, 'workbuddy') == 'quota'
-    assert error_outcome({'code':11140, 'message':'request illegal'}, 'workbuddy') == 'auth'
+    assert error_outcome({'code':6004, 'message':'rate limit'}, 'workbuddy') == 'quota_window'
+    assert error_outcome({'code':11140, 'message':'request illegal'}, 'workbuddy') == 'restricted'
     assert store.resolve('session', 'm', [a,b]) == a
     store.record('m', a, 'quota', True)
     assert store.resolve('session', 'm', [a,b]) == b
@@ -673,6 +719,74 @@ def test_explicit_rejections_cooldown_expiry(tmp_path, monkeypatch):
     assert store.resolve('session', 'm', [a,b]) == b
     now[0] += 3300
     assert store.resolve('other', 'm', [a,b]) == a
+
+
+def test_session_switch_uses_load_before_priority_and_stays_bound(tmp_path):
+    from codebuddy_proxy.session_routing import SessionRouting
+    store = SessionRouting(tmp_path)
+    a, b, c = ({'provider':'workbuddy', 'account_id':name} for name in ('a','b','c'))
+    assert store.resolve('s1','m',[a,b,c]) == a
+    assert store.resolve('s2','m',[a,b,c]) == b
+    assert store.resolve('s3','m',[a,b,c]) == c
+    assert store.resolve('s4','m',[a,b,c]) == a
+    store.record('m', a, 'quota_window', True, cooldown=60)
+    assert store.resolve('s1','m',[a,b,c],switch_order=[b,c,a]) == b
+    assert store.resolve('s4','m',[a,b,c],switch_order=[b,c,a]) == c
+    assert store.resolve('s1','m',[a,b,c],switch_order=[c,b,a]) == b
+
+
+def test_parallel_new_sessions_are_balanced(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from collections import Counter
+    from codebuddy_proxy.session_routing import SessionRouting
+    options = [{'provider':'workbuddy', 'account_id':str(i)} for i in range(3)]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        selected = list(pool.map(lambda i: SessionRouting(tmp_path).resolve('s'+str(i), 'm', options), range(12)))
+    assert sorted(Counter(row['account_id'] for row in selected).values()) == [4,4,4]
+
+
+def test_failure_window_and_restricted_cooldown(tmp_path, monkeypatch):
+    import codebuddy_proxy.session_routing as routing
+    from codebuddy_proxy.model_failover import cooldown_details
+    from fastapi.responses import JSONResponse
+    clock=[1000.0];monkeypatch.setattr(routing.time,'time',lambda:clock[0])
+    store=routing.SessionRouting(tmp_path);target={'provider':'workbuddy','account_id':'a'}
+    for _ in range(4):store.record('m',target,'error',True)
+    clock[0]+=301
+    store.record('m',target,'error',True)
+    rows,_=store.model_status('m');assert rows[0]['failures']==1 and rows[0]['blocked_until']==0
+    delay=cooldown_details(JSONResponse({},status_code=403),{'code':'11140'},'restricted')
+    assert delay['cooldown_seconds']==86400
+    store.record('other',target,'restricted',True,cooldown=delay['cooldown_seconds'])
+    rows,_=store.model_status('other');assert rows[0]['reason']=='restricted' and rows[0]['blocked_until']==clock[0]+86400
+
+
+def test_existing_availability_database_is_migrated_without_losing_cooldown(tmp_path):
+    import sqlite3
+    from codebuddy_proxy.session_routing import SessionRouting
+    path = tmp_path / 'session-routing.sqlite3'
+    with sqlite3.connect(path) as db:
+        db.execute('CREATE TABLE availability (model TEXT NOT NULL, provider TEXT NOT NULL, account TEXT NOT NULL, failures INTEGER NOT NULL DEFAULT 0, blocked_until REAL NOT NULL DEFAULT 0, reason TEXT, PRIMARY KEY(model,provider,account))')
+        db.execute("INSERT INTO availability VALUES ('m','workbuddy','a',0,9999999999,'quota')")
+    store = SessionRouting(tmp_path)
+    with store.connect() as db:
+        assert db.execute("SELECT blocked_until,reason,failure_window_start FROM availability WHERE model='m'").fetchone() == (9999999999, 'quota', 0)
+
+
+def test_session_switch_budget_expires(tmp_path, monkeypatch):
+    import codebuddy_proxy.session_routing as routing
+    clock=[1000.0];monkeypatch.setattr(routing.time,'time',lambda:clock[0])
+    store=routing.SessionRouting(tmp_path)
+    opts=[{'provider':'workbuddy','account_id':str(i)} for i in range(5)]
+    target=store.resolve('s','m',opts)
+    for _ in range(3):
+        store.record('m',target,'quota',True,cooldown=3600)
+        target=store.resolve('s','m',opts)
+    store.record('m',target,'quota',True,cooldown=3600)
+    with pytest.raises(routing.SessionRoutingError,match='切换过于频繁'):
+        store.resolve('s','m',opts)
+    clock[0]+=61
+    assert store.resolve('s','m',opts)==opts[4]
 
 
 def test_preflight_stream_never_retries_after_content():
@@ -778,14 +892,14 @@ def test_exhausted_candidates_report_switch_attempts_and_real_last_error(tmp_pat
         finally:proxy._request_state.reset(token)
         assert response.status_code==429
         result=json.loads(response.body)
-        assert result['error']['code']=='14018' and result['error']['request_id']=='real-request'
-        assert '已尝试 4 个账号' in result['error']['message'] and '额度已用尽' in result['error']['message']
-        assert result['routing']['attempted_count']==4 and result['routing']['candidate_count']==9
-        assert result['routing']['reason']=='no_remaining_candidate' and result['routing']['upstream_error']['message']=='额度已用尽'
+        assert result['error']['code']=='4008'
+        assert '已尝试 3 个账号' in result['error']['message'] and '尝试上限' in result['error']['message']
+        assert result['routing']['attempted_count']==3 and result['routing']['candidate_count']==9
+        assert result['routing']['reason']=='attempt_budget' and result['routing']['upstream_error']['message']=='Your requests have exceeded the quota.'
     asyncio.run(run())
-    assert calls==[trae[0],trae[2],trae[3],wb[0]]
+    assert calls==[trae[0],trae[2],trae[3]]
     unavailable=next(e for e in events if e['event']=='model_route_unavailable')
-    assert unavailable['attempted_count']==4 and unavailable['candidate_count']==9
+    assert unavailable['attempted_count']==3 and unavailable['candidate_count']==9
 
 
 def test_route_does_not_replay_stream_after_content(tmp_path, monkeypatch):
@@ -992,4 +1106,60 @@ def test_loomy_routing_catalog_cache_tracks_session_and_refresh(tmp_path, monkey
         assert len(calls) == 3
         await accounts.delete('l')
         assert not accounts.model_cache
+    asyncio.run(run())
+
+
+def test_session_load_balancing_uses_live_pressure_only_for_new_or_blocked_bindings(tmp_path):
+    from codebuddy_proxy.session_routing import SessionRouting
+    a={'provider':'loomy','account_id':'a'}; b={'provider':'loomy','account_id':'b'}
+    store=SessionRouting(tmp_path)
+    busy={('loomy','a'):{'inflight':3,'recent_429':1}, ('loomy','b'):{'inflight':0,'recent_429':0}}
+    assert store.resolve('first','m',[a,b],switch_order=[a,b],live_loads=busy)==b
+    inverted={('loomy','a'):{'inflight':0,'recent_429':0}, ('loomy','b'):{'inflight':5,'recent_429':2}}
+    assert store.resolve('first','m',[a,b],switch_order=[a,b],live_loads=inverted)==b
+    assert store.resolve('second','m',[a,b],switch_order=[a,b],live_loads=inverted)==a
+    store.record('m',b,'quota',True,cooldown=120)
+    assert store.resolve('first','m',[a,b],switch_order=[a,b],live_loads=inverted)==a
+
+
+def test_recent_429_penalty_has_bound_and_does_not_override_exclusions(tmp_path):
+    from codebuddy_proxy.session_routing import SessionRouting
+    a={'provider':'loomy','account_id':'a'};b={'provider':'loomy','account_id':'b'}
+    store=SessionRouting(tmp_path)
+    loads={('loomy','a'):{'inflight':0,'recent_429':5},('loomy','b'):{'inflight':0,'recent_429':0}}
+    assert store.resolve('first','m',[a,b],switch_order=[a,b],live_loads=loads)==b
+    store.set_assignment_excluded('m','loomy','b',True)
+    assert store.resolve('second','m',[a,b],switch_order=[a,b],live_loads=loads)==a
+
+
+def test_unified_routing_uses_current_activity_for_new_sessions_but_keeps_existing_binding(tmp_path, monkeypatch):
+    from fastapi.responses import JSONResponse
+    import codebuddy_proxy.__main__ as proxy
+    import codebuddy_proxy.model_routing as routing
+    from codebuddy_proxy import traffic
+    meter=traffic.TrafficMeter()
+    monkeypatch.setattr(traffic,'meter',meter)
+    config=ModelRouting(tmp_path);config.set_auto_assign('m',True)
+    options=[{'provider':'workbuddy','account_id':'a'},{'provider':'workbuddy','account_id':'b'}]
+    manager=SimpleNamespace(store=SimpleNamespace(root=tmp_path,get_client=lambda account:account),trae_accounts=None)
+    async def candidates(*args,**kwargs):return {'m':options},0
+    seen=[]
+    async def send(body,protocol,original=None):
+        seen.append(proxy.get_request_state()._client)
+        return JSONResponse({'choices':[]})
+    monkeypatch.setattr(routing,'list_candidates',candidates)
+    monkeypatch.setattr(proxy,'forward_chat',send)
+    async def run():
+        active=meter.start('workbuddy','a','other')
+        token=proxy._request_state.set(SimpleNamespace(account_runtime=manager,inbound_headers={},write_log=lambda *a,**k:None))
+        try:
+            await proxy.route_model_chat({'model':'m','messages':[],'session_id':'one'},'openai')
+            active.finish()
+            active=meter.start('workbuddy','b','other')
+            await proxy.route_model_chat({'model':'m','messages':[],'session_id':'one'},'openai')
+            await proxy.route_model_chat({'model':'m','messages':[],'session_id':'two'},'openai')
+            assert seen==['b','b','a']
+        finally:
+            active.finish()
+            proxy._request_state.reset(token)
     asyncio.run(run())

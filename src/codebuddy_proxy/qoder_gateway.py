@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from codebuddy_proxy import qoder_protocol as protocol, traffic
 from codebuddy_proxy.routing_diagnostics import current_trace, error_fields, safe_text
+from codebuddy_proxy.upstream_timeouts import upstream_timeout
 
 CATALOGS = {}
 
@@ -106,7 +107,7 @@ async def _send(body, accounts, account_id, refreshed=False):
     encoded = protocol.encode(protocol.compact(prepared).encode())
     auth = protocol.session(account, accounts.region).headers(encoded, protocol.CHAT_PATH, meta['key'])
     trace = current_trace.get()
-    client = httpx.AsyncClient(timeout=httpx.Timeout(120, connect=15), follow_redirects=False)
+    client = httpx.AsyncClient(timeout=upstream_timeout('qoder'), follow_redirects=False)
     response = None
     try:
         for host in protocol.HOSTS[accounts.region]:

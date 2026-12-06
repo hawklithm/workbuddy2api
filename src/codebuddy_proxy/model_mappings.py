@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from buddy_agent_auth.providers.codebuddy.account_store import _atomic_json, _root_lock
 
-SCOPES = ('workbuddy-domestic', 'workbuddy-global', 'trae', 'loomy', 'qoder-cn', 'qoder-global')
+SCOPES = ('workbuddy-domestic', 'workbuddy-global', 'trae', 'loomy', 'qoder-cn', 'qoder-global', 'dumate', 'codearts')
 
 
 class MappingError(ValueError):
@@ -57,3 +57,43 @@ class ModelMappings:
             if not entries: mappings.pop(scope, None)
             _atomic_json(self.path, {'version':1, 'mappings':mappings})
             return mappings, old, name or upstream
+
+
+class ZeroBalanceModels:
+    def __init__(self, root):
+        self.path = Path(root) / 'zero-balance-models.json'
+        self.lock = _root_lock(Path(root))
+
+    def read(self):
+        with self.lock:
+            if not self.path.exists():
+                return {}
+            try:
+                data = json.loads(self.path.read_text(encoding='utf-8'))
+                models = data['models']
+                if data['version'] != 1 or not isinstance(models, dict):
+                    raise ValueError()
+                for scope, entries in models.items():
+                    if scope not in SCOPES or not isinstance(entries, list) or len(entries) != len(set(entries)):
+                        raise ValueError()
+                    if any(not _valid(value) for value in entries):
+                        raise ValueError()
+                return models
+            except (OSError, ValueError, TypeError, KeyError):
+                raise MappingError('零余额模型配置损坏') from None
+
+    def set(self, scope, upstream, enabled):
+        validate_mapping(scope, upstream, None)
+        if type(enabled) is not bool:
+            raise MappingError('零余额模型配置无效')
+        with self.lock:
+            models = self.read()
+            entries = models.setdefault(scope, [])
+            if enabled and upstream not in entries:
+                entries.append(upstream)
+            if not enabled and upstream in entries:
+                entries.remove(upstream)
+            if not entries:
+                models.pop(scope, None)
+            _atomic_json(self.path, {'version': 1, 'models': models})
+            return models

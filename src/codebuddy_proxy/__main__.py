@@ -53,6 +53,7 @@ from codebuddy_proxy.backend_profile import (
 from codebuddy_proxy.codebuddy_client_demo import CodeBuddyClient, CodeBuddyError
 from daily_checkin.workbuddy_api import create_legacy_router
 from codebuddy_proxy.upstream_request import ChatRequestPreparer
+from codebuddy_proxy.upstream_timeouts import upstream_timeout, timed_lines, StreamLimitTimeout
 from codebuddy_proxy.session_context import SessionContext, SESSION_ID_HEADERS
 from codebuddy_proxy.prompt_rewrite import PromptRewriter, should_degrade
 from codebuddy_proxy.reasoning import ReasoningNormalizer
@@ -448,6 +449,48 @@ async def close_qoder_services():
 
 app.router.add_event_handler('startup', start_qoder_services)
 app.router.add_event_handler('shutdown', close_qoder_services)
+
+
+async def start_dumate_services():
+    if not isinstance(proxy_state, ProxyState) or proxy_state.account_manager is None:
+        return
+    from codebuddy_proxy.model_routing import get_dumate_accounts
+    accounts = get_dumate_accounts(proxy_state.account_manager, create=True)
+    accounts.configure_logging(proxy_state.log_checkin)
+    await accounts.start()
+
+
+async def close_dumate_services():
+    if not isinstance(proxy_state, ProxyState) or proxy_state.account_manager is None:
+        return
+    accounts = getattr(proxy_state.account_manager, 'dumate_accounts', None)
+    if accounts is not None:
+        await accounts.close()
+
+
+app.router.add_event_handler('startup', start_dumate_services)
+app.router.add_event_handler('shutdown', close_dumate_services)
+
+
+async def start_codearts_services():
+    if not isinstance(proxy_state, ProxyState) or proxy_state.account_manager is None:
+        return
+    from codebuddy_proxy.model_routing import get_codearts_accounts
+    accounts = get_codearts_accounts(proxy_state.account_manager, create=True)
+    accounts.configure_logging(proxy_state.log_checkin)
+    await accounts.start()
+
+
+async def close_codearts_services():
+    if not isinstance(proxy_state, ProxyState) or proxy_state.account_manager is None:
+        return
+    accounts = getattr(proxy_state.account_manager, 'codearts_accounts', None)
+    if accounts is not None:
+        await accounts.close()
+
+
+app.router.add_event_handler('startup', start_codearts_services)
+app.router.add_event_handler('shutdown', close_codearts_services)
 
 
 async def close_account_manager() -> None:
@@ -1123,7 +1166,7 @@ async def list_models(refresh: bool = False):
             target = automatic_target(name, candidates)
             chosen = next(option for option in options if option['provider'] == target['provider'] and option['account_id'] == target['account_id'])
             entry = chosen['metadata']
-            if target['provider'] in ('trae', 'loomy', 'qoder-cn', 'qoder-global'):
+            if target['provider'] in ('trae', 'loomy', 'qoder-cn', 'qoder-global', 'dumate', 'codearts'):
                 entry = model_to_codex_format({'id': name, 'name': entry.get('display_name') or name,
                                                'vendor': target['provider'], 'max_input': entry.get('context_length')})
             else:
@@ -1142,6 +1185,14 @@ async def list_models(refresh: bool = False):
                 exists = manager.has_account(target['account_id'])
             elif target['provider'] == 'trae':
                 exists = trae is not None and any(a['id'] == target['account_id'] for a in trae.snapshot()['accounts'])
+            elif target['provider'] == 'codearts':
+                from codebuddy_proxy.model_routing import get_codearts_accounts
+                accounts = get_codearts_accounts(manager)
+                exists = accounts is not None and any(a['id'] == target['account_id'] for a in (await accounts.snapshot())['accounts'])
+            elif target['provider'] == 'dumate':
+                from codebuddy_proxy.model_routing import get_dumate_accounts
+                accounts = get_dumate_accounts(manager)
+                exists = accounts is not None and any(a['id'] == target['account_id'] for a in (await accounts.snapshot())['accounts'])
             elif target['provider'].startswith('qoder-'):
                 from codebuddy_proxy.model_routing import get_qoder_accounts
                 accounts = get_qoder_accounts(manager, target['provider'][6:])
@@ -1262,6 +1313,20 @@ async def _dispatch_routed_attempt(upstream_body, protocol, original, state, man
             if not any(item['id'] == account_id for item in accounts._records()):
                 raise HTTPException(409, '模型路由指向的 Trae 账号不可用')
         response = await forward_trae(upstream_body, accounts, account_id)
+    elif target['provider'] == 'codearts':
+        from codebuddy_proxy.model_routing import get_codearts_accounts
+        from codebuddy_proxy.codearts_gateway import forward_codearts
+        accounts = get_codearts_accounts(manager)
+        if accounts is None:
+            raise HTTPException(409, '模型路由指向的 CodeArts 账号不可用')
+        response = await forward_codearts(upstream_body, accounts, account_id)
+    elif target['provider'] == 'dumate':
+        from codebuddy_proxy.model_routing import get_dumate_accounts
+        from codebuddy_proxy.dumate_gateway import forward_dumate
+        accounts = get_dumate_accounts(manager)
+        if accounts is None:
+            raise HTTPException(409, '模型路由指向的 DuMate 账号不可用')
+        response = await forward_dumate(upstream_body, accounts, account_id)
     elif target['provider'].startswith('qoder-'):
         from codebuddy_proxy.model_routing import get_qoder_accounts
         from codebuddy_proxy.qoder_gateway import forward_qoder
@@ -1290,13 +1355,57 @@ async def _route_model_chat(body, protocol, original=None):
     if root is None:
         return await forward_chat(body, protocol, original=original)
     from codebuddy_proxy.provider_policies import ProviderPolicies, PolicyRunner, PolicyError, fetch_balance
+    from codebuddy_proxy.provider_health import provider_health
+    from codebuddy_proxy.routing_limits import MAX_REQUEST_ACCOUNTS
+
+    def routing_loads(options):
+        inflight = traffic.meter.routing_load()
+        loads = {}
+        for option in options:
+            target = {'provider': option['provider'], 'account_id': option['account_id']}
+            pair = (target['provider'], target['account_id'])
+            upstream_model = option.get('upstream_model', body.get('model'))
+            loads[pair] = {'inflight': inflight.get(pair, 0),
+                           'recent_429': policy_runner.runtime.recent_limit_count(root, policy_runner.document['revision'], target, upstream_model)}
+        return loads
+
+    def healthy_candidates(options):
+        blocked = {item['provider']: provider_health.remaining(root, name, item['provider']) for item in options}
+        blocked = {provider: delay for provider, delay in blocked.items() if delay > 0}
+        if not blocked:
+            return options
+        usable = [item for item in options if item['provider'] not in blocked]
+        trace.emit('provider_circuit_filter', providers=list(blocked), candidate_count=len(options),
+                   remaining_seconds=max(blocked.values()), usable_count=len(usable))
+        if options and not usable:
+            raise HTTPException(503, '模型供应商暂时不可用，请稍后重试')
+        return usable
+
+    async def balance_candidates(options):
+        from codebuddy_proxy.balance_cache import confirmed_empty
+        from codebuddy_proxy.model_mappings import provider_scope
+        chargeable = [option for option in options
+                      if option.get('upstream_model', name) not in zero_balance_models.get(
+                          provider_scope(option['provider'], option.get('backend')), ())]
+        async def query(option):
+            try:
+                return await asyncio.wait_for(fetch_balance(manager, option), 3)
+            except Exception:
+                return None
+        results = await asyncio.gather(*(query(option) for option in chargeable))
+        empty = {(option['provider'], option['account_id']) for option, result in zip(chargeable, results)
+                 if confirmed_empty(result)}
+        if empty:
+            trace.emit('model_balance_filter', candidate_count=len(options), excluded_count=len(empty))
+        return [option for option in options if (option['provider'], option['account_id']) not in empty], empty
     try:
         policy_runner = PolicyRunner(root,ProviderPolicies(root).read(),lambda target: fetch_balance(manager,target))
     except PolicyError as exc:
         raise HTTPException(503,str(exc)) from None
     try:
-        from codebuddy_proxy.model_mappings import ModelMappings, MappingError
+        from codebuddy_proxy.model_mappings import ModelMappings, MappingError, ZeroBalanceModels
         mappings = ModelMappings(root).read()
+        zero_balance_models = ZeroBalanceModels(root).read()
         name = body.get('model')
         routing = ModelRouting(root)
         target = routing.read().get(name) if isinstance(name, str) else None
@@ -1313,6 +1422,9 @@ async def _route_model_chat(body, protocol, original=None):
             session = session_key(original if isinstance(original, dict) else body, getattr(state, 'inbound_headers', {}))
             all_candidates, failed = await list_candidates(app, manager, **({'mappings': mappings} if mappings else {}))
             options = all_candidates.get(name, [])
+            if auto_switch:
+                options = healthy_candidates(options)
+            options, empty_accounts = await balance_candidates(options)
             switch_priority = routing.order_candidates(name, options, configured_target) if auto_switch else None
             known = {('workbuddy', item['id']) for item in manager.store.list_accounts()} if failed else None
             trae_accounts = getattr(manager, 'trae_accounts', None)
@@ -1322,14 +1434,27 @@ async def _route_model_chat(body, protocol, original=None):
             if failed and loomy_accounts is not None:
                 known.update(('loomy', item['id']) for item in (await loomy_accounts.snapshot())['accounts'])
             if failed:
+                from codebuddy_proxy.model_routing import get_dumate_accounts
+                dumate_accounts = get_dumate_accounts(manager)
+                if dumate_accounts is not None:
+                    known.update(('dumate', item['id']) for item in (await dumate_accounts.snapshot())['accounts'])
+                from codebuddy_proxy.model_routing import get_codearts_accounts
+                codearts_accounts = get_codearts_accounts(manager)
+                if codearts_accounts is not None:
+                    known.update(('codearts', item['id']) for item in (await codearts_accounts.snapshot())['accounts'])
+            if failed:
                 from codebuddy_proxy.model_routing import get_qoder_accounts
                 for region in ('cn', 'global'):
                     accounts = get_qoder_accounts(manager, region, create=False)
                     if accounts is not None:
                         known.update(('qoder-' + region, item['id']) for item in (await accounts.snapshot())['accounts'])
+            if known is not None:
+                known.difference_update(empty_accounts)
             session_routes = SessionRouting(root, event_logger=trace.emit)
             target = await asyncio.to_thread(session_routes.resolve, session, name, options, bool(failed), known,
-                                             switch_order=switch_priority)
+                                             switch_order=switch_priority, live_loads=routing_loads(options))
+        except HTTPException:
+            raise
         except SessionRoutingError as exc:
             raise HTTPException(409, str(exc)) from None
         except Exception:
@@ -1357,7 +1482,10 @@ async def _route_model_chat(body, protocol, original=None):
     if auto_switch and not auto_assign:
         try:
             all_candidates, _ = await list_candidates(app, manager, **({'mappings': mappings} if mappings else {}))
-            options = routing.order_candidates(name, all_candidates.get(name, []), initial)
+            available_options, empty_accounts = await balance_candidates(healthy_candidates(all_candidates.get(name, [])))
+            options = routing.order_candidates(name, available_options, initial)
+            if (initial['provider'], initial['account_id']) in empty_accounts and not options:
+                raise HTTPException(409, '该模型没有可用的候选账号：账号积分余额为零')
             target = failover_state.choose(root, name, initial, options)
             if options:
                 available = failover_state.available(root, name, initial, options)
@@ -1404,6 +1532,8 @@ async def _route_model_chat(body, protocol, original=None):
         def record_outcome(outcome, cooldown=None):
             if outcome == 'policy_handled':
                 return
+            if outcome == 'temporary' and cooldown is None:
+                outcome = 'error'
             try:
                 from codebuddy_proxy.model_mappings import provider_scope
                 scope = provider_scope(target['provider'], candidate.get('backend') if candidate else None)
@@ -1437,14 +1567,21 @@ async def _route_model_chat(body, protocol, original=None):
             if exc.status_code == 401:
                 outcome = 'auth'
             elif exc.status_code == 429 and outcome == 'error':
-                outcome = 'quota'
+                outcome = 'temporary'
             attempt_trace.emit('model_route_response', stage='http_exception', http_status=exc.status_code,
                                outcome=outcome, gateway_reason=safe_text(exc.detail), **error_fields(exc.detail))
-            if not auto_switch or outcome not in ('quota', 'auth'):
+            if exc.status_code >= 500 and outcome == 'error':
+                opened = provider_health.record(root, name, target['provider'], account_id, category=str(exc.status_code))
+                if opened:
+                    attempt_trace.emit('provider_circuit_opened', cooldown_seconds=opened,
+                                       reason='distinct_account_upstream_failures')
+            if not auto_switch or outcome not in ('quota', 'quota_window', 'auth', 'restricted'):
                 if (auto_switch or auto_assign) and (exc.status_code in (401, 403, 429) or exc.status_code >= 500):
-                    record_outcome(outcome)
+                    record_outcome('error' if outcome == 'temporary' else outcome)
                 raise
             response = JSONResponse({'error': detail}, status_code=exc.status_code, headers=exc.headers)
+            if getattr(exc, 'trae_local_auth', False):
+                response.trae_local_auth = True
             if normalized_failure is not None:
                 response.provider_failure = normalized_failure
         finally:
@@ -1470,21 +1607,41 @@ async def _route_model_chat(body, protocol, original=None):
             if response.status_code == 401:
                 outcome = 'auth'
             elif response.status_code == 429 and outcome == 'error':
-                outcome = 'quota'
+                outcome = 'temporary'
+            if response.status_code >= 500 and outcome == 'error':
+                opened = provider_health.record(root, name, target['provider'], account_id, category=str(response.status_code))
+                if opened:
+                    attempt_trace.emit('provider_circuit_opened', cooldown_seconds=opened,
+                                       reason='distinct_account_upstream_failures')
 
-        if auto_switch and outcome in ('quota', 'auth', 'temporary'):
+        dumate_user_limit = (target['provider'] == 'dumate' and
+                             error_fields(error).get('upstream_code') == 'user_rate_limit_exceeded')
+        if auto_switch and outcome == 'temporary' and not hasattr(response, 'policy_switch_outcome') and not dumate_user_limit:
+            attempt_trace.emit('model_route_retry_decision', outcome=outcome, action='retain_binding',
+                               reason='temporary_failure_without_explicit_switch_policy')
+            record_outcome('error')
+            return response
+
+        if auto_switch and outcome in ('quota', 'quota_window', 'auth', 'restricted', 'temporary'):
             from codebuddy_proxy.model_failover import cooldown_details
             cooldown_info = ({'cooldown_seconds':response.policy_cooldown,'cooldown_source':'provider_policy'}
                              if hasattr(response,'policy_cooldown') else cooldown_details(response, error, outcome))
+            if outcome == 'auth' and getattr(response, 'trae_local_auth', False):
+                cooldown_info = {'cooldown_seconds': 30 * 86400, 'cooldown_source': 'trae_local_auth'}
             attempt_trace.emit('model_route_retry_decision', outcome=outcome,
                                http_status=response.status_code, **error_fields(error), **cooldown_info)
             record_outcome(outcome, cooldown_info['cooldown_seconds'])
+            if len(attempted) >= MAX_REQUEST_ACCOUNTS:
+                attempt_trace.emit('model_route_unavailable', reason='attempt_budget', outcome=outcome,
+                                   attempted_count=len(attempted), candidate_count=len(options))
+                from codebuddy_proxy.model_failover import no_candidate_response
+                return no_candidate_response(response,len(attempted),len(options),'本次请求已达到账号尝试上限',reason_code='attempt_budget')
             next_target = None
             unavailable_reason = '候选账号已尝试或处于冷却中'
             if auto_assign:
                 try:
                     next_target = await asyncio.to_thread(session_routes.resolve, session, name, options, bool(failed), known, attempted,
-                                                          switch_order=switch_priority)
+                                                          switch_order=switch_priority, live_loads=routing_loads(options))
                 except SessionRoutingError as exc:
                     unavailable_reason = str(exc)
             else:
@@ -1520,30 +1677,47 @@ async def _route_model_chat(body, protocol, original=None):
     converter = (ResponsesStreamConverter(model=body.get('model', 'auto'), original=original)
                  if protocol == 'responses' else AnthropicStreamConverter((original or {}).get('model', 'default')))
     async def converted_stream():
+        import codecs
         failed = False
-        try:
+
+        async def values():
+            decoder = codecs.getincrementaldecoder('utf-8')()
+            pending = ''
+            data_lines = []
             async for raw in response.body_iterator:
-                text = raw.decode('utf-8') if isinstance(raw, bytes) else raw
-                for line in text.splitlines():
-                    if not line.startswith('data:'):
-                        continue
-                    value = line[5:].strip()
-                    if value == '[DONE]':
-                        continue
-                    chunk = json.loads(value)
-                    if 'error' in chunk:
-                        failed = True
-                        error = chunk['error']
-                        message = str(error.get('message', 'Upstream returned an error'))
-                        code = error.get('code')
-                        events = (converter.fail(str(code) if code is not None else 'upstream_error', message)
-                                  if protocol == 'responses' else [('error', {'type': 'error', 'error': {'type': 'api_error', 'message': message, 'code': code}})])
-                    else:
-                        events = converter.feed_chunk(chunk)
-                    for event, data in events:
-                        yield f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
-                    if failed:
-                        break
+                pending += decoder.decode(raw) if isinstance(raw, bytes) else raw
+                lines = pending.split('\n')
+                pending = lines.pop()
+                for line in lines:
+                    line = line.rstrip('\r')
+                    if not line:
+                        if data_lines:
+                            yield '\n'.join(data_lines)
+                            data_lines.clear()
+                    elif line.startswith('data:'):
+                        data_lines.append(line[5:].removeprefix(' '))
+            pending += decoder.decode(b'', final=True)
+            if pending.startswith('data:'):
+                data_lines.append(pending[5:].removeprefix(' ').rstrip('\r'))
+            if data_lines:
+                yield '\n'.join(data_lines)
+
+        try:
+            async for value in values():
+                if value.strip() == '[DONE]':
+                    continue
+                chunk = json.loads(value)
+                if 'error' in chunk:
+                    failed = True
+                    error = chunk['error']
+                    message = str(error.get('message', 'Upstream returned an error'))
+                    code = error.get('code')
+                    events = (converter.fail(str(code) if code is not None else 'upstream_error', message)
+                              if protocol == 'responses' else [('error', {'type': 'error', 'error': {'type': 'api_error', 'message': message, 'code': code}})])
+                else:
+                    events = converter.feed_chunk(chunk)
+                for event, data in events:
+                    yield f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
                 if failed:
                     break
             if not failed:
@@ -1786,7 +1960,7 @@ async def _forward_chat_once_impl(body, protocol, original, state):
 
     if stream:
         # 上游响应头必须在客户端 StreamingResponse 开始之前读取，否则 400 会被包装成 200。
-        upstream_client = httpx.AsyncClient(timeout=httpx.Timeout(30.0, read=300.0))
+        upstream_client = httpx.AsyncClient(timeout=upstream_timeout('workbuddy'))
         preflight_request_id = uuid.uuid4().hex
 
         async def open_preflight_response():
@@ -2070,7 +2244,7 @@ async def stream_upstream(
     try:
         # Existing direct stream_upstream callers remain supported. The HTTP
         # endpoint supplies a pre-opened response to preserve upstream status.
-        timeout_config = httpx.Timeout(30.0, read=300.0)
+        timeout_config = upstream_timeout('workbuddy')
         async with (nullcontext() if prepared_upstream else httpx.AsyncClient(timeout=timeout_config)) as client:
             async with (
                 _prepared_upstream_response(*prepared_upstream)
@@ -2129,11 +2303,11 @@ async def stream_upstream(
                 client_timeout = body.get("max_stream_duration")
                 client_idle_timeout = body.get("max_idle_duration")
                 
-                # 空闲超时：默认60秒，客户端可配置（10-300秒）
+                # 空闲超时默认使用 WorkBuddy 读取超时，客户端可配置（10-300秒）
                 if client_idle_timeout is not None:
                     MAX_IDLE_DURATION = min(max(int(client_idle_timeout), 10), 300)
                 else:
-                    MAX_IDLE_DURATION = 60  # 60秒没有新数据则超时
+                    MAX_IDLE_DURATION = upstream_timeout('workbuddy').read
                 
                 # 总时长上限：默认30分钟，客户端可配置（最大2小时）
                 if client_timeout is not None:
@@ -2141,37 +2315,8 @@ async def stream_upstream(
                 else:
                     MAX_TOTAL_DURATION = 1800  # 30分钟绝对上限
                 
-                last_chunk_time = time.time()  # 记录最后一次收到chunk的时间
-                
-                # 异步迭代行（自动处理超时和分块）
-                async for line in resp.aiter_lines():
-                    current_time = time.time()
-                    
-                    # 【保护1】检查空闲超时：距离上次chunk超过N秒
-                    idle_time = current_time - last_chunk_time
-                    if idle_time > MAX_IDLE_DURATION:
-                        diagnostic("stream_idle_timeout", protocol=protocol,
-                                  chunks=chunk_count, 
-                                  idle_time=round(idle_time, 2),
-                                  max_idle=MAX_IDLE_DURATION)
-                        state.write_log("stream_idle_timeout", protocol=protocol,
-                                       chunks=chunk_count, idle_time=round(idle_time, 2))
-                        break  # 空闲超时，结束流
-                    
-                    # 【保护2】检查总时长上限：防止无限期运行
-                    total_elapsed = current_time - stream_start_time
-                    if total_elapsed > MAX_TOTAL_DURATION:
-                        diagnostic("stream_total_duration_exceeded", protocol=protocol,
-                                  chunks=chunk_count, 
-                                  elapsed=round(total_elapsed, 2),
-                                  max_duration=MAX_TOTAL_DURATION)
-                        state.write_log("stream_total_duration_exceeded", protocol=protocol,
-                                       chunks=chunk_count, elapsed=round(total_elapsed, 2))
-                        break  # 总时长超限，结束流
-                    
-                    # 更新最后chunk时间
-                    last_chunk_time = current_time
-                    
+                async for line in timed_lines(resp.aiter_lines(), MAX_IDLE_DURATION, MAX_TOTAL_DURATION):
+
                     # 【日志】进度记录（每10个chunk且间隔5秒）
                     if chunk_count > 0 and chunk_count % 10 == 0:
                         now = time.time()
@@ -2472,6 +2617,10 @@ async def stream_upstream(
         outcome = "completed" if done_seen else "incomplete"
 
     except httpx.TimeoutException as exc:
+        if isinstance(exc, StreamLimitTimeout):
+            event = "stream_idle_timeout" if exc.kind == "idle" else "stream_total_duration_exceeded"
+            diagnostic(event, protocol=protocol, chunks=chunk_count, elapsed=round(time.time() - stream_start_time, 2))
+            state.write_log(event, protocol=protocol, chunks=chunk_count, elapsed=round(time.time() - stream_start_time, 2))
         outcome = "failed"
         # 【日志】超时
         details = {"request_id": request_id, **exception_details(exc)}
@@ -2558,8 +2707,8 @@ async def collect_upstream(
     dsml_buffer = DSMLStreamBuffer()
     
     try:
-        # 使用合理的超时配置：连接超时30s，读取超时300s
-        timeout_config = httpx.Timeout(30.0, read=300.0)
+        # Use the configured WorkBuddy upstream timeouts.
+        timeout_config = upstream_timeout('workbuddy')
         async with httpx.AsyncClient(timeout=timeout_config) as client:
             async with open_upstream_stream(client, url, headers, body, protocol, request_id) as resp:
                 if resp.status_code != 200:

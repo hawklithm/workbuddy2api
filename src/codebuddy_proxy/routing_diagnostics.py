@@ -66,6 +66,11 @@ def error_fields(value, secrets=()):
                 if text:
                     fields[dest] = text
                     break
+        display = value.get('displayMsg')
+        if isinstance(display, dict):
+            message = safe_text(display.get('zh') or display.get('en'), secrets=secrets)
+            if message:
+                fields['upstream_reason'] = message
         nested = next((value[key] for key in ('error','data','detail') if isinstance(value.get(key),dict)),None)
         if nested is None:
             for key in ('message','msg','detail','error'):

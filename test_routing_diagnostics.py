@@ -38,7 +38,7 @@ def test_loomy_rejection_fallback_and_sticky_selection_are_correlated(tmp_path, 
     monkeypatch.setattr(proxy, 'forward_chat', wb)
     original_client = httpx.AsyncClient
     def handler(request):
-        return httpx.Response(429, json={'error': {'code':'rpm_limit', 'message':'Too many requests; token=private-session'}},
+        return httpx.Response(429, json={'error': {'code':'insufficient_quota', 'type':'insufficient_quota', 'message':'Credits exhausted; token=private-session'}},
                               headers={'Retry-After':'2', 'x-request-id':'upstream-123'})
     monkeypatch.setattr(gateway.httpx, 'AsyncClient', lambda **kw: original_client(transport=httpx.MockTransport(handler), **kw))
     monkeypatch.setattr(gateway.protocol, 'model_headers', lambda session: {'token':session})
@@ -57,7 +57,7 @@ def test_loomy_rejection_fallback_and_sticky_selection_are_correlated(tmp_path, 
     assert len(ids) == 2
     assert all(e['session_hash'] == session_key(original, {}) for e in events)
     upstream = next(e for e in events if e['event'] == 'loomy_upstream_error')
-    assert upstream['upstream_code'] == 'rpm_limit' and upstream['upstream_status'] == 429
+    assert upstream['upstream_code'] == 'insufficient_quota' and upstream['upstream_status'] == 429
     assert upstream['upstream_model'] == 'vendor-model' and upstream['public_model'] == 'public-model'
     assert upstream['retry_after'] == '2' and upstream['upstream_request_id'] == 'upstream-123'
     decision = next(e for e in events if e['event'] == 'model_route_retry_decision')
@@ -119,7 +119,7 @@ def test_error_diagnostics_are_bounded_and_do_not_replace_http_rejection(monkeyp
             with pytest.raises(HTTPException) as raised:
                 await gateway._send_loomy({'model':'m','messages':[]}, {'id':'lm','session':'private'})
             assert raised.value.status_code == 429
-            assert raised.value.detail == 'Loomy 上游请求失败'
+            assert raised.value.detail == {'code':'429', 'type':'upstream_error', 'message':'Loomy 上游请求失败'}
         finally:
             current_trace.reset(token)
     asyncio.run(run())
@@ -267,3 +267,102 @@ def test_http_200_with_sse_rejection_keeps_original_http_evidence(tmp_path, monk
     asyncio.run(run())
     assert records[0]['event']=='loomy_upstream_response'
     assert records[0]['upstream_status']==200 and records[0]['upstream_request_id']=='upstream-200'
+
+
+@pytest.mark.parametrize('status,message', [(503,'该模型服务暂时不可用，请切换其他模型试试'), (429,'模型服务当前繁忙，请稍候')])
+def test_loomy_preserves_upstream_code_and_reason(monkeypatch, status, message):
+    import codebuddy_proxy.loomy_gateway as gateway
+    events = []
+    original = httpx.AsyncClient
+    def handler(request):
+        return httpx.Response(status, json={'error':{'code':str(status),'type':'upstream_error','message':message + ' token=private-session'}}, headers={'x-request-id':'req-123'})
+    monkeypatch.setattr(gateway.httpx, 'AsyncClient', lambda **kwargs: original(transport=httpx.MockTransport(handler), **kwargs))
+    monkeypatch.setattr(gateway.protocol, 'model_headers', lambda session: {})
+    async def run():
+        token = current_trace.set(RouteTrace(lambda event, **fields: events.append({'event':event, **fields})))
+        try:
+            with pytest.raises(HTTPException) as error:
+                await gateway._send_loomy({'model':'m','messages':[]}, {'id':'lm','session':'private-session'})
+            assert error.value.status_code == status
+            assert error.value.detail['code'] == str(status)
+            assert message in error.value.detail['message']
+            assert 'private-session' not in json.dumps(error.value.detail)
+            assert error.value.detail['request_id'] == 'req-123'
+        finally:
+            current_trace.reset(token)
+    asyncio.run(run())
+    assert events[0]['gateway_status'] == status
+
+
+def test_loomy_read_timeout_has_precise_stage_and_status(monkeypatch):
+    import codebuddy_proxy.loomy_gateway as gateway
+    events=[]
+    original=httpx.AsyncClient
+    def handler(request): raise httpx.ReadTimeout('private-session')
+    monkeypatch.setattr(gateway.httpx,'AsyncClient',lambda **kwargs: original(transport=httpx.MockTransport(handler),**kwargs))
+    monkeypatch.setattr(gateway.protocol,'model_headers',lambda session:{})
+    async def run():
+        token=current_trace.set(RouteTrace(lambda event, **fields: events.append({'event':event,**fields})))
+        try:
+            with pytest.raises(HTTPException) as exc:
+                await gateway._send_loomy({'model':'m','messages':[]}, {'id':'lm','session':'private-session'})
+            assert exc.value.status_code == 504 and exc.value.detail == 'Loomy 上游响应超时'
+        finally:
+            current_trace.reset(token)
+    asyncio.run(run())
+    assert events[0]['stage'] == 'upstream_response_wait' and events[0]['error_type'] == 'ReadTimeout'
+    assert 'private-session' not in json.dumps(events)
+
+
+@pytest.mark.parametrize('finish_marker,done_marker',[(True,True),(False,False)])
+def test_stream_cancellation_reports_terminal_observation(tmp_path, finish_marker, done_marker):
+    from codebuddy_proxy.model_failover import observe_response
+    events=[]
+    trace=RouteTrace(lambda event,**fields:events.append({'event':event,**fields}))
+    async def original():
+        if finish_marker:
+            yield b'data: {"choices":[{"finish_reason":"stop"}]}\n\ndata: [DO'
+            yield b'NE]\n\n'
+        else:
+            yield b'data: {"choices":[{"delta":{"content":"private text"}}]}\n\n'
+    async def run():
+        response=observe_response(StreamingResponse(original()),tmp_path,'m',{}, {'provider':'loomy'},[],recorder=lambda _:None,trace=trace)
+        await anext(response.body_iterator)
+        if done_marker: await anext(response.body_iterator)
+        await response.body_iterator.aclose()
+    asyncio.run(run())
+    event=events[-1]
+    assert event['stage']=='stream_cancelled' and event['cancellation_source']=='unknown'
+    assert event['stream_done_seen'] is done_marker and event['stream_finish_seen'] is finish_marker
+    assert event['bytes_emitted'] > 0 and event['chunks_emitted'] == (2 if done_marker else 1)
+    assert 'private text' not in json.dumps(events)
+
+
+def test_routed_loomy_503_preserves_reason_and_upstream_status(tmp_path, monkeypatch):
+    from codebuddy_proxy.provider_policies import ProviderPolicies
+    import codebuddy_proxy.__main__ as proxy
+    import codebuddy_proxy.loomy_gateway as gateway
+    import codebuddy_proxy.model_routing as routing
+    ProviderPolicies(tmp_path).save([], 0)
+    ModelRouting(tmp_path).set('public-model', {'provider':'loomy','account_id':'lm'})
+    async def account(account_id): return {'id':'lm','session':'private-session','uid':'u'}
+    manager=SimpleNamespace(store=SimpleNamespace(root=tmp_path, get_client=lambda account:account),loomy_accounts=SimpleNamespace(get=account))
+    async def candidates(*args, **kwargs):
+        return {'public-model':[{'provider':'loomy','account_id':'lm','upstream_model':'vendor-model'}]}, 0
+    monkeypatch.setattr(routing,'list_candidates',candidates)
+    original=httpx.AsyncClient
+    def handler(request):
+        return httpx.Response(503,json={'error':{'code':'model_unavailable','message':'该模型服务暂时不可用，请切换其他模型试试'}})
+    monkeypatch.setattr(gateway.httpx,'AsyncClient',lambda **kwargs:original(transport=httpx.MockTransport(handler),**kwargs))
+    monkeypatch.setattr(gateway.protocol,'model_headers',lambda session:{})
+    async def run():
+        token=proxy._request_state.set(SimpleNamespace(account_runtime=manager,inbound_headers={},write_log=lambda *args,**kwargs:None))
+        try:
+            with pytest.raises(HTTPException) as exc:
+                await proxy.route_model_chat({'model':'public-model','messages':[{'role':'user','content':'hi'}]},'openai',{})
+            assert exc.value.status_code==503
+            assert exc.value.detail['code']=='model_unavailable'
+            assert exc.value.detail['message']=='该模型服务暂时不可用，请切换其他模型试试'
+        finally:
+            proxy._request_state.reset(token)
+    asyncio.run(run())

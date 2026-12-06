@@ -1,6 +1,6 @@
 # WorkBuddy2API
 
-> A local proxy exposing WorkBuddy, Trae CN, Loomy, and Qoder CN/Global models through OpenAI, Anthropic, and Responses compatible APIs.
+> A local proxy exposing WorkBuddy, Trae CN, Loomy, Qoder CN/Global, DuMate, and CodeArts Agent models through OpenAI, Anthropic, and Responses compatible APIs.
 
 > **中文版文档见 [README_zh.md](README_zh.md).**
 
@@ -10,9 +10,17 @@ For unexplained Windows process exits, use the [independent process monitor](doc
 
 The experimental Trae CN OpenAI endpoints are `GET /trae/v1/models` and `POST /trae/v1/chat/completions`. They use linked Trae accounts; if multiple accounts exist, use the `X-Trae-Account-Id` header for the standalone Trae endpoints or configure per-model routing for the unified endpoints. Account IDs are available as `accounts[].id` from the local `GET /admin/api/trae/accounts` endpoint. Model lists are cached per account for six hours; `GET /trae/v1/models?refresh=true` forces a refresh. The response's `source` and `stale` fields identify upstream data and fallbacks; the static fallback can be outdated and does not prove account access. Supply a Trae model name and `messages` for chat. Streaming and non-streaming responses are supported; the standalone Trae endpoint accepts Chat Completions; the unified /v1 endpoint also converts Responses and Anthropic requests. Basic text generation was tested against a real account; tool calls have only been tested offline. Trae usage is separate from WorkBuddy account selection.
 
+Proxy-owned Trae accounts renew access credentials in the background using their existing device identity. An uncertain refresh-token rotation requires re-login; this path has offline tests but has not been verified with a live rotation. Re-login restores eligibility without moving healthy session bindings.
+
+Account cards support a locally stored operator note per provider account; it also appears in model routing and overview labels.
+
 The account management page can query remaining WorkBuddy and Trae CN credits per account on demand, including package details. Unreadable balances and failed queries are not treated as zero.
 
 Qoder CN and Global accounts support persistent credit/check-in status, manual claims, token keepalive, and an independent automatic check-in setting (off by default). Their models participate in unified routing, model-name mappings, account cooldowns, and token statistics. Global model discovery, text generation, token refresh, and a two-turn Responses tool call were tested with a real account; no daily reward was available to validate an actual claim, and CN has only offline coverage. See [Qoder provider integration](docs/qoder-provider-integration.md) for API details, scheduling, and activation requirements.
+
+DuMate accounts can sign in through an isolated browser on the machine running the proxy, or be explicitly linked from a signed-in desktop profile. Browser credentials are stored separately per account and encrypted with Windows user DPAPI or a local key on other systems. For desktop links, the proxy stores a profile reference and requires re-linking if the desktop identity changes. Gateway tokens stay in memory. It supports a default account, credit queries, manual check-in and opt-in automatic check-in. Unknown check-in state is not claimed, and an unconfirmed claim is not retried the same day. The Windows desktop flow, basic model requests and read-only credit/check-in status were verified with one real account; independent browser sign-in, real claims, other platforms and live tool calls are not verified. Set `DUMATE_USER_DATA` for a nonstandard desktop data directory.
+
+CodeArts Agent accounts can use independent browser authorization or be linked from a signed-in Windows desktop profile. Browser accounts are matched by cloud identity; authorizing another account adds it or updates its existing record without changing the original account or routes. Browser credentials are stored separately and renewed by the proxy, using Windows user DPAPI or a local encryption key on other systems; an uncertain renewal requires reauthorization. For desktop links, the proxy checks the identity and reads short-lived credentials without storing, refreshing, or rewriting them; renew the login in the official client when needed. The integration supports models, credits, and opt-in daily check-in. Model calls can consume credits. Basic real model calls and read-only status/credits were verified on Windows; The account page shows the login method, credential expiry and renewal status; the proxy also schedules proactive renewal and retries connection failures; an uncertain renewal requires reauthorization. Independent browser authorization and renewal, live check-in claims, other platforms, and live tool calls remain unverified. `CODEARTS_USER_DATA` selects a nonstandard desktop data directory.
 
 Use the Model routing tab to select a provider and account for each model offered by the account catalogs. Configured routes apply to `/v1/chat/completions`, `/v1/responses`, and `/v1/messages`; unconfigured models use a default account whose catalog offers the requested model, preferring WorkBuddy when multiple providers offer it. Missing model catalogs or route targets return an error; per-model automatic switching is off by default.
 
@@ -27,7 +35,7 @@ Use the Model routing tab to select a provider and account for each model offere
 - **Message compression** - Intelligently compresses historical messages to dramatically reduce token usage (ideal for long-context scenarios such as Codex CLI)
 - **Tool call support** - Full support for function calling and tool use, with automatic filtering of invalid tool definitions
 - **DSML parsing** - Automatically detects and converts DeepSeek Markup Language (DSML) tool calls
-- **Streaming responses** - SSE streaming output, returning generated content in real time, with built-in 60-second timeout protection
+- **Streaming responses** - SSE streaming output, returning generated content in real time, with configurable upstream timeouts
 - **Domestic and international backends** - Uses domestic CodeBuddy by default and switches to the international CodeBuddy service with `--global`, with isolated sessions and model catalogs
 - **Multi-provider accounts** - Link WorkBuddy, Trae CN, Loomy, and Qoder accounts and inspect models and available credits
 - **Model and session routing** - Select an account per model, with optional session assignment and account switching
@@ -60,10 +68,10 @@ No need to manually activate the virtual environment on subsequent starts; just 
 Run the following commands from the project root to use the workspace source code instead of the published PyPI version:
 
 ```bash
-# Development branch: local pre-release auth and runtime dependencies
+# After buddy-agent-auth 0.1.2 and buddy-agent-checkin 0.1.4 are published
 uv venv
 uv pip install -e "packages/buddy-agent-auth[trae]" fastapi uvicorn "httpx[socks]" requests "tiktoken>=0.12,<1"
-uv pip install --no-deps "buddy-agent-checkin==0.1.3" -e .
+uv pip install "buddy-agent-checkin[workbuddy]>=0.1.4,<0.2" -e .
 uv run --no-sync python -m codebuddy_proxy --desensitize
 ```
 
@@ -935,7 +943,7 @@ uv run --with workbuddy2api python -m codebuddy_proxy \
 
 - **Architecture**: FastAPI + httpx (async)
 - **Concurrency**: supports 1000+ concurrent requests
-- **Timeouts**: connect 10 seconds, read 30 seconds
+- **Timeouts**: upstream connect/read timeouts are configurable in `~/.workbuddy2api/proxy-timeouts.json`; defaults are 30/300 seconds for WorkBuddy and 15/300 seconds for Loomy, Qoder, Trae, DuMate, and CodeArts. See the [timeout configuration](README_zh.md#上游模型请求超时).
 - **Streaming**: full streaming logs (started / progress / completed / timeout)
 
 ## Disclaimer

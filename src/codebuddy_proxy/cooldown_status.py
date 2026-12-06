@@ -7,6 +7,9 @@ from codebuddy_proxy.model_routing import ModelRouting, failover_state, get_loom
 from codebuddy_proxy.provider_policies import ProviderPolicies, runtime
 from codebuddy_proxy.routing_diagnostics import safe_text
 from codebuddy_proxy.session_routing import SessionRouting
+from codebuddy_proxy.provider_health import provider_health
+from codebuddy_proxy.balance_cache import balance_cache, confirmed_empty
+from codebuddy_proxy.model_mappings import ZeroBalanceModels, provider_scope
 
 
 async def model_cooldowns(manager, model, catalog):
@@ -29,6 +32,14 @@ async def model_cooldowns(manager, model, catalog):
     loomy = get_loomy_accounts(manager)
     if loomy is not None:
         add('loomy',(await loomy.snapshot())['accounts'])
+    from codebuddy_proxy.model_routing import get_dumate_accounts
+    dumate = get_dumate_accounts(manager)
+    if dumate is not None:
+        add('dumate', (await dumate.snapshot())['accounts'])
+    from codebuddy_proxy.model_routing import get_codearts_accounts
+    codearts = get_codearts_accounts(manager)
+    if codearts is not None:
+        add('codearts', (await codearts.snapshot())['accounts'])
     from codebuddy_proxy.model_routing import get_qoder_accounts
     for region in ('cn', 'global'):
         accounts = get_qoder_accounts(manager, region, create=False)
@@ -50,11 +61,16 @@ async def model_cooldowns(manager, model, catalog):
     if selected:
         pairs.add((selected['provider'],selected['account_id']))
     order = config.read_switch_order().get(model,[])
+    zero_balance_models = ZeroBalanceModels(root).read()
     ranks = {(o['provider'],o['account_id']):i for i,o in enumerate(order)}
     now = time.time()
     accounts = []
     for pair in sorted(pairs,key=lambda p:(ranks.get(p,len(ranks)),p)):
-        rows = sources.get(pair,[])
+        rows = list(sources.get(pair,[]))
+        provider_delay = provider_health.remaining(root, model, pair[0]) if auto_switch else 0
+        if provider_delay:
+            rows.append({'blocked_until':now + provider_delay, 'failures':0, 'reason':'errors',
+                         'rule_id':None, 'probing':False, 'source':'provider', 'enabled':True})
         for row in rows:
             row['remaining_seconds'] = max(0,math.ceil((row['blocked_until'] or 0)-now))
             row['active'] = row['enabled'] and (row['remaining_seconds']>0 or bool(row['probing']))
@@ -63,13 +79,21 @@ async def model_cooldowns(manager, model, catalog):
         probing = any(r['probing'] for r in active)
         is_excluded = pair in excluded
         registered, confirmed = pair in records, pair in candidates
-        status = ('unavailable' if not registered else 'unconfirmed' if not confirmed else 'excluded' if auto_assign and is_excluded
-                  else 'retrying' if probing else 'cooling' if cooling else 'ready')
         option = candidates.get(pair,{})
+        upstream_model = option.get('upstream_model', model)
+        scope = provider_scope(pair[0], option.get('backend') or records.get(pair,{}).get('backend'))
+        zero_allowed = upstream_model in zero_balance_models.get(scope, ())
+        balance, balance_freshness = balance_cache.peek(root, *pair)
+        empty = not zero_allowed and confirmed_empty(balance)
+        quota_cooling = any(r['reason'] == 'quota' for r in active)
+        status = ('unavailable' if not registered else 'unconfirmed' if not confirmed else 'excluded' if auto_assign and is_excluded
+                  else 'quota_exhausted' if quota_cooling or (empty and balance_freshness == 'fresh')
+                  else 'retrying' if probing else 'cooling' if cooling
+                  else 'balance_stale' if empty and balance_freshness == 'expired' else 'ready')
         accounts.append({'provider':pair[0],'account_id':pair[1],
                          'label':safe_text(option.get('label'),200) or records.get(pair,{}).get('label') or pair[1],
                          'backend':option.get('backend') or records.get(pair,{}).get('backend'),
-                         'upstream_model':option.get('upstream_model',model),'catalog_confirmed':confirmed,
+                         'upstream_model':upstream_model,'catalog_confirmed':confirmed,
                          'registered':registered,'excluded':is_excluded,'exclusion_active':bool(auto_assign and is_excluded),
                          'cooling':cooling,'probing':probing,'status':status,'can_attempt':status=='ready',
                          'blocked_until':max((r['blocked_until'] or 0 for r in active),default=0) or None,

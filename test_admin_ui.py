@@ -103,6 +103,8 @@ class Element {
   }
   append(...nodes) { for(const node of nodes){if(node&&typeof node==='object'){node.remove?.();node.parentNode=this;}this.children.push(node);} }
   prepend(node) { if(node&&typeof node==='object'){node.remove?.();node.parentNode=this;}this.children.unshift(node); }
+  get options() { return this.children; }
+  focus() {}
   replaceChildren(...nodes) { for(const node of this.children)if(node&&typeof node==='object')node.parentNode=null;this.children=[];this.append(...nodes); }
   remove() { if(this.parentNode){this.parentNode.children=this.parentNode.children.filter(n=>n!==this);this.parentNode=null;} }
   showModal() { this.open = true; }
@@ -149,15 +151,16 @@ function makePageElements() {
     'retry-button', 'manual-auth-link', 'auto-switch-toggle', 'settings-status',
     'auto-checkin-toggle', 'checkin-settings-status', 'travel-auto', 'travel-message', 'sync-status', 'language-select',
     'trae-list', 'trae-message', 'trae-login-status', 'trae-login-link', 'trae-cancel',
-    'trae-auto', 'trae-add', 'qoder-add', 'qoder-global-add', 'qoder-list', 'qoder-login-status', 'qoder-login-link', 'qoder-cancel', 'loomy-list', 'loomy-login', 'loomy-close', 'loomy-status', 'loomy-phone', 'loomy-code', 'loomy-add', 'loomy-send', 'loomy-submit', 'add-account-button', 'add-account-dialog', 'add-dialog-close', 'add-workbuddy-global',
+    'trae-auto', 'trae-add', 'qoder-add', 'qoder-global-add', 'qoder-list', 'qoder-login-status', 'qoder-login-link', 'qoder-cancel', 'loomy-list', 'loomy-login', 'loomy-close', 'loomy-status', 'loomy-phone', 'loomy-code', 'loomy-add', 'loomy-send', 'loomy-submit', 'dumate-add', 'dumate-list', 'dumate-login', 'dumate-profile', 'dumate-status', 'dumate-submit', 'dumate-close', 'dumate-web-start', 'dumate-web-cancel', 'codearts-add', 'codearts-list', 'codearts-login', 'codearts-profile', 'codearts-status', 'codearts-submit', 'codearts-close', 'codearts-oauth-start', 'codearts-oauth-link', 'codearts-oauth-cancel', 'add-account-button', 'add-account-dialog', 'add-dialog-close', 'add-workbuddy-global',
     'accounts-tab', 'routing-tab', 'accounts-panel', 'routing-panel', 'routing-refresh', 'routing-status', 'routing-list', 'routing-default-account', 'routing-default-trae',
     'switch-order-popover', 'switch-order-title', 'switch-order-close', 'switch-order-list', 'switch-order-status', 'switch-order-save', 'switch-order-reset',
     'mapping-open', 'mapping-dialog', 'mapping-close', 'mapping-scope', 'mapping-upstream', 'mapping-name', 'mapping-save', 'mapping-status', 'mapping-list',
+    'zero-balance-open', 'zero-balance-dialog', 'zero-balance-close', 'zero-balance-scope', 'zero-balance-upstream', 'zero-balance-save', 'zero-balance-status', 'zero-balance-list',
     'cooldown-dialog','cooldown-title','cooldown-close','cooldown-refresh','cooldown-status','cooldown-catalog','cooldown-list',
     'policy-open','policy-dialog','policy-close','policy-reload','policy-add','policy-delete','policy-defaults','policy-status','policy-select','policy-fields',
     'policy-id','policy-provider','policy-http','policy-code','policy-type','policy-kind','policy-enabled','policy-balance','policy-retry','policy-respect','policy-interval','policy-max-retries','policy-budget','policy-action','policy-save','policy-preview',
     'policy-test-provider','policy-test-http','policy-test-code','policy-test-type','policy-test-message','policy-test-after','policy-preview-result',
-    'overview-tab', 'overview-panel', 'overview-status', 'overview-account-count', 'overview-request-count', 'overview-input-count', 'overview-output-count', 'overview-excluded', 'overview-speed', 'overview-source',
+    'overview-tab', 'overview-panel', 'overview-status', 'overview-account-count', 'overview-request-count', 'overview-waiting-count', 'overview-input-count', 'overview-output-count', 'overview-excluded', 'overview-speed', 'overview-source',
     'overview-live-tab', 'overview-live-panel', 'overview-history-tab', 'overview-history-panel',
     'history-provider', 'history-source', 'history-start', 'history-end', 'history-refresh', 'history-status', 'history-coverage',
     'history-input', 'history-output', 'history-cache', 'history-total', 'history-empty', 'history-chart', 'history-records', 'history-accounts', 'history-models', 'history-sources','history-merge-note','history-cache-status',
@@ -171,6 +174,8 @@ function makePageElements() {
   elements['associate-button'].append(label);
   elements['add-account-dialog'].hidden = true;
   elements['loomy-login'].hidden = true;
+  elements['dumate-login'].hidden = true;
+  elements['codearts-login'].hidden = true;
   elements['switch-order-popover'].hidden = true;
   return elements;
 }
@@ -303,6 +308,8 @@ function startPage(document, window, fetch, clock = Date) {
   const adaptedFetch = (url, options) => url.includes('/travel')
     ? (fetch.travel ? fetch.travel(url, options || {}) : Promise.resolve(jsonResponse({enabled: false})))
     : url.includes('/loomy/') ? (fetch.loomy ? fetch.loomy(url, options || {}) : Promise.resolve(jsonResponse({accounts: []})))
+    : url.includes('/dumate/') ? (fetch.dumate ? fetch.dumate(url, options || {}) : Promise.resolve(jsonResponse({accounts: []})))
+    : url.includes('/codearts/') ? (fetch.codearts ? fetch.codearts(url, options || {}) : Promise.resolve(jsonResponse({accounts: []})))
     : (url.includes('/qoder/') || url.includes('/qoder-global/'))
     ? (fetch.qoder ? fetch.qoder(url, options || {}) : Promise.resolve(jsonResponse({accounts: []})))
     : url.includes('/trae/')
@@ -348,13 +355,17 @@ async function verifyQoderProviderLabels() {
 
 async function verifyCooldownDetails() {
   const elements=makePageElements(),document=makeDocument(elements),timers=makeTimers(),{window}=makeWindow(timers);
-  let fail=false,pending=null,late=false,calls=0,ready=false;
+  let fail=false,pending=null,late=false,calls=0,ready=false,cleared=null,quotaEmpty=false;
   const snapshot=model=>({model,server_time:1000,catalog_at:999,catalog_failed:0,accounts:[{
-    provider:'loomy',account_id:'lm',label:'<img src=x onerror=alert(1)>',backend:'loomy',upstream_model:'vendor',status:ready?'ready':'excluded',
-    can_attempt:ready,cooling:!ready,probing:false,excluded:!ready,exclusion_active:!ready,
-    sources:[{source:'session',enabled:true,active:!ready,blocked_until:ready?999:1060,remaining_seconds:ready?0:60,failures:5,reason:'errors'}]
+    provider:'loomy',account_id:'lm',label:'<img src=x onerror=alert(1)>',backend:'loomy',upstream_model:'vendor',status:quotaEmpty?'quota_exhausted':ready?'ready':'excluded',
+    registered:true,can_attempt:ready&&!quotaEmpty,cooling:!ready,probing:false,excluded:!ready,exclusion_active:!ready,
+    sources:[{source:'session',enabled:true,active:!ready,blocked_until:ready?999:1060,remaining_seconds:ready?0:60,failures:5,reason:'quota'}]
   }]});
   async function fetch(url,opts={}) {
+    if(url.endsWith('/model-routing/cooldowns/clear-quota')) {
+      cleared={body:JSON.parse(opts.body),marker:opts.headers.get('X-Account-Manager')}; ready=true;
+      return jsonResponse({cleared:true});
+    }
     if(url.includes('/model-routing/cooldowns?')) {
       calls++; assert.equal(opts.method,'GET');assert.equal(opts.headers.get('X-Account-Manager'),null);
       if(late){late=false;return new Promise(resolve=>pending=resolve);}
@@ -374,8 +385,21 @@ async function verifyCooldownDetails() {
   assert.match(walk(elements['cooldown-list']).map(n=>n.textContent).join(' '),/已排除/);
   assert.ok(walk(elements['cooldown-list']).some(n=>n.textContent.includes('<img src=x')),'account label must stay plain text');
   assert.equal(walk(elements['cooldown-list']).some(n=>n.tagName==='IMG'),false);
+  await walk(elements['cooldown-list']).find(n=>n.textContent==='额度已补充，解除额度冷却').dispatch('click');await flushMany();
+  assert.deepEqual(cleared,{body:{model:'m',provider:'loomy',account_id:'lm'},marker:'1'});
+  assert.match(walk(elements['cooldown-list']).map(n=>n.textContent).join(' '),/历史记录（当前不生效）/);
+  const history=walk(elements['cooldown-list']).find(n=>n.tagName==='DETAILS');
+  assert.ok(history); assert.equal(history.open,false,'inactive cooldown history starts collapsed');
+  assert.ok(walk(history).some(n=>n.textContent.includes('额度耗尽')),'historical reason remains available');
+  history.open=true; await history.dispatch('toggle');
   ready=true;const [id,row]=polling()[0];timers.timeouts.delete(id);await row.fn();
   assert.match(walk(elements['cooldown-list']).map(n=>n.textContent).join(' '),/可尝试/);
+  assert.equal(walk(elements['cooldown-list']).find(n=>n.tagName==='DETAILS').open,true,'refresh keeps history expanded');
+  quotaEmpty=true; await elements['cooldown-refresh'].dispatch('click'); await flushMany();
+  assert.ok(walk(elements['cooldown-list']).some(n=>n.textContent==='额度耗尽'));
+  assert.ok(!walk(elements['cooldown-list']).some(n=>n.textContent==='可尝试'));
+  assert.match(elements['cooldown-status'].textContent,/0 个可尝试/);
+  quotaEmpty=false;
   fail=true;await elements['cooldown-refresh'].dispatch('click');
   assert.match(elements['cooldown-status'].textContent,/上次状态/);assert.equal(elements['cooldown-list'].children.length,1);
   fail=false;document.hidden=true;await document.dispatch('visibilitychange');assert.equal(polling().length,0);
@@ -1572,15 +1596,21 @@ async function verifyAutoCheckinIsBackendOwned() {
 
 async function verifyModelMappingControls() {
   const elements = makePageElements(), document = makeDocument(elements), {window} = makeWindow(makeTimers());
-  let saved = {};
+  let saved = {}, zeroModels = {};
   async function fetch(url, options = {}) {
+    if (url.endsWith('/zero-balance-models')) {
+      assert.equal(options.headers.get('X-Account-Manager'), '1');
+      const body = JSON.parse(options.body);
+      zeroModels = body.enabled ? {[body.scope]: [body.upstream]} : {};
+      return jsonResponse({zero_balance_models:zeroModels});
+    }
     if (url.endsWith('/model-mappings')) {
       assert.equal(options.headers.get('X-Account-Manager'), '1');
       const body = JSON.parse(options.body);
       if (body.name === null) saved = {}; else saved = {[body.scope]: {[body.upstream]: body.name}};
       return jsonResponse({mappings:saved});
     }
-    if (url.includes('/model-routing')) return jsonResponse({models:{},routes:{},mappings:saved});
+    if (url.includes('/model-routing')) return jsonResponse({models:{},routes:{},mappings:saved,zero_balance_models:zeroModels});
     if (url.endsWith('/accounts')) return jsonResponse(snapshotFixture([]));
     if (url.endsWith('/settings')) return jsonResponse(settingsFixture());
     return jsonResponse({});
@@ -1597,6 +1627,16 @@ async function verifyModelMappingControls() {
   assert.equal(elements['mapping-dialog'].open, true, 'saving keeps the mapping dialog open');
   assert.ok(walk(elements['mapping-list']).some(node => node.textContent === 'loomy · fake → separate'));
   await elements['mapping-close'].dispatch('click');
+  await elements['zero-balance-open'].dispatch('click');
+  assert.equal(elements['zero-balance-dialog'].open, true);
+  elements['zero-balance-scope'].value='loomy'; elements['zero-balance-upstream'].value='fake';
+  await elements['zero-balance-save'].dispatch('click'); await flushMany();
+  assert.deepEqual(zeroModels, {loomy:['fake']});
+  assert.ok(walk(elements['zero-balance-list']).some(node => node.textContent === 'loomy · fake'));
+  await walk(elements['zero-balance-list']).find(node => node.textContent === '移除').dispatch('click'); await flushMany();
+  assert.deepEqual(zeroModels, {});
+  await elements['zero-balance-close'].dispatch('click');
+  assert.equal(elements['zero-balance-dialog'].open, false);
   assert.equal(elements['mapping-dialog'].open, false);
   await elements['mapping-open'].dispatch('click');
   assert.ok(walk(elements['mapping-list']).some(node => node.textContent === 'loomy · fake → separate'));
@@ -1610,7 +1650,7 @@ async function verifyRecentOverviewRows() {
   const elements=makePageElements(),document=makeDocument(elements),timers=makeTimers(),{window}=makeWindow(timers);
   let rows=[{provider:'trae',account_id:'one',requests:1,models:{m:1},recent_models:['m'],started_at:100,last_token_at:100,last_output_at:100,active_last_output_at:100,usage_source:'upstream'}];
   async function fetch(url) {
-    if(url.endsWith('/overview'))return jsonResponse({pid:42,server_time:110,active_requests:rows.reduce((n,r)=>n+r.requests,0),active_accounts:rows.filter(r=>r.requests>0).length,excluded_nontext_parts:0,tokens:{input_tokens:3,output_tokens:1},usage_sources:{upstream:1,estimated:0,mixed:0},average_output_tps:null,series:[],accounts:rows});
+    if(url.endsWith('/overview'))return jsonResponse({pid:42,server_time:110,active_requests:rows.reduce((n,r)=>n+r.requests,0),waiting_requests:rows.reduce((n,r)=>n+(r.waiting_requests||0),0),active_accounts:rows.filter(r=>r.requests>0).length,excluded_nontext_parts:0,tokens:{input_tokens:3,output_tokens:1},usage_sources:{upstream:1,estimated:0,mixed:0},average_output_tps:null,series:[],accounts:rows});
     if(url.endsWith('/accounts'))return jsonResponse(snapshotFixture([]));
     if(url.endsWith('/settings'))return jsonResponse(settingsFixture());return jsonResponse({});
   }
@@ -1623,6 +1663,11 @@ async function verifyRecentOverviewRows() {
   assert.ok(walk(original).some(n=>n.textContent==='暂无进行中请求'));
   assert.ok(walk(original).some(n=>n.textContent==='近期有用量'));
   assert.ok(walk(original).some(n=>n.textContent==='m · constructor'));
+  rows=[{...rows[0],waiting_requests:2,usage_source:null}];await poll();
+  assert.equal(elements['overview-waiting-count'].textContent,'2 个请求重试等待中');
+  assert.ok(walk(original).some(n=>n.textContent==='重试等待'));
+  assert.ok(walk(original).some(n=>n.textContent.includes('2 个请求重试等待中')));
+  rows=[{...rows[0],waiting_requests:0,usage_source:'upstream'}];
   rows=[{...rows[0],requests:1,models:{m:1},started_at:110,active_last_output_at:null}];await poll();
   assert.equal(elements['overview-accounts'].children[0],original);
   assert.ok(walk(original).some(n=>n.textContent==='等待输出'),'past output must not mark a new request as receiving');
@@ -1834,6 +1879,145 @@ async function verifyLoomyLoginDialog() {
   assert.equal(elements['loomy-login'].hidden, true);
 }
 
+async function verifyDumateDesktopImport() {
+  const elements = makePageElements(), document = makeDocument(elements), {window} = makeWindow(makeTimers());
+  const writes = [];
+  let autoEnabled = false, unknownCredits = false, webStatus = 'pending';
+  async function fetch(url) {
+    if (url.endsWith('/accounts')) return jsonResponse(snapshotFixture([]));
+    if (url.endsWith('/settings')) return jsonResponse(settingsFixture());
+    return jsonResponse({});
+  }
+  fetch.dumate = async (url, options = {}) => {
+    if (url.endsWith('/desktop-profiles')) return jsonResponse({profiles:[{profile_id:'p1',nickname:'桌面账号',usable:true,linked:false}]});
+    if (url.endsWith('/dumate/accounts')) return jsonResponse({accounts:[{id:'a1',nickname:'已有账号',profile_id:'p1', checkin:{status:'unknown'}}],settings:{auto_checkin_enabled:autoEnabled},active_account_id:null});
+    if (url.endsWith('/dumate/accounts/a1/credits')) return jsonResponse({remaining:unknownCredits ? null : 12,total:20,used:8,packages:[],partial:true,unknown_count:1});
+    if (url.endsWith('/dumate/accounts/a1/checkin-status')) return jsonResponse({status:'unknown',message:'状态未确认'});
+    if (url.endsWith('/dumate/accounts/a1/active')) { writes.push({action:'active',marked:options.headers.get('X-Account-Manager')}); return jsonResponse({ok:true}); }
+    if (url.endsWith('/dumate/settings')) { autoEnabled = JSON.parse(options.body).auto_checkin_enabled; return jsonResponse({auto_checkin_enabled:autoEnabled}); }
+    if (url.endsWith('/dumate/logins')) { writes.push({action:'web-start',body:JSON.parse(options.body),marked:options.headers.get('X-Account-Manager')}); return jsonResponse({job_id:'job1'}); }
+    if (url.endsWith('/dumate/logins/job1/poll')) return jsonResponse({status:webStatus,account_id:'a1'});
+    if (url.endsWith('/dumate/logins/job1')) { writes.push({action:'web-cancel',marked:options.headers.get('X-Account-Manager')}); return jsonResponse({status:'cancelled'}); }
+    if (url.endsWith('/import-desktop')) {
+      writes.push({body:JSON.parse(options.body), marked:options.headers.get('X-Account-Manager')});
+      return jsonResponse({account_id:'a1'});
+    }
+    return jsonResponse({ok:true});
+  };
+  startPage(document, window, fetch); await flushMany();
+  await elements['dumate-add'].dispatch('click'); await flushMany();
+  assert.equal(elements['dumate-login'].hidden, false);
+  assert.equal(elements['dumate-profile'].options.length, 1);
+  elements['dumate-profile'].value = 'p1';
+  await elements['dumate-submit'].dispatch('click'); await flushMany();
+  assert.deepEqual(writes[0], {body:{profile_id:'p1'}, marked:'1'});
+  assert.equal(elements['dumate-login'].hidden, true);
+  const relogin = walk(elements['dumate-list']).find(node => node.textContent === '重新登录');
+  assert.ok(relogin); await relogin.dispatch('click'); await flushMany();
+  elements['dumate-profile'].value = 'p1';
+  await elements['dumate-submit'].dispatch('click'); await flushMany();
+  assert.deepEqual(writes[1], {body:{profile_id:'p1',account_id:'a1'}, marked:'1'});
+  const nodes = () => walk(elements['dumate-list']);
+  const checkbox = nodes().find(node => node.type === 'checkbox');
+  assert.equal(checkbox.checked, false);
+  checkbox.checked = true; await checkbox.dispatch('change'); await flushMany();
+  assert.equal(autoEnabled, true);
+  await nodes().find(node => node.textContent === '查询积分').dispatch('click'); await flushMany();
+  assert.ok(nodes().some(node => node.textContent.includes('剩余积分：12') && node.textContent.includes('不完整')));
+  unknownCredits = true;
+  await nodes().find(node => node.textContent === '刷新积分').dispatch('click'); await flushMany();
+  assert.ok(nodes().some(node => node.textContent.includes('上游未提供可解析的积分额度')));
+  await nodes().find(node => node.textContent === '查询签到').dispatch('click'); await flushMany();
+  assert.ok(nodes().some(node => node.textContent === '状态未确认'));
+  await nodes().find(node => node.textContent === '设为默认').dispatch('click'); await flushMany();
+  assert.deepEqual(writes[2], {action:'active',marked:'1'});
+  await elements['dumate-add'].dispatch('click'); await flushMany();
+  await elements['dumate-web-start'].dispatch('click'); await flushMany();
+  assert.deepEqual(writes[3], {action:'web-start',body:{},marked:'1'});
+  assert.equal(elements['dumate-web-cancel'].hidden, false);
+  await elements['dumate-web-cancel'].dispatch('click'); await flushMany();
+  assert.deepEqual(writes[4], {action:'web-cancel',marked:'1'});
+  assert.equal(elements['dumate-web-cancel'].hidden, true);
+  await elements['dumate-close'].dispatch('click');
+  const webRelogin = walk(elements['dumate-list']).find(node => node.textContent === '重新登录');
+  await webRelogin.dispatch('click'); await flushMany();
+  webStatus = 'success';
+  await elements['dumate-web-start'].dispatch('click'); await flushMany();
+  assert.deepEqual(writes[5], {action:'web-start',body:{account_id:'a1'},marked:'1'});
+  assert.equal(elements['dumate-login'].hidden, true);
+}
+
+async function verifyCodeArtsLinkedProfileAndRefresh() {
+  const elements=makePageElements(), document=makeDocument(elements), {window}=makeWindow(makeTimers());
+  let status='expired';
+  async function fetch(url) {
+    if (url.endsWith('/accounts')) return jsonResponse(snapshotFixture([]));
+    if (url.endsWith('/settings')) return jsonResponse(settingsFixture());
+    return jsonResponse({});
+  }
+  fetch.codearts = async url => {
+    if (url.endsWith('/desktop-profiles')) return jsonResponse({profiles:[{profile_id:'p1',nickname:'hawky',usable:true,linked:true,linked_account_id:'a1'}]});
+    if (url.endsWith('/codearts/accounts')) return jsonResponse({accounts:[{id:'a1',nickname:'hawky',auth:{source:'desktop',status,expires_at:'2026-12-06T04:04:20Z'}}],settings:{auto_checkin_enabled:false}});
+    return jsonResponse({});
+  };
+  startPage(document,window,fetch); await flushMany();
+  let nodes=()=>walk(elements['codearts-list']);
+  assert.ok(nodes().some(node=>node.textContent.includes('已过期')));
+  status='valid'; await document.dispatch('visibilitychange'); await flushMany();
+  assert.ok(nodes().some(node=>node.textContent.includes('有效')));
+  await elements['codearts-add'].dispatch('click'); await flushMany();
+  assert.equal(elements['codearts-profile'].options.length,1);
+  assert.equal(elements['codearts-profile'].options[0].disabled,true);
+  assert.ok(elements['codearts-status'].textContent.includes('已关联'));
+  await elements['codearts-close'].dispatch('click');
+  await nodes().find(node=>node.tagName==='BUTTON' && node.textContent==='重新登录').dispatch('click');
+  await flushMany();
+  assert.equal(elements['codearts-profile'].options.length,1);
+  assert.equal(elements['codearts-profile'].options[0].disabled,false);
+  assert.ok(elements['codearts-profile'].options[0].textContent.includes('hawky'));
+}
+
+async function verifyCodeArtsDesktopImport() {
+  const elements = makePageElements(), document = makeDocument(elements), {window} = makeWindow(makeTimers());
+  let active = false, autoEnabled = false; const writes = [];
+  async function fetch(url) {
+    if (url.endsWith('/accounts')) return jsonResponse(snapshotFixture([]));
+    if (url.endsWith('/settings')) return jsonResponse(settingsFixture());
+    return jsonResponse({});
+  }
+  fetch.codearts = async (url, options = {}) => {
+    if (url.endsWith('/desktop-profiles')) return jsonResponse({profiles:[{profile_id:'p1',nickname:'桌面账号',usable:true,linked:false}]});
+    if (url.endsWith('/codearts/accounts')) return jsonResponse({accounts:[{id:'a1',nickname:'账号',checkin:{status:'unknown'}}],settings:{auto_checkin_enabled:autoEnabled},active_account_id:active?'a1':null});
+    if (url.endsWith('/codearts/accounts/a1/credits')) return jsonResponse({remaining:null,partial:true,packages:[]});
+    if (url.endsWith('/codearts/accounts/a1/models')) return jsonResponse({data:[{id:'test-model'}],source:'live'});
+    if (url.endsWith('/codearts/accounts/a1/checkin-status')) return jsonResponse({status:'unchecked',claimable:true});
+    if (url.endsWith('/codearts/accounts/a1/checkin')) { writes.push({kind:'claim',marker:options.headers.get('X-Account-Manager')}); return jsonResponse({status:'unknown',message:'未确认'}); }
+    if (url.endsWith('/codearts/accounts/a1/active')) { active=true; writes.push({kind:'active',marker:options.headers.get('X-Account-Manager')}); return jsonResponse({ok:true}); }
+    if (url.endsWith('/codearts/settings')) { autoEnabled=JSON.parse(options.body).auto_checkin_enabled; return jsonResponse({auto_checkin_enabled:autoEnabled}); }
+    if (url.endsWith('/import-desktop')) { writes.push({kind:'import',body:JSON.parse(options.body),marker:options.headers.get('X-Account-Manager')}); return jsonResponse({account_id:'a1'}); }
+    return jsonResponse({ok:true});
+  };
+  startPage(document,window,fetch); await flushMany();
+  await elements['codearts-add'].dispatch('click'); await flushMany();
+  assert.equal(elements['codearts-login'].hidden,false);
+  elements['codearts-profile'].value='p1'; await elements['codearts-submit'].dispatch('click'); await flushMany();
+  assert.deepEqual(writes[0],{kind:'import',body:{profile_id:'p1'},marker:'1'});
+  const nodes=()=>walk(elements['codearts-list']);
+  assert.ok(nodes().find(n=>n.textContent==='签到').disabled,'unknown status cannot be claimed');
+  await nodes().find(n=>n.textContent==='查询签到').dispatch('click'); await flushMany();
+  assert.equal(nodes().find(n=>n.textContent==='签到').disabled,false);
+  await nodes().find(n=>n.textContent==='签到').dispatch('click'); await flushMany();
+  assert.equal(writes.find(x=>x.kind==='claim').marker,'1');
+  await nodes().find(n=>n.textContent==='查询积分').dispatch('click'); await flushMany();
+  assert.ok(nodes().some(n=>n.textContent.includes('上游未提供可解析的积分额度')));
+  await nodes().find(n=>n.textContent==='查看模型').dispatch('click'); await flushMany();
+  assert.ok(nodes().some(n=>n.textContent==='test-model'));
+  await nodes().find(n=>n.textContent==='设为默认').dispatch('click'); await flushMany();
+  assert.equal(writes.find(x=>x.kind==='active').marker,'1');
+  const checkbox=nodes().find(n=>n.type==='checkbox'); checkbox.checked=true; await checkbox.dispatch('change'); await flushMany();
+  assert.equal(autoEnabled,true);
+}
+
 async function verifyLoomyStatusFeedback() {
   const elements = makePageElements(), document = makeDocument(elements), {window} = makeWindow(makeTimers());
   elements['loomy-login'].hidden = true;
@@ -2013,7 +2197,38 @@ async function verifyCatTravelControls() {
   assert.match(walk(findAccountCard(elements, 'existing')).map(node => node.textContent).join(' '), /已派出/);
 }
 
+async function verifyAccountNotes() {
+  const elements = makePageElements(), document = makeDocument(elements), {window} = makeWindow(makeTimers());
+  const saves = [];
+  window.prompt = () => '<operator note>';
+  async function fetch(url, options = {}) {
+    if (url.endsWith('/account-notes')) {
+      if (options.method === 'PUT') {
+        const body = JSON.parse(options.body); saves.push(body);
+        assert.equal(options.headers.get('X-Account-Manager'), '1');
+        return jsonResponse(body);
+      }
+      return jsonResponse({notes:[{provider:'workbuddy',account_id:'existing',note:'previous'}]});
+    }
+    if (url.endsWith('/accounts')) return jsonResponse(snapshotFixture());
+    if (url.endsWith('/settings')) return jsonResponse(settingsFixture());
+    if (url.endsWith('/model-routing')) return jsonResponse({models:{},routes:{}});
+    return jsonResponse({});
+  }
+  startPage(document, window, fetch);
+  await flush(); await flush(); await flush();
+  const nodes = walk(elements['account-list']);
+  const value = nodes.find(node => node.className === 'account-note-value');
+  const edit = nodes.find(node => node.tagName === 'BUTTON' && node.textContent === '编辑备注');
+  assert.ok(value && edit);
+  assert.ok(value.textContent.includes('previous'));
+  await edit.dispatch('click');
+  assert.deepEqual(saves[0], {provider:'workbuddy',account_id:'existing',note:'<operator note>'});
+  assert.ok(value.textContent.includes('<operator note>'));
+}
+
 (async () => {
+  await verifyAccountNotes();
   await verifyOverviewPolling();
   await verifyRecentOverviewRows();
   await verifyAllHistorySources();
@@ -2024,6 +2239,9 @@ async function verifyCatTravelControls() {
   await verifyHistoryOverview();
   await verifyModelMappingControls();
   await verifyLoomyLoginDialog();
+  await verifyDumateDesktopImport();
+  await verifyCodeArtsDesktopImport();
+  await verifyCodeArtsLinkedProfileAndRefresh();
   await verifyLoomyStatusFeedback();
   await verifyQoderGlobalControls();
   await verifyQoderProviderControls();
@@ -2111,9 +2329,12 @@ def test_unified_account_list_and_provider_dialog():
     for control in ("add-account-button", "login-progress", "account-list", "trae-list", "auto-switch-toggle", "auto-checkin-toggle", "trae-auto"):
         assert parser.controls[control] == "accounts-heading"
     assert parser.controls["mapping-open"] == "routing-heading"
+    assert parser.controls["zero-balance-open"] == "routing-heading"
     for control in ("mapping-scope", "mapping-upstream", "mapping-name", "mapping-save", "mapping-list"):
         assert parser.dialog_controls[control] == "mapping-dialog"
         assert control not in parser.controls
+    for control in ("zero-balance-scope", "zero-balance-upstream", "zero-balance-save", "zero-balance-list"):
+        assert parser.dialog_controls[control] == "zero-balance-dialog"
     text = ADMIN_HTML.read_text(encoding="utf-8")
     assert 'id="add-account-dialog"' in text
     assert 'role="dialog"' in text
