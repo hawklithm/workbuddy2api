@@ -292,9 +292,9 @@ class FailoverState:
 failover_state = FailoverState()
 
 
-def get_loomy_accounts(manager):
+def get_loomy_accounts(manager, create=False):
     loomy = getattr(manager, 'loomy_accounts', None)
-    if loomy is None and (Path(manager.store.root) / 'loomy' / 'accounts.json').is_file():
+    if loomy is None and (create or (Path(manager.store.root) / 'loomy' / 'accounts.json').is_file()):
         from codebuddy_proxy.loomy_accounts import LoomyAccounts
         with manager._lock:
             loomy = getattr(manager, 'loomy_accounts', None)

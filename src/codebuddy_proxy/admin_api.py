@@ -1479,7 +1479,45 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
 
     @router.get('/admin/api/loomy/accounts')
     async def loomy_list():
-        return await loomy_manager().snapshot()
+        try:
+            return await loomy_manager().snapshot()
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.patch('/admin/api/loomy/settings')
+    async def loomy_settings(request: Request):
+        _require_write_header(request)
+        payload = await _read_json_object(request, _MAX_SETTINGS_BODY)
+        if set(payload) != {'auto_checkin_enabled'} or type(payload['auto_checkin_enabled']) is not bool:
+            raise HTTPException(400, '请求参数无效')
+        try:
+            return await loomy_manager().settings(payload)
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.post('/admin/api/loomy/accounts/{account_id}/device-evidence')
+    async def loomy_device_evidence_start(account_id: str, request: Request):
+        _require_write_header(request)
+        try:
+            return await loomy_manager().device_evidence.start(account_id)
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.post('/admin/api/loomy/accounts/{account_id}/device-evidence/poll')
+    async def loomy_device_evidence_poll(account_id: str, request: Request):
+        _require_write_header(request)
+        try:
+            return await loomy_manager().device_evidence.poll(account_id)
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.delete('/admin/api/loomy/accounts/{account_id}/device-evidence')
+    async def loomy_device_evidence_cancel(account_id: str, request: Request):
+        _require_write_header(request)
+        try:
+            return await loomy_manager().device_evidence.cancel(account_id)
+        except Exception as exc:
+            _raise_manager_error(exc)
 
     @router.post('/admin/api/loomy/sms')
     async def loomy_sms(request: Request):
@@ -1489,6 +1527,25 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
             raise HTTPException(400, '请求参数无效')
         try:
             return await loomy_manager().send_sms(payload['phone'], payload.get('account_id'))
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.post('/admin/api/loomy/sms/verify')
+    async def loomy_sms_verify(request: Request):
+        _require_write_header(request)
+        payload = await _read_json_object(request, _MAX_LOGIN_BODY)
+        if set(payload) != {'job_id'} or not isinstance(payload['job_id'], str):
+            raise HTTPException(400, '请求参数无效')
+        try:
+            return await loomy_manager().verify_sms(payload['job_id'])
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.delete('/admin/api/loomy/sms/{job_id}')
+    async def loomy_sms_cancel(job_id: str, request: Request):
+        _require_write_header(request)
+        try:
+            return await loomy_manager().cancel_sms(job_id)
         except Exception as exc:
             _raise_manager_error(exc)
 
@@ -1533,6 +1590,30 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
         _require_write_header(request)
         try:
             return await loomy_manager().checkin(account_id)
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.get('/admin/api/loomy/accounts/{account_id}/reward-verification')
+    async def loomy_reward_challenge(account_id: str):
+        try:
+            return await loomy_manager().reward_challenge(account_id)
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.post('/admin/api/loomy/accounts/{account_id}/reward-verification')
+    async def loomy_reward_verify(account_id: str, request: Request):
+        _require_write_header(request)
+        payload = await _read_json_object(request, 20000)
+        try:
+            return await loomy_manager().verify_reward(account_id, payload)
+        except Exception as exc:
+            _raise_manager_error(exc)
+
+    @router.delete('/admin/api/loomy/accounts/{account_id}/reward-verification')
+    async def loomy_reward_cancel(account_id: str, request: Request):
+        _require_write_header(request)
+        try:
+            return await loomy_manager().cancel_reward(account_id)
         except Exception as exc:
             _raise_manager_error(exc)
 

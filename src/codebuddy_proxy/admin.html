@@ -622,8 +622,16 @@
           <label class="loomy-field" for="loomy-phone"><span data-i18n="loomy.phone">手机号</span><input id="loomy-phone" type="tel" inputmode="numeric" autocomplete="tel" maxlength="11" placeholder="请输入手机号" data-i18n-placeholder="loomy.phonePlaceholder"></label>
           <div class="loomy-field"><label for="loomy-code" data-i18n="loomy.code">短信验证码</label><div class="loomy-code-row"><input id="loomy-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="请输入验证码" data-i18n-placeholder="loomy.codePlaceholder"><button id="loomy-send" class="button" type="button" data-i18n="loomy.send">获取验证码</button></div></div>
           <p id="loomy-status" class="loomy-status" role="status" aria-live="polite"></p>
+          <a id="loomy-verification" target="_blank" rel="noopener noreferrer" hidden>打开 Loomy 人机验证</a>
           <button id="loomy-submit" class="button primary loomy-submit" type="button" data-i18n="loomy.submit">登录并关联</button>
         </div>
+      </div>
+    </div>
+    <div id="loomy-reward-dialog" class="modal-backdrop" hidden>
+      <div class="modal-card loomy-dialog" role="dialog" aria-modal="true" aria-labelledby="loomy-reward-title">
+        <div class="modal-heading"><h2 id="loomy-reward-title">Loomy 安全验证</h2><button id="loomy-reward-close" class="modal-close" type="button" aria-label="关闭">×</button></div>
+        <p id="loomy-reward-status" class="loomy-status" role="status">请完成安全验证</p>
+        <iframe id="loomy-reward-frame" title="Loomy 安全验证" sandbox="allow-scripts allow-forms" style="width:100%;height:360px;border:0"></iframe>
       </div>
     </div>
   </main>
@@ -778,7 +786,7 @@
           "dumate.auto": "自动签到",
           "dumate.statusUnknown": "签到状态未知",
           "codearts.authDesktop": "桌面关联", "codearts.authDesktopRenewal": "依赖客户端续期", "codearts.authOauth": "独立授权", "codearts.authValid": "有效", "codearts.authExpired": "已过期", "codearts.authRenewalDue": "待续期", "codearts.authReauthorize": "需重新授权", "codearts.authUnavailable": "不可用", "codearts.authExpires": "有效期至", "codearts.successOther": "已关联另一个 CodeArts 账号，原账号保持不变。", "codearts.title": "关联 CodeArts Agent 账号", "codearts.description": "选择浏览器授权登录，或关联本机 CodeArts Agent 桌面账号。凭据不会显示在页面中。", "codearts.profile": "桌面账号", "codearts.submit": "验证并关联", "codearts.oauthStart": "浏览器授权登录", "codearts.empty": "未找到可用的桌面登录账号，也可以使用浏览器授权登录。", "codearts.success": "CodeArts Agent 账号关联成功。", "codearts.delete": "确定删除这个 CodeArts Agent 账号？", "codearts.checkinUnknown": "签到状态未知，请先查询。", "codearts.auto": "自动领取每日签到积分",
-          "codearts.authRejected": "刷新令牌被授权服务拒绝", "codearts.authUnconfirmed": "续期结果未确认", "codearts.authRetry": "连接失败，稍后重试续期",
+          "codearts.authRejected": "刷新令牌被授权服务拒绝", "codearts.authUnconfirmed": "续期结果未确认，当前凭据到期后需重新授权", "codearts.authRetry": "连接失败，稍后重试续期",
           "account.note": "备注", "account.noteEdit": "编辑备注", "account.noteEmpty": "暂无备注", "account.notePrompt": "输入账号备注（最多 120 字，留空可清除）",
           "codearts.profileLinked": "已关联", "codearts.profileOther": "已关联其他账号", "codearts.profileExpired": "凭据不可用", "codearts.profileLinkedHint": "当前桌面账号已关联，请在对应账号卡片点击重新登录。",
           "qoder.keepalive": "令牌保活",
@@ -861,6 +869,7 @@
           "loomy.submitting": "登录中…",
           "loomy.invalidPhone": "请输入有效的 11 位手机号。",
           "loomy.sent": "验证码已发送，请查收短信。",
+          "loomy.verifyPending": "请打开人机验证链接完成验证，验证通过后将自动发送短信。",
           "loomy.getCodeFirst": "请先获取验证码。",
           "loomy.invalidCode": "请输入短信验证码。",
           "loomy.success": "Loomy 账号关联成功。",
@@ -1258,7 +1267,7 @@
           "dumate.auto": "Automatic check-in",
           "dumate.statusUnknown": "Check-in status unknown",
           "codearts.authDesktop": "Desktop link", "codearts.authDesktopRenewal": "Renewed by desktop client", "codearts.authOauth": "Independent login", "codearts.authValid": "Valid", "codearts.authExpired": "Expired", "codearts.authRenewalDue": "Renewal due", "codearts.authReauthorize": "Reauthorization required", "codearts.authUnavailable": "Unavailable", "codearts.authExpires": "Expires", "codearts.successOther": "A different CodeArts account was linked; the original account was kept.", "codearts.title": "Link a CodeArts Agent account", "codearts.description": "Sign in through your browser or link a local CodeArts Agent desktop account. Credentials are not shown here.", "codearts.profile": "Desktop account", "codearts.submit": "Verify and link", "codearts.oauthStart": "Sign in through browser", "codearts.empty": "No usable desktop account found. You can sign in through your browser.", "codearts.success": "CodeArts Agent account linked.", "codearts.delete": "Delete this CodeArts Agent account?", "codearts.checkinUnknown": "Check-in status unknown. Check status first.", "codearts.auto": "Automatically claim daily check-in credits",
-          "codearts.authRejected": "Refresh token rejected", "codearts.authUnconfirmed": "Renewal result unknown", "codearts.authRetry": "Connection failed; retrying renewal",
+          "codearts.authRejected": "Refresh token rejected", "codearts.authUnconfirmed": "Renewal result unknown; reauthorize when the current credential expires", "codearts.authRetry": "Connection failed; retrying renewal",
           "account.note": "Note", "account.noteEdit": "Edit note", "account.noteEmpty": "No note", "account.notePrompt": "Enter a note (up to 120 characters; leave empty to clear)",
           "codearts.profileLinked": "Already linked", "codearts.profileOther": "Linked to another account", "codearts.profileExpired": "Credentials unavailable", "codearts.profileLinkedHint": "This desktop account is already linked; use Re-login on its account card.",
           "qoder.keepalive": "Token keepalive",
@@ -1341,6 +1350,7 @@
           "loomy.submitting": "Signing in…",
           "loomy.invalidPhone": "Enter a valid 11-digit phone number.",
           "loomy.sent": "Verification code sent. Check your messages.",
+          "loomy.verifyPending": "Open the verification link. The code will be sent automatically after verification.",
           "loomy.getCodeFirst": "Request a verification code first.",
           "loomy.invalidCode": "Enter your verification code.",
           "loomy.success": "Loomy account linked.",
@@ -3714,9 +3724,79 @@
       const loomySend = document.getElementById('loomy-send');
       const loomySubmit = document.getElementById('loomy-submit');
       const loomyClose = document.getElementById('loomy-close');
-      let loomyJob = null, loomyTarget = null, loomyGeneration = 0, loomyReturnFocus = null;
+      const loomyVerification = document.getElementById('loomy-verification');
+      const loomyRewardDialog = document.getElementById('loomy-reward-dialog');
+      const loomyRewardFrame = document.getElementById('loomy-reward-frame');
+      const loomyRewardStatus = document.getElementById('loomy-reward-status');
+      const loomyRewardClose = document.getElementById('loomy-reward-close');
+      let loomyReward = null;
+      let loomyJob = null, loomyTarget = null, loomyGeneration = 0, loomyReturnFocus = null, loomyPollTimer = null, loomySmsReady = false;
       let loomyAccounts = [];
+      let loomySettings = {auto_checkin_enabled:false}, loomySettingsBusy = false;
       const loomyCheckins = new Map();
+      const loomyEvidence = new Map();
+      function closeLoomyReward(cancel = true) {
+        const current = loomyReward; loomyReward = null;
+        loomyRewardDialog.hidden = true; loomyRewardFrame.srcdoc = '';
+        if (cancel && current) void request(current.base, {method:'DELETE', write:true}).catch(() => {});
+      }
+      async function openLoomyReward(account) {
+        if (loomyReward?.account.id === account.id) return;
+        closeLoomyReward();
+        const base = '/loomy/accounts/' + encodeURIComponent(account.id) + '/reward-verification';
+        try {
+          const challenge = await request(base);
+          if (challenge.status !== 'pending' || !/^[A-Za-z0-9_-]{1,128}$/.test(challenge.captcha_id)) throw new Error('验证已过期，请重新签到');
+          const nonce = Array.from(window.crypto.getRandomValues(new Uint8Array(24)), b => b.toString(16).padStart(2,'0')).join('');
+          loomyReward = {base, account, nonce}; loomyRewardStatus.textContent = '请完成安全验证'; loomyRewardDialog.hidden = false;
+          const config = JSON.stringify({captchaId:challenge.captcha_id, nonce, origin:window.location.origin}).replace(/</g, '\\u003c');
+          const script = `const c=${config};const send=(type,materials)=>parent.postMessage({type,nonce:c.nonce,materials},c.origin);const s=document.createElement('script');s.src='https://static.geetest.com/v4/gt4.js';s.referrerPolicy='no-referrer';s.onerror=()=>send('error');s.onload=()=>{try{window.initGeetest4({captchaId:c.captchaId,product:'bind',language:'zho',https:true,apiServers:['gcaptcha4.geetest.com']},g=>{g.onReady(()=>g.showCaptcha());g.onSuccess(()=>{const v=g.getValidate();send('success',{lot_number:v?.lot_number,captcha_output:v?.captcha_output,pass_token:v?.pass_token,gen_time:String(v?.gen_time??'')})});g.onError(()=>send('error'));g.onClose(()=>send('cancel'));g.appendTo('#captcha')})}catch(e){send('error')}};document.head.append(s);`;
+          loomyRewardFrame.srcdoc = '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\' https://static.geetest.com https://gcaptcha4.geetest.com; connect-src https://static.geetest.com https://gcaptcha4.geetest.com; img-src data: blob: https://static.geetest.com https://gcaptcha4.geetest.com; style-src \'unsafe-inline\' https://static.geetest.com https://gcaptcha4.geetest.com; font-src https://static.geetest.com https://gcaptcha4.geetest.com; frame-src https://static.geetest.com https://gcaptcha4.geetest.com"><div id="captcha"></div><scr'+'ipt>'+script+'</scr'+'ipt>';
+        } catch (error) { showErrorNotice(error); }
+      }
+      loomyRewardClose.addEventListener('click', () => closeLoomyReward());
+      window.addEventListener('message', async event => {
+        const current = loomyReward;
+        if (!current || event.source !== loomyRewardFrame.contentWindow || event.origin !== 'null' || event.data?.nonce !== current.nonce) return;
+        if (event.data.type !== 'success') { loomyRewardStatus.textContent = '安全验证未完成，请关闭后重试'; return; }
+        if (current.submitting) return;
+        current.submitting = true;
+        loomyRewardStatus.textContent = '正在确认签到…';
+        try {
+          const result = await request(current.base, {method:'POST', write:true, body:event.data.materials});
+          if (loomyReward !== current) return;
+          const checkin = loomyCheckins.get(current.account.id) || {busy:false};
+          checkin.status = result.status; checkin.message = result.message || '签到完成'; loomyCheckins.set(current.account.id, checkin);
+          creditViews.delete(`loomy:${current.account.id}`); closeLoomyReward(false); renderLoomy();
+        } catch (error) { if (loomyReward === current) { current.submitting = false; loomyRewardStatus.textContent = error.message; } }
+      });
+      async function startLoomyEvidence(account) {
+        const current = loomyEvidence.get(account.id);
+        if (current?.pending) return;
+        const state = {pending:true, message:'正在准备设备资料授权…', url:'', timer:null};
+        loomyEvidence.set(account.id, state); renderLoomy();
+        const base = '/loomy/accounts/' + encodeURIComponent(account.id) + '/device-evidence';
+        try {
+          const started = await request(base, {method:'POST', write:true});
+          if (loomyEvidence.get(account.id) !== state) return;
+          state.url = started.open_url; state.message = '请打开授权页面完成设备资料采集。'; renderLoomy();
+          async function poll() {
+            if (loomyEvidence.get(account.id) !== state || !state.pending) return;
+            try {
+              const result = await request(base + '/poll', {method:'POST', write:true});
+              if (loomyEvidence.get(account.id) !== state || !state.pending) return;
+              if (result.status === 'pending') { state.timer = window.setTimeout(poll, 2000); return; }
+              state.pending = false; state.url = ''; state.status = result.status;
+              state.message = result.status === 'ready' ? '设备资料已获取' : '设备资料未获取，请重新授权'; renderLoomy();
+            } catch (error) {
+              if (loomyEvidence.get(account.id) !== state) return;
+              state.pending = false; state.url = ''; state.message = error.message; renderLoomy();
+              void request(base, {method:'DELETE', write:true}).catch(() => {});
+            }
+          }
+          void poll();
+        } catch (error) { state.pending = false; state.message = error.message; renderLoomy(); }
+      }
       function loomyMessage(message, error = false) {
         loomyStatus.textContent = message;
         loomyStatus.className = error ? 'loomy-status error' : 'loomy-status';
@@ -3728,25 +3808,48 @@
         loomySubmit.textContent = t(busy && action === 'login' ? 'loomy.submitting' : 'loomy.submit');
       }
       function openLoomyLogin(target = null, returnFocus = addButton) {
-        loomyGeneration += 1; loomyTarget = target; loomyJob = null; loomyReturnFocus = returnFocus;
+        loomyGeneration += 1; loomyTarget = target; loomyJob = null; loomySmsReady = false; loomyReturnFocus = returnFocus;
         loomyPhone.value = ''; loomyCode.value = ''; loomyMessage(''); loomyBusy(false);
+        loomyVerification.hidden = true; loomyVerification.removeAttribute('href');
         loomyLogin.hidden = false;
         if (loomyPhone.focus) loomyPhone.focus();
       }
       function closeLoomyLogin() {
-        loomyGeneration += 1; loomyLogin.hidden = true; loomyJob = null; loomyTarget = null;
+        const job = loomyJob; loomyJob = null; loomySmsReady = false;
+        window.clearTimeout(loomyPollTimer); loomyPollTimer = null;
+        if (job) void request(`/loomy/sms/${encodeURIComponent(job)}`, {method:'DELETE', write:true}).catch(() => {});
+        loomyGeneration += 1; loomyLogin.hidden = true; loomyTarget = null;
         loomyPhone.value = ''; loomyCode.value = ''; loomyMessage(''); loomyBusy(false);
+        loomyVerification.hidden = true; loomyVerification.removeAttribute('href');
         if (loomyReturnFocus && loomyReturnFocus.focus) loomyReturnFocus.focus();
       }
       async function refreshLoomy() {
         try {
           const result = await request('/loomy/accounts');
-          loomyAccounts = result.accounts;
+          loomyAccounts = result.accounts || [];
+          loomySettings = result.settings || {auto_checkin_enabled:false};
+          for (const account of loomyAccounts) {
+            if (account.checkin && !loomyCheckins.get(account.id)?.busy) loomyCheckins.set(account.id, {busy:false, status:account.checkin.status, message:account.checkin.message || '签到状态未知'});
+            if (loomyEvidence.get(account.id)?.status === 'ready' && account.device_evidence === 'empty') loomyEvidence.delete(account.id);
+          }
           renderLoomy();
         } catch (error) { showErrorNotice(error); }
       }
       function renderLoomy() {
           loomyList.replaceChildren();
+          if (loomyAccounts.length) {
+            const toolbar = document.createElement('div'); toolbar.className = 'settings-row';
+            const label = document.createElement('label'); label.className = 'settings-copy';
+            const input = document.createElement('input'); input.type = 'checkbox';
+            input.checked = loomySettings.auto_checkin_enabled === true; input.disabled = loomySettingsBusy;
+            input.addEventListener('change', async () => {
+              loomySettingsBusy = true; input.disabled = true;
+              try { loomySettings = await request('/loomy/settings', {method:'PATCH', write:true, body:{auto_checkin_enabled:input.checked}}); }
+              catch (error) { showErrorNotice(error); }
+              finally { loomySettingsBusy = false; await refreshLoomy(); }
+            });
+            label.append(input, makeText('span', '', t('dumate.auto'))); toolbar.append(label); loomyList.append(toolbar);
+          }
           for (const account of loomyAccounts) {
             const card = document.createElement('div'); card.className = 'account-card';
             card.dataset.accountId = String(account.id);
@@ -3759,6 +3862,21 @@
             statusLine.setAttribute('role', 'status');
             statusLine.setAttribute('aria-live', 'polite');
             info.append(statusLine);
+            const evidence = loomyEvidence.get(account.id);
+            if (!evidence && account.device_evidence === 'ready') info.append(makeText('div', 'account-meta', '设备资料已获取'));
+            if (evidence) {
+              info.append(makeText('div', 'account-meta', evidence.message));
+              if (evidence.url) {
+                const link = document.createElement('a'); link.href = evidence.url; link.target = '_blank'; link.rel = 'noopener noreferrer';
+                link.textContent = '打开 Loomy 设备资料授权'; info.append(link);
+                const cancel = makeButton('取消设备资料授权', 'button small', async () => {
+                  window.clearTimeout(evidence.timer); evidence.pending = false; evidence.url = ''; evidence.message = '已取消设备资料授权'; renderLoomy();
+                  try { await request('/loomy/accounts/' + encodeURIComponent(account.id) + '/device-evidence', {method:'DELETE', write:true}); }
+                  catch (error) { evidence.message = error.message; renderLoomy(); }
+                });
+                info.append(cancel);
+              }
+            }
             info.append(renderProviderCredits('loomy', account));
             info.append(renderProviderModels('loomy', account));
             const actions = document.createElement('div'); actions.className = 'checkin-actions';
@@ -3769,8 +3887,10 @@
               renderLoomy();
               try {
                 const result = await request(base + (claim ? '/checkin' : '/checkin-status'), claim ? {method:'POST', write:true} : {});
+                checkin.status = result?.status;
                 checkin.message = result?.message || '查询完成，状态未知';
                 if (claim) creditViews.delete(`loomy:${account.id}`);
+                if (result?.status === 'verification_required') await openLoomyReward(account);
               } catch (error) { checkin.message = error.message || '积分查询失败，请稍后重试'; }
               finally { checkin.busy = false; renderLoomy(); }
             };
@@ -3778,8 +3898,11 @@
             const checkinButton = makeButton('签到', 'button small primary', () => operation(true));
             queryButton.disabled = checkinButton.disabled = checkin.busy;
             const reloginButton = makeButton('重新登录', 'button small', () => openLoomyLogin(account.id, reloginButton));
-            actions.append(queryButton, checkinButton, reloginButton,
+            const deviceButton = makeButton('更新设备资料', 'button small', () => startLoomyEvidence(account));
+            deviceButton.disabled = evidence?.pending === true;
+            actions.append(queryButton, checkinButton, reloginButton, deviceButton,
             makeButton('删除', 'button small', async () => { if (!window.confirm('确定删除该 Loomy 账号？')) return; try { await request(base, {method:'DELETE', write:true}); loomyCheckins.delete(account.id); creditViews.delete(`loomy:${account.id}`); modelViews.delete(`loomy:${account.id}`); await refreshLoomy(); } catch (error) { showErrorNotice(error); } }));
+            if (checkin.status === 'verification_required') actions.append(makeButton('完成安全验证', 'button small', () => openLoomyReward(account)));
             card.append(info, actions); loomyList.append(card);
           }
       }
@@ -3790,26 +3913,57 @@
         if (loomyLogin.hidden) return;
         if (event.key === 'Escape') { closeLoomyLogin(); return; }
         if (event.key !== 'Tab') return;
-        const choices = [loomyClose, loomyPhone, loomyCode, loomySend, loomySubmit].filter(el => !el.disabled);
+        const choices = [loomyClose, loomyPhone, loomyCode, loomySend, loomyVerification, loomySubmit].filter(el => !el.disabled && !el.hidden);
         const first = choices[0], last = choices[choices.length - 1];
         if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
         else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
       });
-      loomyPhone.addEventListener('input', () => { loomyJob = null; loomyCode.value = ''; loomyMessage(''); });
+      loomyPhone.addEventListener('input', () => {
+        const job = loomyJob; loomyGeneration += 1; loomyJob = null; loomySmsReady = false;
+        window.clearTimeout(loomyPollTimer); loomyPollTimer = null;
+        if (job) void request(`/loomy/sms/${encodeURIComponent(job)}`, {method:'DELETE', write:true}).catch(() => {});
+        loomyCode.value = ''; loomyVerification.hidden = true; loomyVerification.removeAttribute('href'); loomyMessage(''); loomyBusy(false);
+      });
       loomySend.addEventListener('click', async () => {
         const phone = loomyPhone.value.trim();
         if (!/^1[3-9]\d{9}$/.test(phone)) { loomyMessage(t('loomy.invalidPhone'), true); return; }
         const generation = loomyGeneration;
-        loomyJob = null; loomyMessage(''); loomyBusy(true, 'send');
+        loomyMessage(''); loomyBusy(true, 'send');
         try {
+          if (loomyJob) return;
           const result = await request('/loomy/sms', {method:'POST', write:true, body:{phone, ...(loomyTarget ? {account_id:loomyTarget} : {})}});
-          if (generation !== loomyGeneration) return;
-          loomyJob = result.job_id; loomyMessage(t('loomy.sent'));
+          if (generation !== loomyGeneration) {
+            if (result?.job_id) void request(`/loomy/sms/${encodeURIComponent(result.job_id)}`, {method:'DELETE', write:true}).catch(() => {});
+            return;
+          }
+          const job = result.job_id;
+          loomyJob = job; loomyVerification.href = result.verification_url;
+          async function poll() {
+            if (generation !== loomyGeneration || loomyJob !== job) return;
+            try {
+              const result = await request('/loomy/sms/verify', {method:'POST', write:true, body:{job_id:job}});
+              if (generation !== loomyGeneration || loomyJob !== job) return;
+              if (result.status === 'pending') {
+                loomyVerification.hidden = false; loomyMessage(t('loomy.verifyPending'));
+                loomySend.disabled = true; loomySubmit.disabled = true;
+                loomyPollTimer = window.setTimeout(poll, 750); return;
+              }
+              if (result.status !== 'sent') throw new Error('人机验证状态无效，请重新获取验证码');
+              loomySmsReady = true; loomyVerification.hidden = true; loomyMessage(t('loomy.sent'));
+              loomySend.disabled = false; loomySubmit.disabled = false; if (loomyCode.focus) loomyCode.focus();
+            } catch (error) {
+              if (generation !== loomyGeneration || loomyJob !== job) return;
+              loomyJob = null; loomySmsReady = false; loomyVerification.hidden = true;
+              void request(`/loomy/sms/${encodeURIComponent(job)}`, {method:'DELETE', write:true}).catch(() => {});
+              loomySend.disabled = false; loomySubmit.disabled = false; loomyMessage(error.message, true);
+            }
+          }
+          await poll();
         } catch (error) { if (generation === loomyGeneration) loomyMessage(error.message, true); }
-        finally { if (generation === loomyGeneration) { loomyBusy(false); if (loomyJob && loomyCode.focus) loomyCode.focus(); } }
+        finally { if (generation === loomyGeneration) { loomyBusy(false); if (loomyJob && !loomySmsReady) { loomySend.disabled = true; loomySubmit.disabled = true; } } }
       });
       loomySubmit.addEventListener('click', async () => {
-        if (!loomyJob) { loomyMessage(t('loomy.getCodeFirst'), true); return; }
+        if (!loomyJob || !loomySmsReady) { loomyMessage(t('loomy.getCodeFirst'), true); return; }
         const code = loomyCode.value.trim();
         if (!/^\d{4,10}$/.test(code)) { loomyMessage(t('loomy.invalidCode'), true); return; }
         const generation = loomyGeneration;
@@ -4618,7 +4772,7 @@
         button.addEventListener("click", () => setSelectedBackend(button.dataset.backend));
       }
       if (els.language) els.language.addEventListener("change", () => setLanguage(els.language.value));
-      els.refresh.addEventListener("click", () => Promise.all([refreshAccounts(), refreshTrae(), refreshQoder(), refreshDumate(), refreshCodeArts(), refreshTravelSetting()]));
+      els.refresh.addEventListener("click", () => Promise.all([refreshAccounts(), refreshTrae(), refreshQoder(), refreshDumate(), refreshCodeArts(), refreshLoomy(), refreshTravelSetting()]));
       els.associate.addEventListener("click", () => { closeAddDialog(); setSelectedBackend("domestic"); return startLogin(); });
       els.cancel.addEventListener("click", cancelLogin);
       els.retry.addEventListener("click", () => {
@@ -4630,6 +4784,7 @@
       els.travelAuto.addEventListener("change", saveTravelSetting);
       document.addEventListener("visibilitychange", handleVisibilityChange);
       window.setInterval(updateCooldownLabels, 1000);
+      window.setInterval(() => { if (loomySettings.auto_checkin_enabled || [...loomyEvidence.values()].some(item => item.status === 'ready')) void refreshLoomy(); }, 60000);
       applyLanguage();
       void refreshAccountNotes();
       (async () => {

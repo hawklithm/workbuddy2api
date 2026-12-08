@@ -71,6 +71,18 @@ def _secure_touch(path: Path) -> None:
     os.close(fd)
 
 
+def _rotate_crash_log(path: Path, max_bytes: int = 5 * 1024 * 1024, backups: int = 4) -> None:
+    # faulthandler keeps a raw descriptor, so rotate before enabling it.
+    if path.exists() and path.stat().st_size >= max_bytes:
+        handler = logging.handlers.RotatingFileHandler(
+            path, maxBytes=max_bytes, backupCount=backups, encoding='utf-8', delay=True
+        )
+        try:
+            handler.doRollover()
+        finally:
+            handler.close()
+
+
 class EventJournal:
     def __init__(self, path: Path, fallback: TextIO):
         self.fallback = fallback
@@ -336,9 +348,14 @@ class ProcessDiagnostics:
         self.previous_unraisable_hook = sys.unraisablehook
         threading.excepthook = self._thread_exception
         sys.unraisablehook = self._unraisable_exception
+        crash_path = self.directory / 'crash.log'
         try:
-            _secure_touch(self.directory / "crash.log")
-            self.crash_file = (self.directory / "crash.log").open("a", encoding="utf-8")
+            _rotate_crash_log(crash_path)
+        except OSError as exc:
+            self.log_failure('crash_log_rotation', exc)
+        try:
+            _secure_touch(crash_path)
+            self.crash_file = crash_path.open("a", encoding="utf-8")
             faulthandler.enable(file=self.crash_file, all_threads=True)
         except (OSError, RuntimeError, ValueError) as exc:
             self.log_failure("faulthandler_enable", exc)

@@ -151,7 +151,7 @@ function makePageElements() {
     'retry-button', 'manual-auth-link', 'auto-switch-toggle', 'settings-status',
     'auto-checkin-toggle', 'checkin-settings-status', 'travel-auto', 'travel-message', 'sync-status', 'language-select',
     'trae-list', 'trae-message', 'trae-login-status', 'trae-login-link', 'trae-cancel',
-    'trae-auto', 'trae-add', 'qoder-add', 'qoder-global-add', 'qoder-list', 'qoder-login-status', 'qoder-login-link', 'qoder-cancel', 'loomy-list', 'loomy-login', 'loomy-close', 'loomy-status', 'loomy-phone', 'loomy-code', 'loomy-add', 'loomy-send', 'loomy-submit', 'dumate-add', 'dumate-list', 'dumate-login', 'dumate-profile', 'dumate-status', 'dumate-submit', 'dumate-close', 'dumate-web-start', 'dumate-web-cancel', 'codearts-add', 'codearts-list', 'codearts-login', 'codearts-profile', 'codearts-status', 'codearts-submit', 'codearts-close', 'codearts-oauth-start', 'codearts-oauth-link', 'codearts-oauth-cancel', 'add-account-button', 'add-account-dialog', 'add-dialog-close', 'add-workbuddy-global',
+    'trae-auto', 'trae-add', 'qoder-add', 'qoder-global-add', 'qoder-list', 'qoder-login-status', 'qoder-login-link', 'qoder-cancel', 'loomy-list', 'loomy-login', 'loomy-close', 'loomy-status', 'loomy-verification', 'loomy-phone', 'loomy-code', 'loomy-add', 'loomy-send', 'loomy-submit', 'loomy-reward-dialog', 'loomy-reward-close', 'loomy-reward-status', 'loomy-reward-frame', 'dumate-add', 'dumate-list', 'dumate-login', 'dumate-profile', 'dumate-status', 'dumate-submit', 'dumate-close', 'dumate-web-start', 'dumate-web-cancel', 'codearts-add', 'codearts-list', 'codearts-login', 'codearts-profile', 'codearts-status', 'codearts-submit', 'codearts-close', 'codearts-oauth-start', 'codearts-oauth-link', 'codearts-oauth-cancel', 'add-account-button', 'add-account-dialog', 'add-dialog-close', 'add-workbuddy-global',
     'accounts-tab', 'routing-tab', 'accounts-panel', 'routing-panel', 'routing-refresh', 'routing-status', 'routing-list', 'routing-default-account', 'routing-default-trae',
     'switch-order-popover', 'switch-order-title', 'switch-order-close', 'switch-order-list', 'switch-order-status', 'switch-order-save', 'switch-order-reset',
     'mapping-open', 'mapping-dialog', 'mapping-close', 'mapping-scope', 'mapping-upstream', 'mapping-name', 'mapping-save', 'mapping-status', 'mapping-list',
@@ -1830,9 +1830,9 @@ async function verifyHistoryOverview() {
 }
 
 async function verifyLoomyLoginDialog() {
-  const elements = makePageElements(), document = makeDocument(elements), {window} = makeWindow(makeTimers());
+  const elements = makePageElements(), document = makeDocument(elements), timers = makeTimers(), {window} = makeWindow(timers);
   const requests = [];
-  let resolveSms;
+  let resolveSms, verifyCount = 0;
   async function fetch(url) {
     if (url.endsWith('/accounts')) return jsonResponse(snapshotFixture([]));
     if (url.endsWith('/settings')) return jsonResponse(settingsFixture());
@@ -1840,8 +1840,10 @@ async function verifyLoomyLoginDialog() {
   }
   fetch.loomy = async (url, options = {}) => {
     if (url.endsWith('/loomy/accounts')) return jsonResponse({accounts:[{id:'linked',uid:'u1',phone:'138****0000'}]});
-    requests.push({url, body: JSON.parse(options.body)});
+    requests.push({url, body: options.body ? JSON.parse(options.body) : null});
+    if (options.method === 'DELETE') return jsonResponse({ok:true});
     if (url.endsWith('/sms')) return await new Promise(resolve => { resolveSms = resolve; });
+    if (url.endsWith('/sms/verify')) return jsonResponse({status:++verifyCount === 1 ? 'pending' : 'sent'});
     if (url.endsWith('/login')) return jsonResponse({initialized:true});
     throw new Error('unexpected request');
   };
@@ -1855,28 +1857,43 @@ async function verifyLoomyLoginDialog() {
   await flush();
   assert.equal(elements['loomy-send'].disabled, true);
   assert.equal(elements['loomy-send'].textContent, '发送中…');
-  resolveSms(jsonResponse({job_id:'job-1'})); await sending;
+  resolveSms(jsonResponse({job_id:'job-1',verification_url:'https://loomy.xunfei.cn/api/workspace/auth/sms-verification#challengeId=c&pageToken=p'})); await sending;
+  assert.equal(elements['loomy-verification'].hidden, false);
+  assert.equal(elements['loomy-send'].disabled, true);
+  assert.ok(elements['loomy-status'].textContent.includes('自动发送短信'));
+  const poll = [...timers.timeouts.values()].find(item => item.delay === 750);
+  assert.ok(poll); await poll.fn();
   assert.equal(elements['loomy-status'].textContent, '验证码已发送，请查收短信。');
   elements['loomy-code'].value = '123456';
   await elements['loomy-submit'].dispatch('click');
   assert.equal(elements['loomy-login'].hidden, true);
   assert.equal(elements['loomy-code'].value, '');
   assert.equal(elements.notice.textContent, 'Loomy 账号关联成功。');
-  assert.equal(requests[1].body.job_id, 'job-1');
+  assert.equal(requests.find(item => item.url.endsWith('/login')).body.job_id, 'job-1');
   const relogin = walk(elements['loomy-list']).find(node => node.textContent === '重新登录');
   await relogin.dispatch('click');
   assert.equal(elements['loomy-login'].hidden, false);
   elements['loomy-phone'].value = '13800138000';
   const stale = elements['loomy-send'].dispatch('click'); await flush();
-  assert.equal(requests[2].body.account_id, 'linked');
+  assert.equal(requests.filter(item => item.url.endsWith('/sms')).at(-1).body.account_id, 'linked');
   await elements['loomy-close'].dispatch('click');
   assert.equal(elements['loomy-login'].hidden, true);
   await elements['loomy-add'].dispatch('click');
   resolveSms(jsonResponse({job_id:'stale'})); await stale;
+  assert.ok(requests.some(item => item.url.endsWith('/sms/stale')));
   await elements['loomy-submit'].dispatch('click');
   assert.equal(elements['loomy-status'].textContent, '请先获取验证码。');
   await document.dispatch('keydown', {key:'Escape'});
   assert.equal(elements['loomy-login'].hidden, true);
+  verifyCount = 0;
+  await elements['loomy-add'].dispatch('click');
+  elements['loomy-phone'].value = '13800138000';
+  const cancelPending = elements['loomy-send'].dispatch('click'); await flush();
+  resolveSms(jsonResponse({job_id:'cancel-me',verification_url:'https://loomy.xunfei.cn/api/workspace/auth/sms-verification#challengeId=c&pageToken=p'})); await cancelPending;
+  assert.ok([...timers.timeouts.values()].some(item => item.delay === 750));
+  await elements['loomy-close'].dispatch('click'); await flush();
+  assert.ok(requests.some(item => item.url.endsWith('/sms/cancel-me')));
+  assert.equal([...timers.timeouts.values()].filter(item => item.delay === 750).length, 0);
 }
 
 async function verifyDumateDesktopImport() {
@@ -2028,9 +2045,13 @@ async function verifyLoomyStatusFeedback() {
   }
   let resolveQuery;
   let fail = false;
+  let loomyAuto = false;
   const modelCalls = [];
   fetch.loomy = async (url, options = {}) => {
-    if (url.endsWith('/loomy/accounts')) return jsonResponse({accounts:[{id:'one',uid:'u1',phone:'138****0000'}, {id:'two',uid:'u2',phone:'139****0000'}]});
+    if (url.endsWith('/loomy/accounts')) return jsonResponse({settings:{auto_checkin_enabled:loomyAuto},accounts:[{id:'one',uid:'u1',phone:'138****0000'}, {id:'two',uid:'u2',phone:'139****0000'}]});
+    if (url.endsWith('/loomy/settings')) { assert.equal(options.headers.get('X-Account-Manager'), '1'); loomyAuto = JSON.parse(options.body).auto_checkin_enabled; return jsonResponse({auto_checkin_enabled:loomyAuto}); }
+    if (url.endsWith('/one/device-evidence')) return jsonResponse({status:'pending',open_url:'https://loomy.xunfei.cn/auth/desktop/device-evidence?request_id=test#launch_ticket=test'});
+    if (url.endsWith('/one/device-evidence/poll')) return jsonResponse({status:'ready'});
     if (url.endsWith('/loomy/v1/models')) {
       const accountId = options.headers.get('X-Loomy-Account-Id');
       modelCalls.push(accountId);
@@ -2043,8 +2064,14 @@ async function verifyLoomyStatusFeedback() {
   };
   startPage(document, window, fetch);
   await flushMany();
-  const first = () => walk(elements['loomy-list'].children[0]);
-  const second = () => walk(elements['loomy-list'].children[1]);
+  const autoToggle = walk(elements['loomy-list'].children[0]).find(node => node.type === 'checkbox');
+  assert.equal(autoToggle.checked, false);
+  autoToggle.checked = true; await autoToggle.dispatch('change');
+  assert.equal(loomyAuto, true);
+  const first = () => walk(elements['loomy-list'].children[1]);
+  const second = () => walk(elements['loomy-list'].children[2]);
+  await first().find(node => node.textContent === '更新设备资料').dispatch('click'); await flushMany();
+  assert.ok(first().some(node => node.textContent === '设备资料已获取'));
   const button = first().find(node => node.textContent === '查询每日积分状态');
   assert.ok(button && first().some(node => node.textContent === '每日积分状态尚未查询'));
   const pending = button.dispatch('click');

@@ -149,12 +149,21 @@ async def exchange(code, verifier, private, port, refresh_token=None):
         form.update(code=code, redirect_uri=f'http://127.0.0.1:{port}{CALLBACK}')
     else:
         form['refresh_token'] = refresh_token
+    phase = 'prepare'
+    response = None
     try:
+        proof = dpop(private)
         async with httpx.AsyncClient(timeout=30, follow_redirects=False) as client:
-            response = await client.post(TOKEN_URL, data=form, headers={'DPoP':dpop(private)})
+            phase = 'request'
+            response = await client.post(TOKEN_URL, data=form, headers={'DPoP':proof})
         response.raise_for_status()
+        phase = 'response_parse'
         payload = response.json()
+        if not isinstance(payload, dict):
+            raise ValueError('invalid token response')
         node = payload if isinstance(payload.get('credentials'), dict) else payload.get('result', {})
+        if not isinstance(node, dict):
+            raise ValueError('invalid token response')
         creds = node['credentials']
         result = {'accessKey':creds['access_key_id'], 'secretKey':creds['secret_access_key'],
                   'securitytoken':creds['security_token'], 'expires_at':creds['expiration'],
@@ -166,9 +175,10 @@ async def exchange(code, verifier, private, port, refresh_token=None):
         if expires.tzinfo is None or expires.timestamp() <= time.time():
             raise ValueError()
         return result
-    except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
+    except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as exc:
         error = AccountManagerError('无法连接 CodeArts 授权服务，将稍后重试', status_code=502)
         error.safe_to_retry = True
+        error.cause_type, error.failure_phase = type(exc).__name__, 'connect'
         raise error from None
     except httpx.HTTPStatusError as exc:
         code = None
@@ -182,9 +192,14 @@ async def exchange(code, verifier, private, port, refresh_token=None):
         status = exc.response.status_code
         error = AccountManagerError(f'CodeArts 授权服务返回 HTTP {status}' + (f' ({code})' if code else ''), status_code=502)
         error.upstream_status, error.upstream_code = status, code
+        error.cause_type, error.failure_phase = type(exc).__name__, 'http_response'
         raise error from None
-    except (httpx.HTTPError, ValueError, KeyError, TypeError):
-        raise AccountManagerError('CodeArts 授权或续期失败，请重新登录', status_code=502) from None
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+        error = AccountManagerError('CodeArts 授权或续期结果未确认', status_code=502)
+        error.cause_type = type(exc).__name__
+        error.failure_phase = 'transport' if isinstance(exc, httpx.HTTPError) else phase
+        error.upstream_status = response.status_code if response is not None else None
+        raise error from None
 
 
 async def identify(credentials):

@@ -137,6 +137,7 @@ class CodeArtsAccounts:
         self._next_check = {}
         self._renew_schedule = {}
         self._renew_retry = {}
+        self._pending_notices = set()
         self.login_jobs = {}
 
     def _runtime(self):
@@ -202,8 +203,9 @@ class CodeArtsAccounts:
                 expiry = expiry.replace(tzinfo=timezone.utc)
             result['expires_at'] = expiry.isoformat()
             if source == 'oauth' and session.get('refresh_pending'):
-                result['status'] = 'reauthorize'
-                result['reason'] = 'rejected' if session.get('refresh_error') == 'rejected' else 'unconfirmed'
+                rejected = session.get('refresh_error') == 'rejected'
+                result['status'] = 'valid' if not rejected and expiry.timestamp() > time.time() else 'reauthorize'
+                result['reason'] = 'rejected' if rejected else 'unconfirmed'
             elif expiry.timestamp() <= time.time():
                 result['status'] = 'renewal_due' if source == 'oauth' else 'expired'
             else:
@@ -287,6 +289,7 @@ class CodeArtsAccounts:
                         row = {'id': record_id, 'identity': identity, 'source': 'oauth', 'nickname': label}
                         state['accounts'] = [a for a in state['accounts'] if a['id'] != record_id] + [row]
                         _atomic_json(self.path, state)
+                    self._pending_notices = {n for n in self._pending_notices if n[0] != record_id}
                     from codebuddy_proxy.codearts_gateway import CATALOGS
                     CATALOGS.pop((str(self.root), record_id), None)
                     return record_id
@@ -310,12 +313,26 @@ class CodeArtsAccounts:
         # SQLite's exclusive writer lock serializes token rotation across proxy processes.
         with _oauth_storage_lock(self.root):
             session = store.read(account['identity'])
-            if session.get('refresh_pending'):
-                rejected = session.get('refresh_error') == 'rejected'
-                self._log_auth('renewal_rejected' if rejected else 'renewal_unconfirmed', account['id'])
-                raise AccountManagerError('CodeArts 刷新令牌已被授权服务拒绝，请重新登录' if rejected else 'CodeArts 续期结果未确认，请重新登录', status_code=409)
             if _identity(session) != account['identity']:
                 raise AccountManagerError('CodeArts 登录账号身份不一致，请重新登录', status_code=409)
+            if session.get('refresh_pending'):
+                rejected = session.get('refresh_error') == 'rejected'
+                if not rejected:
+                    try:
+                        _validated_session(session)
+                    except AccountManagerError:
+                        pass
+                    else:
+                        notice = (account['id'], session.get('expires_at'), 'usable')
+                        if notice not in self._pending_notices:
+                            self._pending_notices.add(notice)
+                            self._log_auth('renewal_unconfirmed_usable', account['id'], expires_at=session.get('expires_at'))
+                        return {k: session[k] for k in ('accessKey', 'secretKey', 'securitytoken', 'domainId', 'expires_at')} | {'domain_id': session['domainId']}
+                notice = (account['id'], session.get('expires_at'), 'rejected' if rejected else 'expired')
+                if notice not in self._pending_notices:
+                    self._pending_notices.add(notice)
+                    self._log_auth('renewal_rejected' if rejected else 'renewal_unconfirmed', account['id'])
+                raise AccountManagerError('CodeArts 刷新令牌已被授权服务拒绝，请重新登录' if rejected else 'CodeArts 续期结果未确认，请重新登录', status_code=409)
             if force and expected_expiry != session.get('expires_at'):
                 force = False
                 self._renew_schedule.pop(account['id'], None)
@@ -343,15 +360,20 @@ class CodeArtsAccounts:
                     elif rejected:
                         session['refresh_error'] = 'rejected'
                         store.write(account['identity'], session)
-                    self._log_auth('renewal_failed', account['id'], error_type=type(exc).__name__, upstream_status=getattr(exc, 'upstream_status', None), upstream_code=getattr(exc, 'upstream_code', None), retryable=retryable, result_uncertain=not (retryable or rejected), rejected=rejected)
-                    if not retryable or expiry <= time.time():
+                    self._log_auth('renewal_failed', account['id'], error_type=type(exc).__name__, cause_type=getattr(exc, 'cause_type', None), failure_phase=getattr(exc, 'failure_phase', None), upstream_status=getattr(exc, 'upstream_status', None), upstream_code=getattr(exc, 'upstream_code', None), retryable=retryable, result_uncertain=not (retryable or rejected), rejected=rejected)
+                    if not isinstance(exc, Exception) or rejected or expiry <= time.time():
                         raise
-                    self._log_auth('renewal_retry_scheduled', account['id'], retry_seconds=60)
+                    if retryable:
+                        self._log_auth('renewal_retry_scheduled', account['id'], retry_seconds=60)
+                    else:
+                        self._pending_notices.add((account['id'], session.get('expires_at'), 'usable'))
+                        self._log_auth('renewal_unconfirmed_usable', account['id'], expires_at=session.get('expires_at'))
                     _validated_session(session)
                     return {k: session[k] for k in ('accessKey', 'secretKey', 'securitytoken', 'domainId', 'expires_at')} | {'domain_id': session['domainId']}
                 self._log_auth('renewal_succeeded', account['id'])
                 self._renew_retry.pop(account['id'], None)
                 self._renew_schedule.pop(account['id'], None)
+                self._pending_notices = {n for n in self._pending_notices if n[0] != account['id']}
                 session = refreshed
             elif expiry <= time.time():
                 raise AccountManagerError('CodeArts 凭据已过期，正在等待安全重试续期', status_code=503)
@@ -518,6 +540,7 @@ class CodeArtsAccounts:
         active_ids = {a['id'] for a in accounts}
         self._renew_schedule = {k: v for k, v in self._renew_schedule.items() if k in active_ids}
         self._renew_retry = {k: v for k, v in self._renew_retry.items() if k in active_ids}
+        self._pending_notices = {n for n in self._pending_notices if n[0] in active_ids}
         for account in accounts:
             try:
                 async with self.lock:
