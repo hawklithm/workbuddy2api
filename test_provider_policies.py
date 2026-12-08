@@ -311,7 +311,7 @@ def test_direct_loomy_retries_stay_on_initial_account(tmp_path,monkeypatch):
     app.state.trae_parse_request_body=lambda request:request.json()
     app.state.trae_get_account_manager=lambda:manager
     monkeypatch.setattr(gateway,'get_accounts',lambda request:accounts)
-    async def forward(body,accounts,account):
+    async def forward(body,accounts,account,*args):
         calls.append(account)
         raise HTTPException(429,{'error':{'code':'429','type':'rate_limit_error','message':'busy'}})
     monkeypatch.setattr(gateway,'forward_loomy',forward)

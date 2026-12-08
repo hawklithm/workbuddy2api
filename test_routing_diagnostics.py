@@ -366,3 +366,21 @@ def test_routed_loomy_503_preserves_reason_and_upstream_status(tmp_path, monkeyp
         finally:
             proxy._request_state.reset(token)
     asyncio.run(run())
+
+
+def test_loomy_400_emits_safe_shape_without_changing_error(monkeypatch):
+    import codebuddy_proxy.loomy_gateway as gateway
+    events=[]; original=httpx.AsyncClient
+    def handler(request): return httpx.Response(400,json={'error':{'code':'400','type':'invalid_request_error','message':'upstream rejection'}})
+    monkeypatch.setattr(gateway.httpx,'AsyncClient',lambda **kwargs: original(transport=httpx.MockTransport(handler),**kwargs))
+    async def run():
+        token=current_trace.set(RouteTrace(lambda event,**fields: events.append({'event':event,**fields})))
+        try:
+            with pytest.raises(HTTPException) as error:
+                await gateway._send_loomy({'model':'m','messages':[{'role':'user','content':'SECRET_PROMPT'}]}, {'id':'a','session':'SECRET_SESSION'})
+            assert error.value.status_code==400
+        finally: current_trace.reset(token)
+    asyncio.run(run())
+    assert any(item['event']=='loomy_request_shape' for item in events)
+    assert any(item['event']=='loomy_upstream_error' and item['upstream_code']=='400' for item in events)
+    assert 'SECRET_PROMPT' not in str(events) and 'SECRET_SESSION' not in str(events)

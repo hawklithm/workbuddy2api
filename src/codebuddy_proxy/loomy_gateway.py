@@ -6,6 +6,7 @@ import asyncio
 import json
 import hashlib
 import time
+import uuid
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from buddy_agent_auth.providers.codebuddy.login_jobs import AccountManagerError
@@ -17,6 +18,58 @@ from codebuddy_proxy.upstream_timeouts import upstream_timeout
 
 router = APIRouter()
 ERROR_LOG_TIMEOUT = 2
+
+
+def _request_shape(body):
+    """Return bounded structural diagnostics without message or tool contents."""
+    messages = body.get('messages')
+    if not isinstance(messages, list):
+        return {'messages_valid': False}
+    pending, seen = set(), set()
+    missing_ids = duplicate_ids = unmatched_results = invalid_arguments = 0
+    roles = {'system', 'developer', 'user', 'assistant', 'tool', 'function'}
+    recent = []
+    for message in messages:
+        if not isinstance(message, dict):
+            continue
+        calls = message.get('tool_calls')
+        if isinstance(calls, list):
+            for call in calls:
+                if not isinstance(call, dict):
+                    missing_ids += 1
+                    continue
+                ident = call.get('id')
+                if not isinstance(ident, str) or not ident:
+                    missing_ids += 1
+                else:
+                    duplicate_ids += int(ident in seen)
+                    seen.add(ident)
+                    pending.add(ident)
+                function = call.get('function')
+                arguments = function.get('arguments') if isinstance(function, dict) else None
+                if isinstance(arguments, str):
+                    try:
+                        json.loads(arguments)
+                    except (ValueError, RecursionError):
+                        invalid_arguments += 1
+        if message.get('role') == 'tool':
+            ident = message.get('tool_call_id')
+            if not isinstance(ident, str) or not ident or ident not in pending:
+                unmatched_results += 1
+            else:
+                pending.remove(ident)
+        role = message.get('role')
+        content = message.get('content')
+        recent.append({'role': role if isinstance(role, str) and role in roles else 'other',
+                       'content_type': 'text' if isinstance(content, str) else 'parts' if isinstance(content, list) else 'null' if content is None else 'other',
+                       'tool_calls': len(calls) if isinstance(calls, list) else 0,
+                       'tool_result_id_present': isinstance(message.get('tool_call_id'), str) and bool(message.get('tool_call_id'))})
+        if len(recent) > 8:
+            recent.pop(0)
+    return {'message_count': len(messages), 'tool_count': len(body.get('tools')) if isinstance(body.get('tools'), list) else None,
+            'missing_tool_call_ids': missing_ids, 'duplicate_tool_call_ids': duplicate_ids,
+            'unmatched_tool_results': unmatched_results, 'pending_tool_calls': len(pending),
+            'invalid_tool_arguments_json': invalid_arguments, 'recent_messages': recent}
 
 
 async def _error_body(response):
@@ -41,7 +94,7 @@ async def get_account(request):
     try:
         return await get_accounts(request).get(request.headers.get('x-loomy-account-id'))
     except AccountManagerError as exc:
-        raise HTTPException(409, exc.message) from None
+        raise HTTPException(409 if exc.status_code == 404 else exc.status_code, exc.message) from None
 
 
 @router.get('/loomy/v1/models')
@@ -54,10 +107,13 @@ async def models_for_account(accounts, account_id):
     try:
         account = await accounts.get(account_id)
     except AccountManagerError as exc:
-        raise HTTPException(409, exc.message) from None
+        raise HTTPException(409 if exc.status_code == 404 else exc.status_code, exc.message) from None
     try:
         async with httpx.AsyncClient(timeout=30, follow_redirects=False) as client:
-            response = await client.get(protocol.API_URL + '/models', headers={'token': account['session'], 'Accept': 'application/json'})
+            headers = protocol.model_headers(account['session'])
+            if account.get('device_id'):
+                headers['X-Loomy-Device-ID'] = account['device_id']
+            response = await client.get(protocol.API_URL + '/desktop/models', headers=headers)
             response.raise_for_status()
             payload = response.json()
             if not isinstance(payload, dict) or not isinstance(payload.get('data'), list):
@@ -79,27 +135,49 @@ async def routing_models_for_account(accounts, account_id, refresh=False):
     return payload
 
 
+def loom_run_id(body, headers):
+    metadata = body.get('metadata') if isinstance(body, dict) else None
+    metadata = metadata if isinstance(metadata, dict) else {}
+    headers = {str(k).lower(): v for k, v in (headers or {}).items()}
+    value = metadata.get('run_id') or metadata.get('runId') or metadata.get('turn_id') or headers.get('x-loomy-turn-id') or headers.get('x-run-id')
+    return value if isinstance(value, str) and 0 < len(value) <= 256 and not any(ord(c) < 32 for c in value) else None
+
+
 @router.post('/loomy/v1/chat/completions')
 async def chat(request: Request):
     body = await request.app.state.trae_parse_request_body(request)
+    if not isinstance(body, dict):
+        raise HTTPException(400, 'Invalid Loomy chat request')
     from codebuddy_proxy.provider_policies import standalone_policy
+    from codebuddy_proxy.session_context import SessionContext
+    session = SessionContext.from_request(body, request.headers, body).conversation_id
+    run_id = loom_run_id(body, request.headers)
     accounts = get_accounts(request)
     return await standalone_policy(request,'loomy',body,accounts,request.headers.get('x-loomy-account-id'),
-                                   lambda account:forward_loomy(body,accounts,account))
+                                   lambda account:forward_loomy(body,accounts,account,session,run_id))
 
 
-async def forward_loomy(body, accounts, account_id=None):
+async def forward_loomy(body, accounts, account_id=None, session_id=None, run_id=None):
     if not isinstance(body, dict) or not isinstance(body.get('model'), str) or not body['model'].strip() or not isinstance(body.get('messages'), list) or ('stream' in body and type(body['stream']) is not bool):
         raise HTTPException(400, 'Invalid Loomy chat request')
     try:
         account = await accounts.get(account_id)
     except AccountManagerError as exc:
-        raise HTTPException(409, exc.message) from None
-    return await traffic.track('loomy', account.get('id') or account_id or account.get('uid'), body['model'],
-                               lambda: _send_loomy(body, account))
+        raise HTTPException(409 if exc.status_code == 404 else exc.status_code, exc.message) from None
+    try:
+        evidence = getattr(accounts, 'device_evidence', None)
+        if evidence:
+            evidence.note(account)
+        account['device_evidence'] = evidence.headers(account) if evidence else {}
+        return await traffic.track('loomy', account.get('id') or account_id or account.get('uid'), body['model'],
+                                   lambda: _send_loomy(body, account, session_id, run_id) if run_id else _send_loomy(body, account, session_id))
+    except HTTPException as exc:
+        if exc.status_code == 401 and account.get('website_cookie'):
+            await accounts.invalidate_credential(account['id'], account['session'])
+        raise
 
 
-async def _send_loomy(body, account):
+async def _send_loomy(body, account, session_id=None, run_id=None):
     trace = current_trace.get()
     started = time.monotonic()
     if body.get('stream') and 'stream_options' not in body:
@@ -107,8 +185,16 @@ async def _send_loomy(body, account):
     await traffic.observe_request(body)
     client = httpx.AsyncClient(timeout=upstream_timeout('loomy'), follow_redirects=False)
     try:
+        headers = protocol.model_headers(account['session'])
+        if account.get('device_id'):
+            headers['X-Loomy-Device-ID'] = account['device_id']
+        headers.update(account.get('device_evidence') or {})
+        if session_id:
+            headers['ChatId'] = hashlib.sha256(session_id.encode('utf-8')).hexdigest()[:32]
+            headers['TurnId'] = hashlib.sha256(('loomy-run|' + session_id + '|' + run_id).encode('utf-8')).hexdigest()[:32] if run_id else uuid.uuid4().hex
+            headers['MsgId'] = uuid.uuid4().hex
         response = await client.send(client.build_request('POST', protocol.API_URL + '/chat/completions',
-                                      headers=protocol.model_headers(account['session']), json=body), stream=True)
+                                      headers=headers, json=body), stream=True)
     except httpx.HTTPError as exc:
         await client.aclose()
         if trace is not None:
@@ -133,12 +219,18 @@ async def _send_loomy(body, account):
                 detail = json.loads(payload)
             except (ValueError, UnicodeError, RecursionError):
                 detail = None
-            secrets = (account.get('session'),)
+            secrets = (account.get('session'), (account.get('device_evidence') or {}).get('X-Loomy-Device-Token'))
             info = error_fields(detail, secrets=secrets)
             upstream_id = response.headers.get('x-request-id') or response.headers.get('request-id')
             if upstream_id:
                 info['upstream_request_id'] = safe_text(upstream_id, 128, secrets)
             if trace is not None:
+                if status == 400:
+                    try:
+                        trace.emit('loomy_request_shape', provider='loomy', account_id=account.get('id') or account.get('uid'),
+                                   upstream_model=body.get('model'), request_shape=_request_shape(body))
+                    except Exception:
+                        pass
                 trace.emit('loomy_upstream_error', stage='http_response', provider='loomy',
                            account_id=account.get('id') or account.get('uid'), upstream_model=body.get('model'),
                            upstream_status=status, gateway_status=status,
@@ -156,10 +248,11 @@ async def _send_loomy(body, account):
         rejection.provider_failure = failure
         raise rejection
     if trace is not None:
+        protected = (account.get('session'), (account.get('device_evidence') or {}).get('X-Loomy-Device-Token'))
         trace.emit('loomy_upstream_response', provider='loomy', account_id=account.get('id') or account.get('uid'),
                    upstream_model=safe_text(body.get('model'), 256), upstream_status=response.status_code,
-                   upstream_request_id=safe_text(response.headers.get('x-request-id') or response.headers.get('request-id'), 128, (account.get('session'),)),
-                   retry_after=safe_text(response.headers.get('retry-after'), 128, (account.get('session'),)),
+                   upstream_request_id=safe_text(response.headers.get('x-request-id') or response.headers.get('request-id'), 128, protected),
+                   retry_after=safe_text(response.headers.get('retry-after'), 128, protected),
                    elapsed_ms=round((time.monotonic()-started)*1000))
     if body.get('stream', False):
         async def stream():

@@ -17,13 +17,19 @@ import httpx
 
 ACCOUNT_URL = 'https://account.xfinfr.com'
 API_URL = 'https://loomyad.xunfei.cn/api/v1'
+WORKSPACE_URL = 'https://loomy.xunfei.cn'
+CLIENT_IDENTITY = 'loomy-desktop/2.0.0'
 
 # Application configuration shipped in the Loomy 0.9.39 client.
 DEFAULT_ACCOUNT_CONFIG = {'ACCESS_KEY_ID': '2thryby66wxi53sk', 'ACCESS_KEY_SECRET': 'zsak6eadrbawz683wf5r3m2snrwj868r', 'APP_ID': 'GM3LOOMY'}
 
 
 class LoomyError(Exception):
-    pass
+    def __init__(self, message, status_code=502, code=None, challenge=None):
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+        self.challenge = challenge
 
 
 def _read_config(raw):
@@ -108,9 +114,40 @@ async def login_sms(client, phone, code, msgid):
     return {'session': result['session'], 'uid': result['userid'], 'phone': phone}
 
 
-def model_headers(session):
-    return {'Authorization': 'Bearer ' + session, 'token': session, 'Accept': 'application/json', 'loomy-version': '0.9.39',
+def model_headers(session, device_id=None):
+    return {'Authorization': 'Bearer ' + session, 'token': session, 'Accept': 'application/json', 'X-Loomy-Client': CLIENT_IDENTITY,
+            **({'X-Loomy-Device-ID': device_id} if device_id else {}),
             'traceparent': f'00-{secrets.token_hex(16)}-{secrets.token_hex(8)}-01'}
+
+
+async def workspace(client, path, body=None, *, token=None, evidence=None, reward_verification=None):
+    headers = {'Accept': 'application/json', 'X-Loomy-Client': CLIENT_IDENTITY}
+    if token:
+        headers['token'] = token
+    if body is not None:
+        headers['Origin'] = WORKSPACE_URL
+    if path == 'points/daily-check-in' and evidence:
+        headers.update({key: evidence[key] for key in ('X-Loomy-Device-Token', 'X-Loomy-Risk-Authorized') if key in evidence})
+    if path == 'points/daily-check-in' and reward_verification:
+        headers['X-Loomy-Reward-Verification'] = reward_verification
+    response = await client.request('GET' if body is None else 'POST', WORKSPACE_URL + '/api/workspace/' + path,
+                                    headers=headers, **({} if body is None else {'json': body}))
+    try:
+        payload = response.json()
+    except ValueError:
+        raise LoomyError('Loomy 服务返回无效数据') from None
+    if not response.is_success or not isinstance(payload, dict) or payload.get('success') is not True:
+        code = payload.get('code') if isinstance(payload, dict) else None
+        if response.status_code == 401:
+            raise LoomyError('Loomy 登录已失效，请重新登录', 401, 'UNAUTHENTICATED')
+        if code == 'FREE_REWARD_VERIFICATION_REQUIRED':
+            challenge = payload if isinstance(payload.get('verificationId'), str) else payload.get('data')
+            raise LoomyError('签到需要完成人机验证', 409, 'FREE_REWARD_VERIFICATION_REQUIRED', challenge)
+        if code == 'FREE_REWARD_REJECTED':
+            raise LoomyError(f'当前账号暂不满足领取条件（HTTP {response.status_code}，FREE_REWARD_REJECTED）', response.status_code, code)
+        safe_code = code if isinstance(code, str) and re.fullmatch(r'[A-Z0-9_]{1,64}', code) else '未知原因'
+        raise LoomyError(f'Loomy 请求失败（HTTP {response.status_code}，{safe_code}）', response.status_code if response.status_code >= 400 else 502, safe_code)
+    return payload.get('data')
 
 
 async def first_login(client, session):

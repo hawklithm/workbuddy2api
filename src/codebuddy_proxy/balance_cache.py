@@ -18,6 +18,9 @@ class BalanceCache:
             return None, None
         return value, 'fresh' if time.monotonic() < entry['expires'] else 'expired'
 
+    def invalidate(self, root, provider, account):
+        self.entries.pop((asyncio.get_running_loop(), str(root), provider, account), None)
+
     async def get(self, root, provider, account, fetch, *, refresh=False):
         key = (asyncio.get_running_loop(), str(root), provider, account)
         entry = self.entries.get(key)

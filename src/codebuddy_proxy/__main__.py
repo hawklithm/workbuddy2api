@@ -29,6 +29,7 @@ import logging.handlers
 import os
 import pathlib
 import platform
+import re
 import sys
 import time
 import uuid
@@ -107,7 +108,34 @@ except ImportError:
 # ============================================================================
 
 class ObservedTimedRotatingFileHandler(logging.handlers.TimedRotatingFileHandler):
-    """Make otherwise-suppressed Python logging handler failures observable."""
+    """Rotate at midnight or by size, preserving multiple files for each day."""
+
+    def __init__(self, *args, max_bytes=50 * 1024 * 1024, **kwargs):
+        self.max_bytes = max_bytes
+        super().__init__(*args, **kwargs)
+        # Python 3.12 uses a full suffix match; recognize old and new names.
+        self.extMatch = re.compile(r'^\d{4}-\d{2}-\d{2}(?:\.\d{20})?$')
+
+    def shouldRollover(self, record: logging.LogRecord) -> bool:
+        if super().shouldRollover(record):
+            return True
+        if self.max_bytes <= 0:
+            return False
+        if self.stream is None:
+            self.stream = self._open()
+        self.stream.seek(0, os.SEEK_END)
+        size = self.stream.tell()
+        data = (self.format(record) + self.terminator).encode(self.encoding or 'utf-8', errors=self.errors or 'strict')
+        return size > 0 and size + len(data) > self.max_bytes
+
+    def rotation_filename(self, default_name: str) -> str:
+        # Timestamp suffixes keep same-day archives ordered and prevent overwrites.
+        suffix = time.time_ns()
+        candidate = f'{default_name}.{suffix:020d}'
+        while os.path.exists(candidate):
+            suffix += 1
+            candidate = f'{default_name}.{suffix:020d}'
+        return candidate
 
     def handleError(self, record: logging.LogRecord) -> None:
         monitor = globals().get("process_diagnostics")
@@ -118,7 +146,7 @@ class ObservedTimedRotatingFileHandler(logging.handlers.TimedRotatingFileHandler
 
 
 def setup_logging(log_dir: pathlib.Path) -> logging.Logger:
-    """配置滚动日志：按天分片，保留30天。"""
+    """按天或大小滚动，保留 30 个备份文件。"""
     log_dir.mkdir(parents=True, exist_ok=True)
     log_file = log_dir / "proxy.log"
     
@@ -142,7 +170,7 @@ def setup_logging(log_dir: pathlib.Path) -> logging.Logger:
 
 
 def setup_json_logging(log_file: pathlib.Path) -> logging.Logger:
-    """配置 JSONL 滚动日志：按天分片，保留30天。"""
+    """按天或大小滚动，保留 30 个备份文件。"""
     logger = logging.getLogger("codebuddy_proxy.jsonl")
     logger.setLevel(logging.INFO)
     logger.propagate = False
@@ -332,7 +360,7 @@ async def pin_account_at_request_entry(request: Request, call_next):
         return await call_next(request)
     state = proxy_state.for_request() if isinstance(proxy_state, ProxyState) else copy.copy(proxy_state)
     state.inbound_headers = {key: value for key, value in request.headers.items()
-                             if key.lower() in SESSION_ID_HEADERS}
+                             if key.lower() in SESSION_ID_HEADERS or key.lower() in ('x-run-id', 'x-loomy-turn-id')}
     token = _request_state.set(state)
     try:
         return await call_next(request)
@@ -470,6 +498,27 @@ async def close_dumate_services():
 
 app.router.add_event_handler('startup', start_dumate_services)
 app.router.add_event_handler('shutdown', close_dumate_services)
+
+
+async def start_loomy_services():
+    if not isinstance(proxy_state, ProxyState) or proxy_state.account_manager is None:
+        return
+    from codebuddy_proxy.model_routing import get_loomy_accounts
+    accounts = get_loomy_accounts(proxy_state.account_manager, create=True)
+    accounts.configure_logging(proxy_state.log_checkin)
+    await accounts.start()
+
+
+async def close_loomy_services():
+    if not isinstance(proxy_state, ProxyState) or proxy_state.account_manager is None:
+        return
+    accounts = getattr(proxy_state.account_manager, 'loomy_accounts', None)
+    if accounts is not None:
+        await accounts.close()
+
+
+app.router.add_event_handler('startup', start_loomy_services)
+app.router.add_event_handler('shutdown', close_loomy_services)
 
 
 async def start_codearts_services():
@@ -1335,11 +1384,14 @@ async def _dispatch_routed_attempt(upstream_body, protocol, original, state, man
                                               getattr(state, 'inbound_headers', {}), upstream_body)
         response = await forward_qoder({**upstream_body, 'session_id': context.conversation_id}, accounts, account_id)
     else:
-        from codebuddy_proxy.loomy_gateway import forward_loomy
+        from codebuddy_proxy.loomy_gateway import forward_loomy, loom_run_id
         accounts = get_loomy_accounts(manager)
         if accounts is None:
             raise HTTPException(409, '模型路由指向的 Loomy 账号不可用')
-        response = await forward_loomy(upstream_body, accounts, account_id)
+        context = SessionContext.from_request(original if isinstance(original, dict) else upstream_body,
+                                              getattr(state, 'inbound_headers', {}), upstream_body)
+        run_id = loom_run_id(original if isinstance(original, dict) else upstream_body, getattr(state, 'inbound_headers', {}))
+        response = await forward_loomy(upstream_body, accounts, account_id, context.conversation_id, run_id) if run_id else await forward_loomy(upstream_body, accounts, account_id, context.conversation_id)
     return response
 
 

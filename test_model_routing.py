@@ -977,7 +977,7 @@ def test_mapping_switch_uses_each_native_id_and_returns_public_name(tmp_path, mo
     async def wb(body,*args,**kwargs):
         calls.append(('workbuddy',body['model']))
         return JSONResponse({'error':{'code':6004}}, status_code=429)
-    async def lm(body,accounts,account_id):
+    async def lm(body,accounts,account_id,session_id=None):
         calls.append(('loomy',body['model']))
         return JSONResponse({'model':'loomy-native','choices':[{'message':{'content':'ok'}}]})
     monkeypatch.setattr(routing,'list_candidates',candidates)

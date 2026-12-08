@@ -22,7 +22,7 @@ Qoder CN and Global accounts support persistent credit/check-in status, manual c
 
 DuMate accounts can sign in through an isolated browser on the machine running the proxy, or be explicitly linked from a signed-in desktop profile. Browser credentials are stored separately per account and encrypted with Windows user DPAPI or a local key on other systems. For desktop links, the proxy stores a profile reference and requires re-linking if the desktop identity changes. Gateway tokens stay in memory. It supports a default account, credit queries, manual check-in and opt-in automatic check-in. Unknown check-in state is not claimed, and an unconfirmed claim is not retried the same day. On Windows, the desktop flow and basic model requests were tested. Browser sign-in, identity, token acquisition and read-only check-in status were also checked; browser model calls, real claims, other platforms and live tool calls remain unverified. Set `DUMATE_USER_DATA` for a nonstandard desktop data directory.
 
-CodeArts Agent accounts can use independent browser authorization or be linked from a signed-in Windows desktop profile. Browser accounts are matched by cloud identity; authorizing another account adds it or updates its existing record without changing the original account or routes. Browser credentials are stored separately and renewed by the proxy, using Windows user DPAPI or a local encryption key on other systems; an uncertain renewal requires reauthorization. For desktop links, the proxy checks the identity and reads short-lived credentials without storing, refreshing, or rewriting them; renew the login in the official client when needed. The integration supports models, credits, and opt-in daily check-in. Model calls can consume credits. On Windows, basic model calls, browser authorization, identity and read-only credit queries were checked. The account page shows login method, expiry and renewal status. Live credential renewal, check-in claims, other platforms and live tool calls remain unverified. `CODEARTS_USER_DATA` selects a nonstandard desktop data directory.
+CodeArts Agent accounts can use independent browser authorization or be linked from a signed-in Windows desktop profile. Browser accounts are matched by cloud identity; authorizing another account adds it or updates its existing record without changing the original account or routes. Browser credentials are stored separately and renewed by the proxy, using Windows user DPAPI or a local encryption key on other systems; if renewal is uncertain, the current credential remains usable until expiry; it then requires reauthorization. For desktop links, the proxy checks the identity and reads short-lived credentials without storing, refreshing, or rewriting them; renew the login in the official client when needed. The integration supports models, credits, and opt-in daily check-in. Model calls can consume credits. On Windows, basic model calls, browser authorization, identity and read-only credit queries were checked. The account page shows login method, expiry and renewal status. Live renewal succeeded previously; uncertain-response recovery, check-in claims, other platforms and live tool calls remain unverified. See [renewal behavior](docs/codearts-renewal.md). `CODEARTS_USER_DATA` selects a nonstandard desktop data directory.
 
 Use the Model routing tab to select a provider and account for each model offered by the account catalogs. Configured routes apply to `/v1/chat/completions`, `/v1/responses`, and `/v1/messages`; unconfigured models use a default account whose catalog offers the requested model, preferring WorkBuddy when multiple providers offer it. Missing model catalogs or route targets return an error; per-model automatic switching is off by default.
 
@@ -790,15 +790,15 @@ In addition to the existing business logs, `console.log` mirrors Python stdout/s
 (including Uvicorn errors and tracebacks), `process-events.jsonl` records process
 startup, exit codes, signals and unhandled exceptions, and `crash.log` captures
 Python fatal fault stacks. These files are written alongside `--log-file`.
-The console and process-event files rotate by size; see
+The console and process-event files rotate by size; crash logs rotate at startup once they reach 5 MiB, keeping four backups. A fatal dump can temporarily exceed that threshold; see
 [process diagnostics](docs/process-diagnostics-2.0.7.md) for details.
 **Console logs may contain sensitive data: review before sharing.**
 
 ### Logging
 
 Logs include:
-- Text log: `$HOME/.workbuddy2api/proxy.log` (rotated daily, retained 30 days)
-- Structured log: `$HOME/.workbuddy2api/codebuddy-proxy.jsonl` (rotated daily, retained 30 days, full request/response)
+- Text log: `$HOME/.workbuddy2api/proxy.log` (rotated at midnight or 50 MiB, with 30 backup files)
+- Structured log: `$HOME/.workbuddy2api/codebuddy-proxy.jsonl` (rotated at midnight or 50 MiB, with 30 backup files, full request/response)
 
 Each JSONL record contains `app_version`, `system_version`, `python_version`, and `machine` fields; a `startup` event is also recorded at launch.
 

@@ -60,8 +60,10 @@ def test_login_callback_and_independent_refresh(tmp_path, monkeypatch):
     asyncio.run(run())
 
 
-def test_ambiguous_refresh_requires_relogin(tmp_path, monkeypatch):
+def test_ambiguous_refresh_keeps_unexpired_credentials_then_requires_relogin(tmp_path, monkeypatch):
+    calls = []
     async def fail(*args, **kwargs):
+        calls.append(1)
         raise AccountManagerError('network error', status_code=502)
     monkeypatch.setattr(oauth, 'exchange', fail)
     async def run():
@@ -72,8 +74,15 @@ def test_ambiguous_refresh_requires_relogin(tmp_path, monkeypatch):
                   'account':{'id':'u'}, 'expires_at':(datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat(),
                   'refresh_token':'rt', 'verifier':flow.verifier, 'private':flow.private}
         account_id = await flow.on_success(record, 'd', 'u', 'Name')
-        with pytest.raises(AccountManagerError, match='network error'):
-            await manager.credentials(account_id)
+        assert (await manager.credentials(account_id))['accessKey'] == 'ak'
+        auth = (await manager.snapshot())['accounts'][0]['auth']
+        assert auth['status'] == 'valid' and auth['reason'] == 'unconfirmed'
+        assert (await manager.credentials(account_id))['accessKey'] == 'ak'
+        await manager.run_renewals()
+        assert calls == [1]
+        stored = oauth.SecretStore(tmp_path).read(account_id)
+        stored['expires_at'] = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+        oauth.SecretStore(tmp_path).write(account_id, stored)
         assert (await manager.snapshot())['accounts'][0]['auth']['status'] == 'reauthorize'
         with pytest.raises(AccountManagerError, match='续期结果未确认'):
             await manager.credentials(account_id)
@@ -171,19 +180,96 @@ def test_refresh_uncertainty_and_explicit_rejection(tmp_path, monkeypatch, rejec
     monkeypatch.setattr(oauth.httpx, 'AsyncClient', lambda **kw: original(transport=httpx.MockTransport(handler), **kw))
     async def run():
         manager = CodeArtsAccounts(tmp_path)
+        events = []
+        manager.configure_logging(lambda event, **fields: events.append({'event': event, **fields}))
         job = await manager.start_login()
         flow = manager.login_jobs[job['job_id']]
         record = {'accessKey':'ak', 'secretKey':'sk', 'securitytoken':'sts', 'domainId':'d',
                   'account':{'id':'u'}, 'expires_at':(datetime.now(timezone.utc) + timedelta(seconds=5)).isoformat(),
                   'refresh_token':'rt', 'verifier':flow.verifier, 'private':flow.private}
         account_id = await flow.on_success(record, 'd', 'u', 'Name')
-        with pytest.raises(AccountManagerError):
-            await manager.credentials(account_id)
+        if rejected:
+            with pytest.raises(AccountManagerError):
+                await manager.credentials(account_id)
+        else:
+            assert (await manager.credentials(account_id))['accessKey'] == 'ak'
         auth = (await manager.snapshot())['accounts'][0]['auth']
-        assert auth['status'] == 'reauthorize'
+        assert auth['status'] == ('reauthorize' if rejected else 'valid')
         assert auth['reason'] == ('rejected' if rejected else 'unconfirmed')
-        with pytest.raises(AccountManagerError, match='拒绝' if rejected else '未确认'):
+        if rejected:
+            with pytest.raises(AccountManagerError, match='拒绝'):
+                await manager.credentials(account_id)
+        else:
+            assert (await manager.credentials(account_id))['accessKey'] == 'ak'
+            assert (await manager.credentials(account_id))['accessKey'] == 'ak'
+            assert sum(e.get('stage') == 'renewal_unconfirmed_usable' for e in events) == 1
+            failed = next(e for e in events if e.get('stage') == 'renewal_failed')
+            assert failed['cause_type'] == 'ReadTimeout' and failed['failure_phase'] == 'transport'
+            assert 'response lost' not in json.dumps(events)
+        await manager.close()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('response,expected_cause', [
+    (httpx.Response(200, json={'credentials': {}}), 'KeyError'),
+    (httpx.Response(200, json=[]), 'ValueError'),
+    (httpx.Response(200, content=b'not json, secret-response'), 'JSONDecodeError'),
+])
+def test_malformed_refresh_response_records_safe_diagnostics(monkeypatch, response, expected_cause):
+    original = httpx.AsyncClient
+    monkeypatch.setattr(oauth.httpx, 'AsyncClient', lambda **kw: original(transport=httpx.MockTransport(lambda request: response), **kw))
+    _, _, private = oauth.new_material()
+    async def run():
+        with pytest.raises(AccountManagerError) as caught:
+            await oauth.exchange(None, 'verifier-secret', private, 0, refresh_token='refresh-secret')
+        error = caught.value
+        assert error.failure_phase == 'response_parse'
+        assert error.cause_type == expected_cause
+        assert error.upstream_status == 200
+        assert not getattr(error, 'safe_to_retry', False)
+        assert 'secret' not in str(error)
+    asyncio.run(run())
+
+
+def test_pending_credentials_survive_manager_restart_without_refresh(tmp_path, monkeypatch):
+    async def run():
+        manager = CodeArtsAccounts(tmp_path)
+        job = await manager.start_login()
+        flow = manager.login_jobs[job['job_id']]
+        record = {'accessKey':'ak', 'secretKey':'sk', 'securitytoken':'sts', 'domainId':'d',
+                  'account':{'id':'u'}, 'expires_at':(datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
+                  'refresh_token':'rt', 'verifier':flow.verifier, 'private':flow.private}
+        account_id = await flow.on_success(record, 'd', 'u', 'Name')
+        record['refresh_pending'] = True
+        oauth.SecretStore(tmp_path).write(account_id, record)
+        await manager.close()
+        async def unexpected(*args, **kwargs):
+            raise AssertionError('must not replay an uncertain refresh')
+        monkeypatch.setattr(oauth, 'exchange', unexpected)
+        manager = CodeArtsAccounts(tmp_path)
+        await manager.run_renewals()
+        assert (await manager.credentials(account_id))['accessKey'] == 'ak'
+        assert (await manager.snapshot())['accounts'][0]['auth']['reason'] == 'unconfirmed'
+        await manager.close()
+    asyncio.run(run())
+
+
+def test_cancelled_refresh_propagates_but_preserves_valid_credential(tmp_path, monkeypatch):
+    async def cancelled(*args, **kwargs):
+        raise asyncio.CancelledError()
+    monkeypatch.setattr(oauth, 'exchange', cancelled)
+    async def run():
+        manager = CodeArtsAccounts(tmp_path)
+        job = await manager.start_login()
+        flow = manager.login_jobs[job['job_id']]
+        record = {'accessKey':'ak', 'secretKey':'sk', 'securitytoken':'sts', 'domainId':'d',
+                  'account':{'id':'u'}, 'expires_at':(datetime.now(timezone.utc) + timedelta(seconds=30)).isoformat(),
+                  'refresh_token':'rt', 'verifier':flow.verifier, 'private':flow.private}
+        account_id = await flow.on_success(record, 'd', 'u', 'Name')
+        with pytest.raises(asyncio.CancelledError):
             await manager.credentials(account_id)
+        assert oauth.SecretStore(tmp_path).read(account_id)['refresh_pending'] is True
+        assert (await manager.credentials(account_id))['accessKey'] == 'ak'
         await manager.close()
     asyncio.run(run())
 

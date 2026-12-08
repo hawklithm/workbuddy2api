@@ -55,6 +55,9 @@ build/
 !docs/loomy-integration.md
 !docs/proxy-overview.md
 !docs/qoder-provider-integration.md
+!docs/codearts-renewal.md
+!research/loomy_tdid/*.md
+!research/loomy_tdid/fixtures/
 
 # VS Code 扩展文件
 *.vsix

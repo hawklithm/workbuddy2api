@@ -10,8 +10,8 @@ changing the HTTP/LLM business logic. Files use the directory of `--log-file`
 | --- | --- | --- |
 | `console.log` | Python-level stdout/stderr, including ordinary tracebacks and Uvicorn error logs, while still displaying them in the terminal | 20 MiB per file, 4 rotations (up to ~100 MiB) |
 | `process-events.jsonl` | Structured process start, exit code/reason, caught signal, fatal exception class, memory measurements, unhandled asyncio/thread exceptions and diagnostic log failures | 2 MiB per file, 3 rotations |
-| `crash.log` | `faulthandler` native/Python thread stacks for fatal Python runtime signals | Append-only; inspect/truncate manually after incidents |
-| `proxy.log`, `codebuddy-proxy.jsonl` | Existing request, proxy and operational logs (no semantic changes) | Existing daily retention |
+| `crash.log` | `faulthandler` native/Python thread stacks for fatal Python runtime signals | At startup, rotate at 5 MiB and keep 4 backups; a single fatal dump can temporarily exceed the threshold |
+| `proxy.log`, `codebuddy-proxy.jsonl` | Existing request, proxy and operational logs (no semantic changes) | Rotate at midnight or 50 MiB, keeping 30 backup files per log; a single large record can exceed the threshold |
 
 The new files are created on startup, and on POSIX new files use mode `0600`.
 On Windows their ACL is inherited from the containing directory; protect that
