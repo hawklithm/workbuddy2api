@@ -1,0 +1,150 @@
+{
+  "34": {
+    "fields": {
+      "fields": {
+        "13": {
+          "type": "string",
+          "empty": true,
+          "missing": false,
+          "known": ""
+        },
+        "14": {
+          "type": "string",
+          "empty": true,
+          "missing": false,
+          "known": ""
+        },
+        "15": {
+          "type": "string",
+          "empty": true,
+          "missing": false,
+          "known": ""
+        }
+      },
+      "anisotropy": null,
+      "anisotropy_present": false,
+      "anisotropy_type": "undefined",
+      "details_keys": []
+    },
+    "matches": {
+      "13": true,
+      "14": true,
+      "15": true
+    },
+    "error": null
+  },
+  "35": {
+    "fields": {
+      "fields": {
+        "13": {
+          "type": "string",
+          "empty": true,
+          "missing": false,
+          "known": ""
+        },
+        "14": {
+          "type": "string",
+          "empty": true,
+          "missing": false,
+          "known": ""
+        },
+        "15": {
+          "type": "string",
+          "empty": false,
+          "missing": false,
+          "known": null
+        }
+      },
+      "anisotropy": 16,
+      "anisotropy_present": true,
+      "anisotropy_type": "number",
+      "details_keys": [
+        "extensions",
+        "general",
+        "shaderPrecision"
+      ]
+    },
+    "matches": {
+      "13": true,
+      "14": true,
+      "15": true
+    },
+    "error": null
+  },
+  "36": {
+    "fields": {
+      "fields": {
+        "13": {
+          "type": "string",
+          "empty": false,
+          "missing": false,
+          "known": null
+        },
+        "14": {
+          "type": "string",
+          "empty": false,
+          "missing": false,
+          "known": null
+        },
+        "15": {
+          "type": "string",
+          "empty": false,
+          "missing": false,
+          "known": null
+        }
+      },
+      "anisotropy": null,
+      "anisotropy_present": true,
+      "anisotropy_type": "object",
+      "details_keys": [
+        "extensions",
+        "general",
+        "shaderPrecision"
+      ]
+    },
+    "matches": {
+      "13": true,
+      "14": true,
+      "15": true
+    },
+    "error": null
+  },
+  "37": {
+    "fields": {
+      "fields": {
+        "13": {
+          "type": "string",
+          "empty": true,
+          "missing": false,
+          "known": ""
+        },
+        "14": {
+          "type": "string",
+          "empty": true,
+          "missing": false,
+          "known": ""
+        },
+        "15": {
+          "type": "string",
+          "empty": false,
+          "missing": false,
+          "known": null
+        }
+      },
+      "anisotropy": null,
+      "anisotropy_present": true,
+      "anisotropy_type": "object",
+      "details_keys": [
+        "extensions",
+        "general",
+        "shaderPrecision"
+      ]
+    },
+    "matches": {
+      "13": true,
+      "14": true,
+      "15": true
+    },
+    "error": null
+  }
+}

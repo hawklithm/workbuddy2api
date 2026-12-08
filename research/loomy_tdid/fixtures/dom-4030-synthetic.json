@@ -1,0 +1,113 @@
+{
+  "tag": "DIV",
+  "style": "all:initial;margin:0;padding:0;border:0;box-sizing:content-box;float:none;position:static;min-width:0;max-width:none;min-height:0;max-height:none;display:block;position:absolute;left:-10000px;top:0;width:800px;visibility:hidden;pointer-events:none;overflow:visible;white-space:normal;word-break:normal;writing-mode:horizontal-tb;direction:ltr;font:16px/20px monospace;letter-spacing:normal;text-indent:0;text-transform:none;zoom:1;transform:none;",
+  "children": [
+    {
+      "tag": "DIV",
+      "style": "margin:0;padding:0;border:0;box-sizing:content-box;float:none;position:static;min-width:0;max-width:none;min-height:0;max-height:none;display:block;width:60px;font:16px/20px monospace;white-space:normal;letter-spacing:normal;word-spacing:normal;",
+      "children": [
+        {
+          "tag": "SPAN",
+          "style": "display:inline;margin:0;padding:0;border:0;font:16px/20px monospace;white-space:normal;letter-spacing:normal;word-spacing:normal;",
+          "children": [
+            {
+              "text": "aa bb cc dd ee ff gg hh ii jj kk"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "DIV",
+      "style": "margin:0;padding:0;border:0;box-sizing:content-box;float:none;position:static;min-width:0;max-width:none;min-height:0;max-height:none;display:block;width:300px;height:10px;",
+      "children": [
+        {
+          "tag": "DIV",
+          "style": "margin:0;padding:0;border:0;box-sizing:content-box;float:none;position:static;min-width:0;max-width:none;min-height:0;max-height:none;display:block;float:left;width:120px;height:10px;",
+          "children": []
+        },
+        {
+          "tag": "DIV",
+          "style": "margin:0;padding:0;border:0;box-sizing:content-box;float:none;position:static;min-width:0;max-width:none;min-height:0;max-height:none;display:block;overflow:hidden;height:10px;",
+          "children": []
+        }
+      ]
+    },
+    {
+      "tag": "TABLE",
+      "style": "margin:0;padding:0;border:0;box-sizing:content-box;float:none;position:static;min-width:0;max-width:none;min-height:0;max-height:none;display:table;table-layout:fixed;width:300px;border-collapse:collapse;border-spacing:0;",
+      "children": [
+        {
+          "tag": "COLGROUP",
+          "style": "display:table-column-group;",
+          "children": [
+            {
+              "tag": "COL",
+              "style": "display:table-column;width:50px;",
+              "children": []
+            },
+            {
+              "tag": "COL",
+              "style": "display:table-column;",
+              "children": []
+            }
+          ]
+        },
+        {
+          "tag": "TBODY",
+          "style": "display:table-row-group;",
+          "children": [
+            {
+              "tag": "TR",
+              "style": "display:table-row;",
+              "children": [
+                {
+                  "tag": "TD",
+                  "style": "margin:0;padding:0;border:0;box-sizing:content-box;float:none;position:static;min-width:0;max-width:none;min-height:0;max-height:none;display:table-cell;height:1px;",
+                  "children": []
+                },
+                {
+                  "tag": "TD",
+                  "style": "margin:0;padding:0;border:0;box-sizing:content-box;float:none;position:static;min-width:0;max-width:none;min-height:0;max-height:none;display:table-cell;height:1px;",
+                  "children": []
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "DIV",
+      "style": "margin:0;padding:0;border:0;box-sizing:content-box;float:none;position:static;min-width:0;max-width:none;min-height:0;max-height:none;display:flex;flex-direction:row;flex-wrap:nowrap;width:300px;height:1px;",
+      "children": [
+        {
+          "tag": "DIV",
+          "style": "margin:0;padding:0;border:0;box-sizing:content-box;float:none;position:static;min-width:0;max-width:none;min-height:0;max-height:none;display:block;flex:1 1 0px;height:1px;",
+          "children": []
+        },
+        {
+          "tag": "DIV",
+          "style": "margin:0;padding:0;border:0;box-sizing:content-box;float:none;position:static;min-width:0;max-width:none;min-height:0;max-height:none;display:block;flex:2 1 0px;height:1px;",
+          "children": []
+        },
+        {
+          "tag": "DIV",
+          "style": "margin:0;padding:0;border:0;box-sizing:content-box;float:none;position:static;min-width:0;max-width:none;min-height:0;max-height:none;display:block;flex:3 1 0px;height:1px;",
+          "children": []
+        }
+      ]
+    },
+    {
+      "tag": "DIV",
+      "style": "margin:0;padding:0;border:0;box-sizing:content-box;float:none;position:static;min-width:0;max-width:none;min-height:0;max-height:none;display:block;width:300px;height:50px;overflow:auto;",
+      "children": [
+        {
+          "tag": "DIV",
+          "style": "margin:0;padding:0;border:0;box-sizing:content-box;float:none;position:static;min-width:0;max-width:none;min-height:0;max-height:none;display:block;height:200px;",
+          "children": []
+        }
+      ]
+    }
+  ]
+}

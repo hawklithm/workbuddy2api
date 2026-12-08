@@ -1,0 +1,1 @@
+{"sentinel_slots":{"hardwareConcurrency":["54"],"deviceMemory":["56"],"maxTouchPoints":["53"]},"sentinel_substrings":{"hardwareConcurrency":["16","54"],"deviceMemory":["15","56","70","73","96"],"maxTouchPoints":["33","39","53","57","68","73","96","4019","4020"]},"synthetic_feature_values":{"53":"77","54":"153","56":"127"}}

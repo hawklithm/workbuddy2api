@@ -1,0 +1,19 @@
+{
+  "default_full_matches": [
+    true,
+    true
+  ],
+  "synthetic_success_and_error_full_matches": [
+    true,
+    true
+  ],
+  "first_success": {
+    "length": -1,
+    "message": ""
+  },
+  "first_error": {
+    "length": 9,
+    "message": "SYN_ERROR"
+  },
+  "note": "Only synthetic input and comparison booleans are saved."
+}

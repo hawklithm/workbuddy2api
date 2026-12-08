@@ -1,0 +1,165 @@
+{
+  "inputs": [
+    {
+      "fields": {
+        "features": {
+          "type": "object",
+          "length": null,
+          "keys": [
+            "1",
+            "2",
+            "3",
+            "4"
+          ]
+        },
+        "timestamp": {
+          "type": "number",
+          "length": null,
+          "keys": []
+        },
+        "flags": {
+          "type": "number",
+          "length": null,
+          "keys": []
+        },
+        "deviceToken": {
+          "type": "string",
+          "length": 0,
+          "keys": []
+        },
+        "raw": {
+          "type": "object",
+          "length": null,
+          "keys": [
+            "timestamp",
+            "sdkInfo",
+            "deviceObj",
+            "productInfo",
+            "clientInfo",
+            "statisticsInfo",
+            "extraIds",
+            "flags",
+            "requireType"
+          ]
+        },
+        "ret": {
+          "type": "number",
+          "length": null,
+          "keys": []
+        },
+        "msg": {
+          "type": "string",
+          "length": 15,
+          "keys": []
+        },
+        "signKey": {
+          "type": "string",
+          "length": 32,
+          "keys": []
+        }
+      },
+      "field_relations": {
+        "flags": 1,
+        "ret": -1012,
+        "msg_is_request_timeout": true,
+        "raw_timestamp_equals_outer": false,
+        "raw_flags_equals_outer": false,
+        "raw_require_type": 1
+      },
+      "marker_type": "number",
+      "marker_is_integer": true,
+      "marker_value": 4,
+      "marker_equals_timestamp": false,
+      "key_matches_signkey_prefix": false,
+      "key_matches_signkey_hex_prefix": false,
+      "key_matches_previous": null,
+      "key_type": "[object Uint8Array]",
+      "key_length": 8
+    },
+    {
+      "fields": {
+        "features": {
+          "type": "object",
+          "length": null,
+          "keys": [
+            "1",
+            "2",
+            "3",
+            "4"
+          ]
+        },
+        "timestamp": {
+          "type": "number",
+          "length": null,
+          "keys": []
+        },
+        "flags": {
+          "type": "number",
+          "length": null,
+          "keys": []
+        },
+        "deviceToken": {
+          "type": "string",
+          "length": 0,
+          "keys": []
+        },
+        "raw": {
+          "type": "object",
+          "length": null,
+          "keys": [
+            "timestamp",
+            "sdkInfo",
+            "deviceObj",
+            "productInfo",
+            "clientInfo",
+            "statisticsInfo",
+            "extraIds",
+            "flags",
+            "requireType"
+          ]
+        },
+        "ret": {
+          "type": "number",
+          "length": null,
+          "keys": []
+        },
+        "msg": {
+          "type": "string",
+          "length": 14,
+          "keys": []
+        },
+        "signKey": {
+          "type": "string",
+          "length": 32,
+          "keys": []
+        }
+      },
+      "field_relations": {
+        "flags": 1,
+        "ret": -1012,
+        "msg_is_request_timeout": false,
+        "raw_timestamp_equals_outer": false,
+        "raw_flags_equals_outer": false,
+        "raw_require_type": 1
+      },
+      "marker_type": "number",
+      "marker_is_integer": true,
+      "marker_value": 4,
+      "marker_equals_timestamp": false,
+      "key_matches_signkey_prefix": false,
+      "key_matches_signkey_hex_prefix": false,
+      "key_matches_previous": true,
+      "key_type": "[object Uint8Array]",
+      "key_length": 8
+    }
+  ],
+  "key_source": {
+    "type": "object",
+    "tag": "[object Uint8Array]",
+    "length": 8,
+    "same_object": true,
+    "equal_elements": true
+  },
+  "key_same_fresh_profiles": true,
+  "sdk_static_key_sha256": "338acbc09b9451487ee1d915ec0a0f687fe3d941440180dbded9edd8b19fb462"
+}

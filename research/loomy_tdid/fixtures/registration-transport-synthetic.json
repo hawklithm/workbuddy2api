@@ -1,0 +1,62 @@
+{
+  "headers": [
+    {
+      "name": "content-type",
+      "value": "application/json"
+    }
+  ],
+  "with_credentials": false,
+  "network": [
+    {
+      "phase": "getDeviceTokenV2",
+      "method": "POST",
+      "origin": "https://browsertdidticket.m.qq.com",
+      "path": "/jprx/1941",
+      "query_keys": [],
+      "bytes": 22765,
+      "json_shape": {
+        "req": {
+          "type": "object",
+          "length": null,
+          "keys": [
+            "channel",
+            "content",
+            "timestamp",
+            "token",
+            "type",
+            "version"
+          ]
+        }
+      },
+      "req_shape": {
+        "content": {
+          "type": "string",
+          "length": 22588
+        },
+        "channel": {
+          "type": "string",
+          "length": 6,
+          "value": "109171"
+        },
+        "token": {
+          "type": "string",
+          "length": 72
+        },
+        "version": {
+          "type": "string",
+          "length": 1,
+          "value": "1"
+        },
+        "type": {
+          "type": "string",
+          "length": 1,
+          "value": "0"
+        },
+        "timestamp": {
+          "type": "string",
+          "length": 13
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "string_matches": [
+    true,
+    true
+  ],
+  "missing_matches": [
+    true,
+    true
+  ],
+  "nonstring_matches": [
+    true,
+    true,
+    true,
+    true
+  ],
+  "getter_error_match": true
+}

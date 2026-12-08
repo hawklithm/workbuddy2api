@@ -1,0 +1,202 @@
+{
+  "cases": [
+    {
+      "input": {
+        "voices": [
+          {
+            "name": "Synthetic Alpha",
+            "lang": "en-US",
+            "localService": true,
+            "default": true
+          },
+          {
+            "name": "Synthetic Beta",
+            "lang": "zh-CN",
+            "localService": false,
+            "default": false
+          },
+          {
+            "name": "Synthetic Gamma",
+            "lang": "en-US",
+            "localService": true,
+            "default": false
+          }
+        ],
+        "language": "en-US",
+        "locale": "en-US"
+      },
+      "output": "3,2,2,1,en-US,en-US,en-US,0,0,0"
+    },
+    {
+      "input": {
+        "voices": [
+          {
+            "name": "Synthetic Delta",
+            "lang": "fr-FR",
+            "localService": false,
+            "default": true
+          },
+          {
+            "name": "Synthetic Echo",
+            "lang": "fr-FR",
+            "localService": true,
+            "default": false
+          }
+        ],
+        "language": "fr-FR",
+        "locale": "fr-FR"
+      },
+      "output": "2,1,1,1,fr-FR,fr-FR,fr-FR,0,0,0"
+    },
+    {
+      "input": {
+        "voices": [],
+        "language": "en-US",
+        "locale": "en-US"
+      },
+      "output": "0,0,0,0,en-US,en-US,,0,0,0"
+    },
+    {
+      "input": {
+        "voices": [
+          {
+            "name": "Synthetic One",
+            "lang": "de-DE",
+            "localService": false,
+            "default": true
+          },
+          {
+            "name": "Synthetic Two",
+            "lang": "zh-CN",
+            "localService": false,
+            "default": true
+          },
+          {
+            "name": "Synthetic Three",
+            "lang": "de-DE",
+            "localService": true,
+            "default": false
+          }
+        ],
+        "language": "fr-FR",
+        "locale": "fr-FR"
+      },
+      "output": "3,2,1,2,fr-FR,fr-FR,,0,0,0"
+    },
+    {
+      "input": {
+        "voices": [
+          {
+            "name": "Google-Alpha",
+            "lang": "en-US",
+            "localService": true,
+            "default": true
+          },
+          {
+            "name": "Google Beta",
+            "lang": "en-US",
+            "localService": false,
+            "default": false
+          },
+          {
+            "name": "GoogleX",
+            "lang": "zh-CN",
+            "localService": true,
+            "default": false
+          },
+          {
+            "name": "Google",
+            "lang": "zh-CN",
+            "localService": false,
+            "default": false
+          },
+          {
+            "name": "google Test",
+            "lang": "fr-FR",
+            "localService": false,
+            "default": false
+          }
+        ],
+        "language": "en-US",
+        "locale": "en-US"
+      },
+      "output": "5,3,2,1,en-US,en-US,en-US,4,1,0"
+    },
+    {
+      "input": {
+        "voices": [
+          {
+            "name": "Google\u00a0A",
+            "lang": "en-US",
+            "localService": true,
+            "default": true
+          },
+          {
+            "name": "Google\u3000A",
+            "lang": "en-US",
+            "localService": true,
+            "default": false
+          },
+          {
+            "name": "Google\tA",
+            "lang": "en-US",
+            "localService": true,
+            "default": false
+          },
+          {
+            "name": "Google\nA",
+            "lang": "en-US",
+            "localService": true,
+            "default": false
+          },
+          {
+            "name": "Google\u200bA",
+            "lang": "en-US",
+            "localService": true,
+            "default": false
+          },
+          {
+            "name": "Google\u4e2d\u6587",
+            "lang": "en-US",
+            "localService": true,
+            "default": false
+          },
+          {
+            "name": "Google_A",
+            "lang": "en-US",
+            "localService": true,
+            "default": false
+          },
+          {
+            "name": "Google.A",
+            "lang": "en-US",
+            "localService": true,
+            "default": false
+          },
+          {
+            "name": "Google A",
+            "lang": "en-US",
+            "localService": true,
+            "default": false
+          }
+        ],
+        "language": "en-US",
+        "locale": "en-US"
+      },
+      "output": "9,1,9,1,en-US,en-US,en-US,9,1,1"
+    }
+  ],
+  "same_browser_snapshot_matches": [
+    true,
+    true
+  ],
+  "previous_uncaptured_comparison_matched": [
+    false,
+    false
+  ],
+  "unavailable_original_field": [
+    "",
+    "",
+    ""
+  ]
+}

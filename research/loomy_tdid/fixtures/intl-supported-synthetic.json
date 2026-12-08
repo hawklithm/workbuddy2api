@@ -1,0 +1,73 @@
+{
+  "hash_cases": [
+    {
+      "input": [],
+      "output": ""
+    },
+    {
+      "input": [
+        "alpha"
+      ],
+      "output": "2050223880"
+    },
+    {
+      "input": [
+        "a",
+        "b"
+      ],
+      "output": "11257094"
+    },
+    {
+      "input": [
+        "\u4e2d\u6587",
+        "\ud83d\ude00"
+      ],
+      "output": "562148184"
+    },
+    {
+      "input": [
+        "",
+        "value",
+        ""
+      ],
+      "output": "4004745266"
+    },
+    {
+      "input": [
+        "z",
+        "a",
+        "A",
+        "a"
+      ],
+      "output": "1804354793"
+    },
+    {
+      "input": [
+        "\ue000",
+        "\ud83d\ude00"
+      ],
+      "output": "925279653"
+    }
+  ],
+  "full_matches": [
+    true,
+    true
+  ],
+  "missing_branch_match": true,
+  "native_python_matches": [
+    true,
+    true
+  ],
+  "failure_python_matches": [
+    true,
+    true
+  ],
+  "number_failure_python_matches": [
+    true,
+    true
+  ],
+  "date_failure_python_matches": [
+    true,
+    true
+  ]
+}

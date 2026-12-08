@@ -1,0 +1,29 @@
+{
+  "sample_values": [
+    0.125,
+    0.25
+  ],
+  "short_delay_ms": 1000,
+  "short_delay_results": [
+    {
+      "force": true,
+      "ret": 100202,
+      "error": "retry later"
+    },
+    {
+      "force": false,
+      "ret": 100202,
+      "error": "retry later"
+    }
+  ],
+  "long_delay_ms": 61000,
+  "long_delay_results": [
+    {
+      "force": false,
+      "ret": -1012,
+      "error": "request timeout",
+      "registration_post_count": 1
+    }
+  ],
+  "second_payload_observed": false
+}

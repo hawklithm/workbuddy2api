@@ -1,0 +1,23 @@
+{
+  "49": {
+    "sample": 0.125,
+    "result": "256,256,5117804",
+    "slots": [
+      "4008"
+    ]
+  },
+  "50": {
+    "sample": 0.25,
+    "result": "256,256,5082804",
+    "slots": [
+      "4008"
+    ]
+  },
+  "real_browser": {
+    "candidate_matches": true,
+    "slots": [
+      "4008"
+    ],
+    "replay_matches": true
+  }
+}

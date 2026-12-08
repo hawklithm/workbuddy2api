@@ -1,0 +1,34 @@
+{
+  "cases": [
+    {
+      "input": [
+        "synthetic-desc-a",
+        "synthetic-desc-b"
+      ],
+      "field23": "synthetic-desc-a, synthetic-desc-b",
+      "original_matches": true
+    },
+    {
+      "input": [
+        "synthetic-desc-c",
+        "synthetic-desc-d"
+      ],
+      "field23": "synthetic-desc-c, synthetic-desc-d",
+      "original_matches": true
+    },
+    {
+      "input": [],
+      "field23": "",
+      "original_matches": true
+    },
+    {
+      "input": [
+        "synthetic-repeat",
+        "synthetic-repeat",
+        ""
+      ],
+      "field23": "synthetic-repeat, synthetic-repeat, ",
+      "original_matches": true
+    }
+  ]
+}

@@ -1,0 +1,172 @@
+{
+  "49": {
+    "murmur": [
+      {
+        "seed": 0,
+        "suffix": "",
+        "slots": []
+      },
+      {
+        "seed": 0,
+        "suffix": "|",
+        "slots": []
+      },
+      {
+        "seed": 256,
+        "suffix": "",
+        "slots": []
+      },
+      {
+        "seed": 256,
+        "suffix": "|",
+        "slots": []
+      }
+    ],
+    "digests": [
+      {
+        "alg": "SHA-1",
+        "slots": []
+      },
+      {
+        "alg": "SHA-256",
+        "slots": []
+      }
+    ],
+    "numeric": [
+      {
+        "buffer": 0,
+        "length": 256,
+        "test": "all_abs",
+        "raw": [
+          "56"
+        ],
+        "hashed": []
+      },
+      {
+        "buffer": 0,
+        "length": 256,
+        "test": "all_sum",
+        "raw": [
+          "56"
+        ],
+        "hashed": []
+      },
+      {
+        "buffer": 0,
+        "length": 256,
+        "test": "first_256_abs",
+        "raw": [
+          "56"
+        ],
+        "hashed": []
+      },
+      {
+        "buffer": 0,
+        "length": 256,
+        "test": "middle_abs",
+        "raw": [
+          "53",
+          "87",
+          "4026"
+        ],
+        "hashed": []
+      },
+      {
+        "buffer": 0,
+        "length": 256,
+        "test": "middle_sum",
+        "raw": [
+          "53",
+          "87",
+          "4026"
+        ],
+        "hashed": []
+      },
+      {
+        "buffer": 1,
+        "length": 44100,
+        "test": "first_256_abs",
+        "raw": [
+          "56"
+        ],
+        "hashed": []
+      }
+    ],
+    "join": [
+      false,
+      true
+    ],
+    "events": [
+      "sdk:true",
+      "init:0",
+      "v2:-1012"
+    ]
+  },
+  "50": {
+    "murmur": [
+      {
+        "seed": 0,
+        "suffix": "",
+        "slots": []
+      },
+      {
+        "seed": 0,
+        "suffix": "|",
+        "slots": []
+      },
+      {
+        "seed": 256,
+        "suffix": "",
+        "slots": []
+      },
+      {
+        "seed": 256,
+        "suffix": "|",
+        "slots": []
+      }
+    ],
+    "digests": [
+      {
+        "alg": "SHA-1",
+        "slots": []
+      },
+      {
+        "alg": "SHA-256",
+        "slots": []
+      }
+    ],
+    "numeric": [
+      {
+        "buffer": 0,
+        "length": 256,
+        "test": "middle_abs",
+        "raw": [
+          "53",
+          "87",
+          "4026"
+        ],
+        "hashed": []
+      },
+      {
+        "buffer": 0,
+        "length": 256,
+        "test": "middle_sum",
+        "raw": [
+          "53",
+          "87",
+          "4026"
+        ],
+        "hashed": []
+      }
+    ],
+    "join": [
+      false,
+      true
+    ],
+    "events": [
+      "sdk:true",
+      "init:0",
+      "v2:-1012"
+    ]
+  }
+}

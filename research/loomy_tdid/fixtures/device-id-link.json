@@ -1,0 +1,23 @@
+{
+  "valid": {
+    "field_type": "string",
+    "field_length": 32,
+    "seed_available": true,
+    "equals_seed": true,
+    "equals_supplied": true
+  },
+  "invalid": {
+    "field_type": "string",
+    "field_length": 10,
+    "seed_available": true,
+    "equals_seed": true,
+    "equals_supplied": true
+  },
+  "blank": {
+    "field_type": "string",
+    "field_length": 32,
+    "seed_available": true,
+    "equals_seed": true,
+    "equals_supplied": false
+  }
+}

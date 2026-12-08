@@ -1,0 +1,202 @@
+[
+  {
+    "args": [
+      {
+        "timestamp": 123,
+        "deviceObj": {
+          "3": "synthetic-browser"
+        }
+      },
+      "synthetic-token",
+      "synthetic-key",
+      false,
+      7,
+      -123,
+      "synthetic-error"
+    ],
+    "result": {
+      "features": {
+        "1": "",
+        "2": "",
+        "3": "109171",
+        "4": ""
+      },
+      "timestamp": 7,
+      "flags": 1,
+      "deviceToken": "synthetic-token",
+      "raw": {},
+      "ret": -123,
+      "msg": "synthetic-error",
+      "signKey": "synthetic-key"
+    }
+  },
+  {
+    "args": [
+      {},
+      "",
+      "synthetic-k",
+      false,
+      2,
+      -1,
+      "synthetic-e"
+    ],
+    "result": {
+      "features": {
+        "1": "",
+        "2": "",
+        "3": "109171",
+        "4": ""
+      },
+      "timestamp": 2,
+      "flags": 1,
+      "deviceToken": "",
+      "raw": {
+        "__raw_keys": [
+          "timestamp",
+          "sdkInfo",
+          "deviceObj",
+          "productInfo",
+          "clientInfo",
+          "statisticsInfo",
+          "extraIds",
+          "flags",
+          "requireType"
+        ]
+      },
+      "ret": -1,
+      "msg": "synthetic-e",
+      "signKey": "__generated__"
+    }
+  },
+  {
+    "args": [
+      {},
+      "synthetic-t",
+      "",
+      false,
+      3,
+      -2,
+      "synthetic-e"
+    ],
+    "result": {
+      "features": {
+        "1": "",
+        "2": "",
+        "3": "109171",
+        "4": ""
+      },
+      "timestamp": 3,
+      "flags": 1,
+      "deviceToken": "synthetic-t",
+      "raw": {},
+      "ret": -2,
+      "msg": "synthetic-e",
+      "signKey": ""
+    }
+  },
+  {
+    "args": [
+      {},
+      "synthetic-t3",
+      "synthetic-k3",
+      true,
+      9,
+      -3,
+      "synthetic-e3"
+    ],
+    "result": {
+      "features": {
+        "1": "",
+        "2": "",
+        "3": "109171",
+        "4": ""
+      },
+      "timestamp": 9,
+      "flags": 1,
+      "deviceToken": "synthetic-t3",
+      "raw": {},
+      "ret": -3,
+      "msg": "synthetic-e3",
+      "signKey": "synthetic-k3"
+    }
+  },
+  {
+    "args": [
+      {
+        "timestamp": 456,
+        "deviceObj": {}
+      },
+      "",
+      "",
+      true,
+      1,
+      0,
+      ""
+    ],
+    "result": {
+      "features": {
+        "1": "",
+        "2": "",
+        "3": "109171",
+        "4": ""
+      },
+      "timestamp": 1,
+      "flags": 1,
+      "deviceToken": "",
+      "raw": {
+        "__raw_keys": [
+          "timestamp",
+          "sdkInfo",
+          "deviceObj",
+          "productInfo",
+          "clientInfo",
+          "statisticsInfo",
+          "extraIds",
+          "flags",
+          "requireType"
+        ]
+      },
+      "ret": 0,
+      "msg": "",
+      "signKey": "__generated__"
+    }
+  },
+  {
+    "args": [
+      {},
+      "",
+      "",
+      false,
+      0,
+      0,
+      ""
+    ],
+    "result": {
+      "features": {
+        "1": "",
+        "2": "",
+        "3": "109171",
+        "4": ""
+      },
+      "timestamp": 0,
+      "flags": 1,
+      "deviceToken": "",
+      "raw": {
+        "__raw_keys": [
+          "timestamp",
+          "sdkInfo",
+          "deviceObj",
+          "productInfo",
+          "clientInfo",
+          "statisticsInfo",
+          "extraIds",
+          "flags",
+          "requireType"
+        ]
+      },
+      "ret": 0,
+      "msg": "",
+      "signKey": "__generated__"
+    }
+  }
+]

@@ -1,0 +1,34 @@
+{
+  "cases": [
+    {
+      "input": {
+        "body_width": 937,
+        "body_height": 819,
+        "outer_width": 2341,
+        "outer_height": 1543,
+        "inner_width": 1237,
+        "inner_height": 873
+      },
+      "fields": {
+        "40": "937x819",
+        "48": "2341,1543,1237,873"
+      },
+      "original_matches": true
+    },
+    {
+      "input": {
+        "body_width": 941,
+        "body_height": 823,
+        "outer_width": 2337,
+        "outer_height": 1549,
+        "inner_width": 1249,
+        "inner_height": 887
+      },
+      "fields": {
+        "40": "941x823",
+        "48": "2337,1549,1249,887"
+      },
+      "original_matches": true
+    }
+  ]
+}

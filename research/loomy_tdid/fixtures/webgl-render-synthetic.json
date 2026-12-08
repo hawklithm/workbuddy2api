@@ -1,0 +1,78 @@
+{
+  "expected_formulas_match_all_64_pixels": [
+    true,
+    true,
+    true,
+    true
+  ],
+  "default_same_browser_matches": {
+    "mismatches": true,
+    "all_zero": true,
+    "highp_supported": true
+  },
+  "default_runs": 2,
+  "synthetic_counts": {
+    "zero": {
+      "3": [
+        64,
+        64,
+        64,
+        64
+      ],
+      "4": [
+        64,
+        64,
+        64,
+        64
+      ]
+    },
+    "full": {
+      "3": [
+        64,
+        64,
+        64,
+        48
+      ],
+      "4": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "tolerance_equal": {
+      "3": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "4": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "tolerance_plus_one": {
+      "3": [
+        64,
+        64,
+        64,
+        64
+      ],
+      "4": [
+        0,
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  "precision_support": {
+    "null": 0,
+    "zero": 0,
+    "one": 1,
+    "twenty_three": 1
+  }
+}

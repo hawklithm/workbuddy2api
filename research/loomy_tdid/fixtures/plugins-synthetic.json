@@ -1,0 +1,38 @@
+[
+  {
+    "sentinel": "25",
+    "values": {
+      "8": "tdid-plugin-alpha, tdid-plugin-beta"
+    }
+  },
+  {
+    "sentinel": "26",
+    "values": {
+      "8": "tdid-plugin-zeta, tdid-plugin-delta, tdid-plugin-zeta"
+    }
+  },
+  {
+    "sentinel": "27",
+    "values": {
+      "8": ""
+    }
+  },
+  {
+    "sentinel": "28",
+    "values": {
+      "8": ""
+    }
+  },
+  {
+    "sentinel": "29",
+    "values": {
+      "8": ", tdid-plugin-mid, "
+    }
+  },
+  {
+    "sentinel": "30",
+    "values": {
+      "8": "undefined, null, tdid-plugin-end"
+    }
+  }
+]

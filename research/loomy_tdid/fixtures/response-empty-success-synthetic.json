@@ -1,0 +1,16 @@
+{
+  "response": {
+    "data": {
+      "resp": {
+        "ret": 0
+      }
+    }
+  },
+  "sdk_result": {
+    "ret": 0,
+    "err": "",
+    "deviceToken_type": "string",
+    "deviceToken_length": 0
+  },
+  "http_status": 200
+}

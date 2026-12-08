@@ -1,0 +1,78 @@
+{
+  "whole_field_same_browser_matches": [
+    true,
+    true
+  ],
+  "getter_cases": {
+    "native": [
+      1,
+      1
+    ],
+    "null": [
+      0,
+      1
+    ],
+    "object": [
+      0,
+      0
+    ],
+    "undefined": [
+      0,
+      0
+    ],
+    "false": [
+      0,
+      0
+    ],
+    "error": [
+      0,
+      0
+    ],
+    "typeerror": [
+      1,
+      0
+    ],
+    "missing": [
+      0,
+      0
+    ]
+  },
+  "append_cases": {
+    "native": [
+      1,
+      1
+    ],
+    "ordinary": [
+      0,
+      0
+    ],
+    "arrow": [
+      0,
+      1
+    ],
+    "proxy": [
+      0,
+      1
+    ],
+    "bound": [
+      0,
+      1
+    ]
+  },
+  "debug_cases": {
+    "native": 0,
+    "ordinary": 1,
+    "spoofed": 1,
+    "proxy": 0,
+    "bound": 0,
+    "custom": 1,
+    "native_text": 1,
+    "prefix": 1,
+    "function_native": 1,
+    "function_fake": 1,
+    "missing": 1,
+    "no_console": 1,
+    "throw": 1
+  },
+  "original_python_match_runs": 2
+}

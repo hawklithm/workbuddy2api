@@ -1,0 +1,16 @@
+{
+  "scenarios": [
+    {
+      "input": "synthetic-charset-a",
+      "matches_document_charset": true
+    },
+    {
+      "input": "synthetic-charset-b",
+      "matches_document_charset": true
+    }
+  ],
+  "changed_fields_after_excluding_storage_noise": [
+    "74"
+  ],
+  "same_url": true
+}

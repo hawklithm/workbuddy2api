@@ -1,0 +1,14 @@
+{
+  "baseline": "0,0,0,0,0",
+  "individual_enabled": {
+    "chrome": "1,0,0,0,0",
+    "webkitPersistentStorage": "0,1,0,0,0",
+    "mozInnerScreenX_present_zero": "0,0,1,0,0",
+    "mozGetUserMedia": "0,0,0,1,0",
+    "safari": "0,0,0,0,1"
+  },
+  "direct_python_same_browser_moz_present": [
+    true,
+    true
+  ]
+}

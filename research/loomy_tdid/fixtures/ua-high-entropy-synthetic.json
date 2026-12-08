@@ -1,0 +1,118 @@
+{
+  "40": {
+    "requests": [
+      [
+        "brands",
+        "architecture",
+        "model",
+        "bitness",
+        "wow64",
+        "platform",
+        "platformVersion",
+        "uaFullVersion",
+        "fullVersionList"
+      ],
+      [
+        "brands",
+        "architecture",
+        "model",
+        "bitness",
+        "wow64",
+        "platform",
+        "platformVersion",
+        "uaFullVersion",
+        "fullVersionList"
+      ],
+      [
+        "brands",
+        "architecture",
+        "model",
+        "bitness",
+        "wow64",
+        "platform",
+        "platformVersion",
+        "uaFullVersion",
+        "fullVersionList"
+      ],
+      [
+        "platform",
+        "platformVersion"
+      ]
+    ],
+    "shape": {
+      "keys": [
+        "architecture",
+        "bitness",
+        "brands",
+        "fullVersionList",
+        "mobile",
+        "model",
+        "platform",
+        "platformVersion",
+        "uaFullVersion",
+        "wow64"
+      ],
+      "comparisons": [
+        {
+          "architecture": true,
+          "bitness": true,
+          "brands": true,
+          "fullVersionList": true,
+          "mobile": true,
+          "model": true,
+          "platform": true,
+          "platformVersion": true,
+          "uaFullVersion": true,
+          "wow64": true
+        },
+        {
+          "architecture": true,
+          "bitness": true,
+          "brands": true,
+          "fullVersionList": true,
+          "mobile": true,
+          "model": true,
+          "platform": true,
+          "platformVersion": true,
+          "uaFullVersion": true,
+          "wow64": true
+        }
+      ]
+    },
+    "failure": null,
+    "events": [
+      "sdk:true",
+      "init:0"
+    ]
+  },
+  "41": {
+    "requests": null,
+    "shape": null,
+    "failure": {
+      "type": "undefined",
+      "length": null,
+      "known": null
+    },
+    "events": [
+      "sdk:true",
+      "init:0"
+    ],
+    "branch_matches": true,
+    "branch_error": null
+  },
+  "42": {
+    "requests": null,
+    "shape": null,
+    "failure": {
+      "type": "undefined",
+      "length": null,
+      "known": null
+    },
+    "events": [
+      "sdk:true",
+      "init:0"
+    ],
+    "branch_matches": true,
+    "branch_error": null
+  }
+}

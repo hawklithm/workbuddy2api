@@ -1,0 +1,142 @@
+{
+  "sdk_sha256": "928b203eb8cfeeedf1753f828041ce1fd517fe9f7e201544bd330a51d3461b18",
+  "draw": {
+    "width": 300,
+    "height": 150,
+    "ops": [
+      {
+        "property": "textBaseline",
+        "value": "alphabetic"
+      },
+      {
+        "property": "fillStyle",
+        "value": "#069"
+      },
+      {
+        "property": "font",
+        "value": "11px sans-serif"
+      },
+      {
+        "method": "fillText",
+        "args": [
+          "\ud83c\udfc6\ud83c\udfc5\ud83e\udd47\ud83e\udd48\ud83e\udd49",
+          5,
+          13.3333
+        ]
+      },
+      {
+        "method": "fillText",
+        "args": [
+          "\ud83c\udf11\ud83c\udf12\ud83c\udf13\ud83c\udf14\ud83c\udf15\ud83c\udf16\ud83c\udf17\ud83c\udf18",
+          5,
+          26.6666
+        ]
+      },
+      {
+        "method": "fillText",
+        "args": [
+          "\ud83c\udf1e\u26c5\ud83c\udf24\ud83c\udf25\u26f1",
+          5,
+          39.9999
+        ]
+      },
+      {
+        "method": "fillText",
+        "args": [
+          "\ud83d\udcfa\ud83d\udcfb\ud83d\udce1\ud83d\ude01\ud83d\ude00\ud83d\ude02",
+          5,
+          53.3332
+        ]
+      },
+      {
+        "method": "fillText",
+        "args": [
+          "\ud83e\udd20\ud83e\udd21\ud83e\udd11\ud83e\udd13\ud83e\udd16",
+          5,
+          66.6665
+        ]
+      },
+      {
+        "method": "fillText",
+        "args": [
+          "\ud83d\ude05\ud83d\ude06\ud83d\ude0a\ud83d\ude0e",
+          5,
+          79.9998
+        ]
+      },
+      {
+        "method": "fillText",
+        "args": [
+          "\ud83d\ude07\ud83d\ude08\ud83d\ude0f\ud83e\udd23\ud83e\udd29\ud83e\udd2a\ud83e\udd73",
+          5,
+          93.3331
+        ]
+      },
+      {
+        "method": "fillText",
+        "args": [
+          "\ud83e\udd26\ud83e\udd37\ud83d\ude45\ud83d\ude46",
+          5,
+          106.6664
+        ]
+      },
+      {
+        "method": "fillText",
+        "args": [
+          "\ud83d\ude4b\ud83d\ude4c\ud83d\ude4d\ud83d\ude4e\ud83d\ude47\ud83d\ude4f",
+          5,
+          119.99969999999999
+        ]
+      },
+      {
+        "method": "fillText",
+        "args": [
+          "\ud83d\udc42\ud83d\udc43\ud83d\udc44\ud83d\udc45\ud83e\uddb7",
+          5,
+          133.333
+        ]
+      },
+      {
+        "method": "fillText",
+        "args": [
+          "\ud83d\udcaa\ud83d\udd25\ud83d\udca1\ud83d\udca9",
+          5,
+          146.6663
+        ]
+      },
+      {
+        "method": "fillText",
+        "args": [
+          "\ud83c\udf47\ud83c\udf51\ud83c\udf52\ud83c\udf53\ud83e\udd5d",
+          5,
+          159.9996
+        ]
+      },
+      {
+        "method": "fillText",
+        "args": [
+          "\ud83d\udc12\ud83e\udd8d\ud83e\udda7\ud83e\udda5\ud83e\udd98\ud83d\udc28",
+          5,
+          173.3329
+        ]
+      },
+      {
+        "method": "fillText",
+        "args": [
+          "\ud83c\udf83\ud83c\udf81\ud83c\udf82\ud83c\udf88\ud83c\udf89\ud83c\udf8a",
+          5,
+          186.6662
+        ]
+      },
+      {
+        "method": "fillText",
+        "args": [
+          "\ud83d\udc1e\ud83d\udc1c\ud83d\udd77\ud83d\udd78\ud83e\udd82\ud83e\udd97\ud83e\udd9f",
+          5,
+          199.99949999999998
+        ]
+      }
+    ]
+  },
+  "python_replay_matches": true
+}

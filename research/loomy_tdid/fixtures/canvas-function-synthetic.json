@@ -1,0 +1,10 @@
+{
+  "python_same_browser_matches": [
+    true,
+    true
+  ],
+  "throw_original_empty": [
+    true,
+    true
+  ]
+}

@@ -1,0 +1,213 @@
+{
+  "extensions": {
+    "\",\"": false,
+    "\", \"": false,
+    "\";\"": false,
+    "\"|\"": false,
+    "\"~\"": false,
+    "\"\"": false,
+    "sorted_comma": false,
+    "json": true
+  },
+  "antialias": {
+    "direct": false,
+    "string": false,
+    "yesno": true
+  },
+  "anisotropy_matches": true,
+  "ranges": {
+    "ALIASED_LINE_WIDTH_RANGE": {
+      "pattern": "[#, #]",
+      "bracket_space": true,
+      "bracket_no_space": false
+    },
+    "ALIASED_POINT_SIZE_RANGE": {
+      "pattern": "[#, #]",
+      "bracket_space": true,
+      "bracket_no_space": false
+    },
+    "MAX_VIEWPORT_DIMS": {
+      "pattern": "[#, #]",
+      "bracket_space": true,
+      "bracket_no_space": false
+    }
+  },
+  "precision": {
+    "VERTEX_SHADER HIGH_FLOAT precision": true,
+    "VERTEX_SHADER HIGH_FLOAT rangeMin": true,
+    "VERTEX_SHADER HIGH_FLOAT rangeMax": true,
+    "VERTEX_SHADER MEDIUM_FLOAT precision": true,
+    "VERTEX_SHADER MEDIUM_FLOAT rangeMin": true,
+    "VERTEX_SHADER MEDIUM_FLOAT rangeMax": true,
+    "VERTEX_SHADER LOW_FLOAT precision": true,
+    "VERTEX_SHADER LOW_FLOAT rangeMin": true,
+    "VERTEX_SHADER LOW_FLOAT rangeMax": true,
+    "VERTEX_SHADER HIGH_INT precision": true,
+    "VERTEX_SHADER HIGH_INT rangeMin": true,
+    "VERTEX_SHADER HIGH_INT rangeMax": true,
+    "VERTEX_SHADER MEDIUM_INT precision": true,
+    "VERTEX_SHADER MEDIUM_INT rangeMin": true,
+    "VERTEX_SHADER MEDIUM_INT rangeMax": true,
+    "VERTEX_SHADER LOW_INT precision": true,
+    "VERTEX_SHADER LOW_INT rangeMin": true,
+    "VERTEX_SHADER LOW_INT rangeMax": true,
+    "FRAGMENT_SHADER HIGH_FLOAT precision": true,
+    "FRAGMENT_SHADER HIGH_FLOAT rangeMin": true,
+    "FRAGMENT_SHADER HIGH_FLOAT rangeMax": true,
+    "FRAGMENT_SHADER MEDIUM_FLOAT precision": true,
+    "FRAGMENT_SHADER MEDIUM_FLOAT rangeMin": true,
+    "FRAGMENT_SHADER MEDIUM_FLOAT rangeMax": true,
+    "FRAGMENT_SHADER LOW_FLOAT precision": true,
+    "FRAGMENT_SHADER LOW_FLOAT rangeMin": true,
+    "FRAGMENT_SHADER LOW_FLOAT rangeMax": true,
+    "FRAGMENT_SHADER HIGH_INT precision": true,
+    "FRAGMENT_SHADER HIGH_INT rangeMin": true,
+    "FRAGMENT_SHADER HIGH_INT rangeMax": true,
+    "FRAGMENT_SHADER MEDIUM_INT precision": true,
+    "FRAGMENT_SHADER MEDIUM_INT rangeMin": true,
+    "FRAGMENT_SHADER MEDIUM_INT rangeMax": true,
+    "FRAGMENT_SHADER LOW_INT precision": true,
+    "FRAGMENT_SHADER LOW_INT rangeMin": true,
+    "FRAGMENT_SHADER LOW_INT rangeMax": true
+  },
+  "general": {
+    "ALIASED_LINE_WIDTH_RANGE": {
+      "direct": false,
+      "string": false,
+      "json": false,
+      "comma": false
+    },
+    "ALIASED_POINT_SIZE_RANGE": {
+      "direct": false,
+      "string": false,
+      "json": false,
+      "comma": false
+    },
+    "MAX_VIEWPORT_DIMS": {
+      "direct": false,
+      "string": false,
+      "json": false,
+      "comma": false
+    },
+    "ALPHA_BITS": {
+      "direct": true,
+      "string": false,
+      "json": false,
+      "comma": false
+    },
+    "BLUE_BITS": {
+      "direct": true,
+      "string": false,
+      "json": false,
+      "comma": false
+    },
+    "DEPTH_BITS": {
+      "direct": true,
+      "string": false,
+      "json": false,
+      "comma": false
+    },
+    "GREEN_BITS": {
+      "direct": true,
+      "string": false,
+      "json": false,
+      "comma": false
+    },
+    "MAX_COMBINED_TEXTURE_IMAGE_UNITS": {
+      "direct": true,
+      "string": false,
+      "json": false,
+      "comma": false
+    },
+    "MAX_CUBE_MAP_TEXTURE_SIZE": {
+      "direct": true,
+      "string": false,
+      "json": false,
+      "comma": false
+    },
+    "MAX_FRAGMENT_UNIFORM_VECTORS": {
+      "direct": true,
+      "string": false,
+      "json": false,
+      "comma": false
+    },
+    "MAX_RENDERBUFFER_SIZE": {
+      "direct": true,
+      "string": false,
+      "json": false,
+      "comma": false
+    },
+    "MAX_TEXTURE_IMAGE_UNITS": {
+      "direct": true,
+      "string": false,
+      "json": false,
+      "comma": false
+    },
+    "MAX_TEXTURE_SIZE": {
+      "direct": true,
+      "string": false,
+      "json": false,
+      "comma": false
+    },
+    "MAX_VARYING_VECTORS": {
+      "direct": true,
+      "string": false,
+      "json": false,
+      "comma": false
+    },
+    "MAX_VERTEX_ATTRIBS": {
+      "direct": true,
+      "string": false,
+      "json": false,
+      "comma": false
+    },
+    "MAX_VERTEX_TEXTURE_IMAGE_UNITS": {
+      "direct": true,
+      "string": false,
+      "json": false,
+      "comma": false
+    },
+    "MAX_VERTEX_UNIFORM_VECTORS": {
+      "direct": true,
+      "string": false,
+      "json": false,
+      "comma": false
+    },
+    "RED_BITS": {
+      "direct": true,
+      "string": false,
+      "json": false,
+      "comma": false
+    },
+    "RENDERER": {
+      "direct": true,
+      "string": true,
+      "json": false,
+      "comma": false
+    },
+    "SHADING_LANGUAGE_VERSION": {
+      "direct": true,
+      "string": true,
+      "json": false,
+      "comma": false
+    },
+    "STENCIL_BITS": {
+      "direct": true,
+      "string": false,
+      "json": false,
+      "comma": false
+    },
+    "VENDOR": {
+      "direct": true,
+      "string": true,
+      "json": false,
+      "comma": false
+    },
+    "VERSION": {
+      "direct": true,
+      "string": true,
+      "json": false,
+      "comma": false
+    }
+  }
+}

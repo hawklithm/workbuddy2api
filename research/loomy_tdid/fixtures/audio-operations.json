@@ -1,0 +1,154 @@
+{
+  "operations": [
+    {
+      "kind": "construct",
+      "name": "OfflineAudioContext",
+      "args": [
+        1,
+        256,
+        44100
+      ]
+    },
+    {
+      "kind": "call",
+      "name": "createOscillator",
+      "args": []
+    },
+    {
+      "kind": "set",
+      "name": "oscillator.frequency",
+      "value": 440
+    },
+    {
+      "kind": "connect",
+      "source": "OscillatorNode",
+      "target": "AudioDestinationNode"
+    },
+    {
+      "kind": "call",
+      "name": "start",
+      "args": []
+    },
+    {
+      "kind": "call",
+      "name": "startRendering",
+      "args": []
+    },
+    {
+      "kind": "construct",
+      "name": "OfflineAudioContext",
+      "args": [
+        1,
+        44100,
+        44100
+      ]
+    },
+    {
+      "kind": "call",
+      "name": "createOscillator",
+      "args": []
+    },
+    {
+      "kind": "set",
+      "name": "type",
+      "value": "triangle"
+    },
+    {
+      "kind": "set",
+      "name": "oscillator.frequency",
+      "value": 10000
+    },
+    {
+      "kind": "call",
+      "name": "createDynamicsCompressor",
+      "args": []
+    },
+    {
+      "kind": "set",
+      "name": "compressor.threshold",
+      "value": -50
+    },
+    {
+      "kind": "set",
+      "name": "compressor.knee",
+      "value": 40
+    },
+    {
+      "kind": "set",
+      "name": "compressor.ratio",
+      "value": 12
+    },
+    {
+      "kind": "set",
+      "name": "compressor.attack",
+      "value": 0
+    },
+    {
+      "kind": "set",
+      "name": "compressor.release",
+      "value": 0.25
+    },
+    {
+      "kind": "connect",
+      "source": "OscillatorNode",
+      "target": "DynamicsCompressorNode"
+    },
+    {
+      "kind": "connect",
+      "source": "DynamicsCompressorNode",
+      "target": "AudioDestinationNode"
+    },
+    {
+      "kind": "call",
+      "name": "start",
+      "args": [
+        0
+      ]
+    },
+    {
+      "kind": "call",
+      "name": "startRendering",
+      "args": []
+    },
+    {
+      "kind": "call",
+      "name": "getChannelData",
+      "args": [
+        0
+      ]
+    },
+    {
+      "kind": "call",
+      "name": "getChannelData",
+      "args": [
+        0
+      ]
+    }
+  ],
+  "indices": {
+    "18648": {
+      "count": 256,
+      "min": 0,
+      "max": 255
+    },
+    "98856": {
+      "count": 8,
+      "min": 0,
+      "max": 1
+    },
+    "187861": {
+      "count": 44100,
+      "min": 0,
+      "max": 44099
+    }
+  },
+  "replay_matches": [
+    true,
+    true
+  ],
+  "replay_error": null,
+  "joined_matches_buffers": [
+    false,
+    true
+  ]
+}

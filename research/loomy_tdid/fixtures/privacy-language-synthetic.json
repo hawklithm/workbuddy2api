@@ -1,0 +1,30 @@
+[
+  {
+    "sentinel": "21",
+    "values": {
+      "52": "tdid-dnt-alpha",
+      "60": "x-tdid-alpha,x-tdid-secondary-alpha"
+    }
+  },
+  {
+    "sentinel": "22",
+    "values": {
+      "52": "tdid-dnt-beta",
+      "60": "x-tdid-beta,x-tdid-secondary-beta"
+    }
+  },
+  {
+    "sentinel": "23",
+    "values": {
+      "52": "",
+      "60": ""
+    }
+  },
+  {
+    "sentinel": "24",
+    "values": {
+      "52": "",
+      "60": ""
+    }
+  }
+]

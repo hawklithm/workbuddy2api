@@ -1,0 +1,27 @@
+{
+  "native_same_browser": {
+    "1": true,
+    "2": true,
+    "3": true,
+    "4": true,
+    "5": true,
+    "6": true,
+    "7": true
+  },
+  "native_runs": 2,
+  "synthetic_ua_same_browser": {
+    "1": true,
+    "2": true,
+    "3": true,
+    "4": true
+  },
+  "synthetic_runs": 2,
+  "ua_own_observations": {
+    "absent": 0,
+    "own_data": 1,
+    "own_getter": 1,
+    "own_undefined": 1,
+    "own_null": 1
+  },
+  "values_recorded": false
+}

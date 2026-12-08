@@ -1,0 +1,61 @@
+{
+  "sdk_sha256": "928b203eb8cfeeedf1753f828041ce1fd517fe9f7e201544bd330a51d3461b18",
+  "actual_token_wrapper_matches": true,
+  "vectors": [
+    {
+      "input": [],
+      "units": [],
+      "wrapped": "v3:"
+    },
+    {
+      "input": [
+        0
+      ],
+      "units": [
+        0
+      ],
+      "wrapped": "v3:AA=="
+    },
+    {
+      "input": [
+        1,
+        127,
+        128,
+        255
+      ],
+      "units": [
+        1,
+        127,
+        128,
+        255
+      ],
+      "wrapped": "v3:AX+A/w=="
+    },
+    {
+      "input": [
+        256,
+        -1,
+        65535
+      ],
+      "units": [
+        256,
+        65535,
+        65535
+      ],
+      "wrapped": null
+    },
+    {
+      "input": [
+        65,
+        0,
+        66
+      ],
+      "units": [
+        65,
+        0,
+        66
+      ],
+      "wrapped": "v3:QQBC"
+    }
+  ]
+}

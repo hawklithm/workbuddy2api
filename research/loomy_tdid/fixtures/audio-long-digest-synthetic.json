@@ -1,0 +1,14 @@
+{
+  "cases": [
+    {
+      "sample": 0.125,
+      "original_matches_sha1": true
+    },
+    {
+      "sample": 0.25,
+      "original_matches_sha1": true
+    }
+  ],
+  "samples_per_case": 44100,
+  "first_result_in_device_obj_at_observation": false
+}

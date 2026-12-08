@@ -1,0 +1,389 @@
+{
+  "43": {
+    "values": {
+      "11": "audio/3gpp,audio/3gpp2,audio/AMR-NB,audio/AMR-WB,audio/GSM,audio/aac,audio/basic,audio/flac,audio/midi,audio/mpeg,audio/mp4; codecs=\"mp4a.40.2\",audio/mp4; codecs=\"ac-3\",audio/mp4; codecs=\"ec-3\",audio/ogg; codecs=\"flac\",audio/ogg; codecs=\"vorbis\",audio/ogg; codecs=\"opus\",audio/wav; codecs=\"1\",audio/webm; codecs=\"vorbis\",audio/webm; codecs=\"opus\",audio/x-aiff,audio/x-mpegurl",
+      "12": "video/mp4; codecs=\"flac\",video/mp4; codecs=\"H.264, mp3\",video/mp4; codecs=\"H.264, aac\",video/mpeg; codec=\"H.264\",video/ogg; codecs=\"theora\",video/ogg; codecs=\"opus\",video/webm; codecs=\"vp9, opus\",video/webm; codecs=\"vp8, vorbis\""
+    },
+    "calls": [
+      {
+        "element": "VIDEO",
+        "mime": "video/mp4; codecs=\"flac\""
+      },
+      {
+        "element": "VIDEO",
+        "mime": "video/mp4; codecs=\"H.264, mp3\""
+      },
+      {
+        "element": "VIDEO",
+        "mime": "video/mp4; codecs=\"H.264, aac\""
+      },
+      {
+        "element": "VIDEO",
+        "mime": "video/mpeg; codec=\"H.264\""
+      },
+      {
+        "element": "VIDEO",
+        "mime": "video/ogg; codecs=\"theora\""
+      },
+      {
+        "element": "VIDEO",
+        "mime": "video/ogg; codecs=\"opus\""
+      },
+      {
+        "element": "VIDEO",
+        "mime": "video/webm; codecs=\"vp9, opus\""
+      },
+      {
+        "element": "VIDEO",
+        "mime": "video/webm; codecs=\"vp8, vorbis\""
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/3gpp"
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/3gpp2"
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/AMR-NB"
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/AMR-WB"
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/GSM"
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/aac"
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/basic"
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/flac"
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/midi"
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/mpeg"
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/mp4; codecs=\"mp4a.40.2\""
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/mp4; codecs=\"ac-3\""
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/mp4; codecs=\"ec-3\""
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/ogg; codecs=\"flac\""
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/ogg; codecs=\"vorbis\""
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/ogg; codecs=\"opus\""
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/wav; codecs=\"1\""
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/webm; codecs=\"vorbis\""
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/webm; codecs=\"opus\""
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/x-aiff"
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/x-mpegurl"
+      }
+    ],
+    "matches": {
+      "11": true,
+      "12": true
+    },
+    "error": null
+  },
+  "44": {
+    "values": {
+      "11": "audio/webm; codecs=\"vorbis\",audio/webm; codecs=\"opus\"",
+      "12": "video/webm; codecs=\"vp9, opus\",video/webm; codecs=\"vp8, vorbis\""
+    },
+    "calls": [
+      {
+        "element": "VIDEO",
+        "mime": "video/mp4; codecs=\"flac\""
+      },
+      {
+        "element": "VIDEO",
+        "mime": "video/mp4; codecs=\"H.264, mp3\""
+      },
+      {
+        "element": "VIDEO",
+        "mime": "video/mp4; codecs=\"H.264, aac\""
+      },
+      {
+        "element": "VIDEO",
+        "mime": "video/mpeg; codec=\"H.264\""
+      },
+      {
+        "element": "VIDEO",
+        "mime": "video/ogg; codecs=\"theora\""
+      },
+      {
+        "element": "VIDEO",
+        "mime": "video/ogg; codecs=\"opus\""
+      },
+      {
+        "element": "VIDEO",
+        "mime": "video/webm; codecs=\"vp9, opus\""
+      },
+      {
+        "element": "VIDEO",
+        "mime": "video/webm; codecs=\"vp8, vorbis\""
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/3gpp"
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/3gpp2"
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/AMR-NB"
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/AMR-WB"
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/GSM"
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/aac"
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/basic"
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/flac"
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/midi"
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/mpeg"
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/mp4; codecs=\"mp4a.40.2\""
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/mp4; codecs=\"ac-3\""
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/mp4; codecs=\"ec-3\""
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/ogg; codecs=\"flac\""
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/ogg; codecs=\"vorbis\""
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/ogg; codecs=\"opus\""
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/wav; codecs=\"1\""
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/webm; codecs=\"vorbis\""
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/webm; codecs=\"opus\""
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/x-aiff"
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/x-mpegurl"
+      }
+    ],
+    "matches": {
+      "11": true,
+      "12": true
+    },
+    "error": null
+  },
+  "45": {
+    "values": {
+      "11": "",
+      "12": ""
+    },
+    "calls": [
+      {
+        "element": "VIDEO",
+        "mime": "video/mp4; codecs=\"flac\""
+      },
+      {
+        "element": "VIDEO",
+        "mime": "video/mp4; codecs=\"H.264, mp3\""
+      },
+      {
+        "element": "VIDEO",
+        "mime": "video/mp4; codecs=\"H.264, aac\""
+      },
+      {
+        "element": "VIDEO",
+        "mime": "video/mpeg; codec=\"H.264\""
+      },
+      {
+        "element": "VIDEO",
+        "mime": "video/ogg; codecs=\"theora\""
+      },
+      {
+        "element": "VIDEO",
+        "mime": "video/ogg; codecs=\"opus\""
+      },
+      {
+        "element": "VIDEO",
+        "mime": "video/webm; codecs=\"vp9, opus\""
+      },
+      {
+        "element": "VIDEO",
+        "mime": "video/webm; codecs=\"vp8, vorbis\""
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/3gpp"
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/3gpp2"
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/AMR-NB"
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/AMR-WB"
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/GSM"
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/aac"
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/basic"
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/flac"
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/midi"
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/mpeg"
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/mp4; codecs=\"mp4a.40.2\""
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/mp4; codecs=\"ac-3\""
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/mp4; codecs=\"ec-3\""
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/ogg; codecs=\"flac\""
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/ogg; codecs=\"vorbis\""
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/ogg; codecs=\"opus\""
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/wav; codecs=\"1\""
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/webm; codecs=\"vorbis\""
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/webm; codecs=\"opus\""
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/x-aiff"
+      },
+      {
+        "element": "AUDIO",
+        "mime": "audio/x-mpegurl"
+      }
+    ],
+    "matches": {
+      "11": true,
+      "12": true
+    },
+    "error": null
+  }
+}

@@ -1,0 +1,46 @@
+[
+  {
+    "sentinel": "17",
+    "values": {
+      "6": "137",
+      "43": "tdid-network-alpha"
+    },
+    "events": [
+      "sdk:true",
+      "init:0"
+    ]
+  },
+  {
+    "sentinel": "18",
+    "values": {
+      "6": "-211",
+      "43": "tdid-network-beta"
+    },
+    "events": [
+      "sdk:true",
+      "init:0"
+    ]
+  },
+  {
+    "sentinel": "19",
+    "values": {
+      "6": "0",
+      "43": ""
+    },
+    "events": [
+      "sdk:true",
+      "init:0"
+    ]
+  },
+  {
+    "sentinel": "20",
+    "values": {
+      "6": "0",
+      "43": ""
+    },
+    "events": [
+      "sdk:true",
+      "init:0"
+    ]
+  }
+]

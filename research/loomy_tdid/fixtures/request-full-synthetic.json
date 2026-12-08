@@ -1,0 +1,104 @@
+[
+  {
+    "channel": "109171",
+    "ts": 1234567890123,
+    "seed": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "payload": {
+      "timestamp": 1234567890123,
+      "sdkInfo": {
+        "buildno": 201000,
+        "sdkver": "2.10.0",
+        "lc": "700609B5173DE3D4",
+        "channel": "109171",
+        "platform": 4
+      },
+      "deviceObj": {
+        "3": "synthetic-browser",
+        "7": "123456789",
+        "13": "synthetic-gpu"
+      },
+      "productInfo": {
+        "clientVer": "synthetic-version",
+        "requestPackageName": "synthetic-package"
+      },
+      "clientInfo": {
+        "requestSeq": "synthetic-seq",
+        "metaData": {},
+        "channel": "109171",
+        "buildNo": 201000,
+        "version": "2.10.0",
+        "lc": "700609B5173DE3D4",
+        "extraInfo": {},
+        "appid": "synthetic-app",
+        "wx_appid": ""
+      },
+      "statisticsInfo": {
+        "10": 0,
+        "11": 0
+      },
+      "extraIds": {},
+      "flags": 0,
+      "requireType": 1
+    },
+    "serialized": "{\"timestamp\":1234567890123,\"sdkInfo\":{\"buildno\":201000,\"sdkver\":\"2.10.0\",\"lc\":\"700609B5173DE3D4\",\"channel\":\"109171\",\"platform\":4},\"deviceObj\":{\"3\":\"synthetic-browser\",\"7\":\"123456789\",\"13\":\"synthetic-gpu\"},\"productInfo\":{\"clientVer\":\"synthetic-version\",\"requestPackageName\":\"synthetic-package\"},\"clientInfo\":{\"requestSeq\":\"synthetic-seq\",\"metaData\":{},\"channel\":\"109171\",\"buildNo\":201000,\"version\":\"2.10.0\",\"lc\":\"700609B5173DE3D4\",\"extraInfo\":{},\"appid\":\"synthetic-app\",\"wx_appid\":\"\"},\"statisticsInfo\":{\"10\":0,\"11\":0},\"extraIds\":{},\"flags\":0,\"requireType\":1}",
+    "req": {
+      "content": "CUnxM4bS26D2irnGLWFEzxmIdWx/TIMDPdEjWdjYAcDbyHZq/ncmIaO0Aqh5/jEq19IpkGw6fGUDqBPLcPkBb2pHNYZNR7XhDhLXDF6E7YQsOLGWKbH8eE3VrikSdoxcbN+uqHUzWSNtF2B01YHcHIT2I3zmaQEUQfMW1FkNFYx5KmGR4WtPfXmCVROSiCPJpDkgdMx9cGHHruxrRLQSlh02GHpbzIOkTHTLIwesuOPAMIfBdo9GuEU0Yg6sUI18dNwYlorkLytv+Y/37NUwyV5JPCdA3sKeTtjrUGCNRPJX2RMEupNerxv1KU8vPqdKsYf75igEYUFsXMMe+YkTDfzaVXOdAbcjYZzmx8UuU+xFrjiVQRz0xtotwWwIoPBLJun6kpf694Gm7Q5AyzFOqrGjg+EhcZLL6aEUOS1Gs0yMpcYkvCQNZQnx8VRicQGmnqVyGMdISpxDcSnJPVyNJChJa4Jg1mWTf0HlOqQ+tQdt4rRnJfHFQNsD/kthhS3+8qeORZsMIPE5LR6/cXgkrwHz4yIKoV2bmS3A2mnh7Lly1mZv7HylMzGqLBI0dPNQ1VYDCJgB+WFpMh2Le5HLplNhIewIccW1hBIIjvFO3OTpkVw6eh0dzsaUrTAqJfKSf7T7Te52WBCAUSidc1G8Xuu2432Isk47mhT7FryurtFnlNALtxdswAq3HesN3buSsvQftVqMHHMKpF1FFKW+RRrDWhuEEE6yfH5TUz6v7vOaL1bE",
+      "channel": "109171",
+      "token": "FH2qO9LL1z+H2luTpXo01aLYzmqG2QRDaRkdX/rkYaG5AtIHTRkGN5n/ySTLlXf7aCjrXQ==",
+      "version": "1",
+      "type": "0",
+      "timestamp": "1234567890123"
+    }
+  },
+  {
+    "channel": "42",
+    "ts": 987654321000,
+    "seed": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "payload": {
+      "timestamp": 987654321000,
+      "sdkInfo": {
+        "buildno": 201000,
+        "sdkver": "2.10.0",
+        "lc": "700609B5173DE3D4",
+        "channel": "42",
+        "platform": 4
+      },
+      "deviceObj": {
+        "1": "synthetic-id",
+        "21": "x-test",
+        "60": "x-test,x-extra"
+      },
+      "productInfo": {
+        "clientVer": "synthetic-version",
+        "requestPackageName": "synthetic-package"
+      },
+      "clientInfo": {
+        "requestSeq": "synthetic-seq",
+        "metaData": {},
+        "channel": "42",
+        "buildNo": 201000,
+        "version": "2.10.0",
+        "lc": "700609B5173DE3D4",
+        "extraInfo": {},
+        "appid": "synthetic-app",
+        "wx_appid": ""
+      },
+      "statisticsInfo": {
+        "10": 0,
+        "11": 0
+      },
+      "extraIds": {},
+      "flags": 0,
+      "requireType": 1
+    },
+    "serialized": "{\"timestamp\":987654321000,\"sdkInfo\":{\"buildno\":201000,\"sdkver\":\"2.10.0\",\"lc\":\"700609B5173DE3D4\",\"channel\":\"42\",\"platform\":4},\"deviceObj\":{\"1\":\"synthetic-id\",\"21\":\"x-test\",\"60\":\"x-test,x-extra\"},\"productInfo\":{\"clientVer\":\"synthetic-version\",\"requestPackageName\":\"synthetic-package\"},\"clientInfo\":{\"requestSeq\":\"synthetic-seq\",\"metaData\":{},\"channel\":\"42\",\"buildNo\":201000,\"version\":\"2.10.0\",\"lc\":\"700609B5173DE3D4\",\"extraInfo\":{},\"appid\":\"synthetic-app\",\"wx_appid\":\"\"},\"statisticsInfo\":{\"10\":0,\"11\":0},\"extraIds\":{},\"flags\":0,\"requireType\":1}",
+    "req": {
+      "content": "4fqtBTGzeAJYsBWvuSYpK2zNGZhlDZ6FwUJ9ELg9U5Xbr4db46sfCBIwie0Ut2oESnWQES1t3WNq32JqFSYCIqhllob69qtU0PEuhUVJ6EhlCraWMVaM4d6lujrU8gQeEAci34VI8RIVA1BpvUhuS0qZEMLClGEL/CdYnAlpG7iYj6FVSWIXkzgwOrBH/kqT9PrWGQAANIyUOmUwhYJ+X1DckEFkA1RIBR3UAS6rZNk+QkuddzE/wUyNoXAVtohjK50Ltc3Tsyd3BSLYEGOdUjSzvDtzQIcT7mx0ic+FR37MuLE3H5C6psstWcpB15EvC/B136G6QeQmF0ls/Iq2CXQU1FxMSZ0J1NMdEpKI6+60EIm4pviS2KKF8ijr9YIUvyK8P0/Fmvv4/5m9dMVaO/xbWL4eO6Yqug8Lh3+OtZTCsnOnKxVrv5kOzDEyvNp/8wuIPbOQq4TcID9h24lFFccLuuvoLcQ/L1eH5CWvfFDqAX5BbIoGy7minZfgFg1AuO3ghbm5oPP/PGvf0B/C11p9KUtZEOKakzhRyK7cUYtjXNODjJuxKRb/syxyVgXJoJmpvgQjdbTce+rhMZfsPehWo5FhdZhX1UosvDkId8sd++7pHepx5RVVg/PL4UoaP5bjYBv9ofGAxcyOocmlYDAqZlAdoBb4bpPlr2oJfCoTqNTG4qeKLxr8/rEmptQHaT4wUvKCCNCD+9QaxARHEcgaQ1k=",
+      "channel": "42",
+      "token": "x/pxSkpZC1/iEsWTgb/z1cYbWJjBVOv9xLxWvGu9IvLW/EdRC4+bEiIZYIY8stzLpNN1uw==",
+      "version": "1",
+      "type": "0",
+      "timestamp": "987654321000"
+    }
+  }
+]

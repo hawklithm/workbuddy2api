@@ -1,0 +1,134 @@
+{
+  "cases": [
+    {
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+      "fields": {
+        "17": "Chrome",
+        "18": "120.0.0.0",
+        "19": "Blink:120.0.0.0",
+        "20": "Windows:10"
+      },
+      "cpu_case": {
+        "cores": 7,
+        "field16": "amd64:7",
+        "original_matches": true
+      }
+    },
+    {
+      "user_agent": "Mozilla/5.0 (X11; Linux x86_64; rv:121.0) Gecko/20100101 Firefox/121.0",
+      "fields": {
+        "17": "Firefox",
+        "18": "121.0",
+        "19": "Gecko:121.0",
+        "20": "Linux:x86_64"
+      },
+      "cpu_case": {
+        "cores": 13,
+        "field16": "amd64:13",
+        "original_matches": true
+      }
+    },
+    {
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36 Edg/123.0.2420.65",
+      "fields": {
+        "17": "Edge",
+        "18": "123.0.2420.65",
+        "19": "Blink:123.0.0.0",
+        "20": "Windows:10"
+      },
+      "cpu_case": {
+        "cores": 7,
+        "field16": "amd64:7",
+        "original_matches": true
+      }
+    },
+    {
+      "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 13_6) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.1 Safari/605.1.15",
+      "fields": {
+        "17": "Safari",
+        "18": "17.1",
+        "19": "WebKit:605.1.15",
+        "20": "Mac OS:13.6"
+      },
+      "cpu_case": {
+        "cores": 13,
+        "field16": ":13",
+        "original_matches": true
+      }
+    },
+    {
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/120.0.0.0 Safari/537.36",
+      "fields": {
+        "17": "Chrome Headless",
+        "18": "120.0.0.0",
+        "19": "Blink:120.0.0.0",
+        "20": "Windows:10"
+      },
+      "cpu_case": {
+        "cores": 7,
+        "field16": "amd64:7",
+        "original_matches": true
+      }
+    },
+    {
+      "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+      "fields": {
+        "17": "Chrome",
+        "18": "122.0.0.0",
+        "19": "Blink:122.0.0.0",
+        "20": "Linux:x86_64"
+      },
+      "cpu_case": {
+        "cores": 13,
+        "field16": "amd64:13",
+        "original_matches": true
+      }
+    }
+  ],
+  "same_browser_matches": [
+    {
+      "16": true,
+      "17": true,
+      "18": true,
+      "19": true,
+      "20": true,
+      "23": true,
+      "4020": true
+    },
+    {
+      "16": true,
+      "17": true,
+      "18": true,
+      "19": true,
+      "20": true,
+      "23": true,
+      "4020": true
+    }
+  ],
+  "parentheses_cases": [
+    {
+      "input": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+      "output": "Windows NT 10.0; Win64; x64"
+    },
+    {
+      "input": "Mozilla/5.0 (X11; Linux x86_64; rv:121.0) Gecko/20100101 Firefox/121.0",
+      "output": "X11; Linux x86_64; rv:121.0"
+    },
+    {
+      "input": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36 Edg/123.0.2420.65",
+      "output": "Windows NT 10.0; Win64; x64"
+    },
+    {
+      "input": "Mozilla/5.0 (Macintosh; Intel Mac OS X 13_6) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.1 Safari/605.1.15",
+      "output": "Macintosh; Intel Mac OS X 13_6"
+    },
+    {
+      "input": "synthetic-no-parentheses",
+      "output": ""
+    },
+    {
+      "input": "synthetic () suffix (later)",
+      "output": "later"
+    }
+  ]
+}

@@ -1,0 +1,1 @@
+{"sentinel_slots":{"platform":["4"],"language":["21"],"userAgent":["3"]},"sentinel_substrings":{"platform":["4","20"],"language":["21","4007"],"userAgent":["3"]},"synthetic_feature_values":{"3":"Mozilla/5.0 TDIDBrowserBeta","4":"TDIDPlatformBeta","21":"x-tdidbeta"}}

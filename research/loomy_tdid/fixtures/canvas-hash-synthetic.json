@@ -1,0 +1,671 @@
+{
+  "inputs": [
+    {
+      "id": 137416,
+      "input": "",
+      "result": ""
+    },
+    {
+      "id": 137416,
+      "input": "abc",
+      "result": "2690523578"
+    },
+    {
+      "id": 137416,
+      "input": "\u8bbe\u5907\ud83c\udf0d",
+      "result": "3356414559"
+    },
+    {
+      "id": 137416,
+      "input": "data:image/png;base64,VERJREE=",
+      "result": "37542186"
+    },
+    {
+      "id": 137416,
+      "input": "data:image/png;base64,VERJREI=",
+      "result": "2120636120"
+    }
+  ],
+  "bulk": [
+    {
+      "input": "",
+      "result": ""
+    },
+    {
+      "input": "a",
+      "result": "3851149990"
+    },
+    {
+      "input": "\u00e9a",
+      "result": "1435299549"
+    },
+    {
+      "input": "\ud834\udd1e\ud83c\udf0d\ud834\udd1e",
+      "result": "3368163641"
+    },
+    {
+      "input": "a\u4e2d\u0000\u00e9",
+      "result": "3853797626"
+    },
+    {
+      "input": "\ud83c\udf0d\u00e9\u0000\ud834\udd1e\u0000",
+      "result": "34638399"
+    },
+    {
+      "input": "\u00e9a\u00e9a\u00e9\ud83c\udf0d",
+      "result": "279542706"
+    },
+    {
+      "input": "\u4e2da\u00e9\ud83c\udf0d\u00e9\u0000\u00e9",
+      "result": "354149743"
+    },
+    {
+      "input": "\ud83c\udf0d\u4e2d\u0000\ud834\udd1e\ud83c\udf0d\u4e2da\ud834\udd1e",
+      "result": "1831258466"
+    },
+    {
+      "input": "\u0000\ud834\udd1ea\ud834\udd1ea\u00e9a\ud834\udd1e\ud83c\udf0d",
+      "result": "621095834"
+    },
+    {
+      "input": "\ud834\udd1e\u0000\ud834\udd1e\u0000\u00e9\u0000\u4e2d\ud83c\udf0d\ud834\udd1e\ud83c\udf0d",
+      "result": "1984128445"
+    },
+    {
+      "input": "\u4e2d\ud83c\udf0d\ud834\udd1e\u0000\ud834\udd1e\ud83c\udf0d\u00e9\ud83c\udf0d\u4e2d\u0000\u4e2d",
+      "result": "2632274625"
+    },
+    {
+      "input": "\ud83c\udf0d\u00e9\u0000\ud834\udd1e\ud83c\udf0d\ud834\udd1e\u0000\u4e2d\ud83c\udf0d\ud834\udd1e\ud83c\udf0d\u4e2d",
+      "result": "146410827"
+    },
+    {
+      "input": "\u0000\ud834\udd1e\ud83c\udf0d\ud834\udd1e\ud83c\udf0d\ud834\udd1e\ud83c\udf0d\u00e9\ud83c\udf0d\u00e9a\ud834\udd1ea",
+      "result": "2069417484"
+    },
+    {
+      "input": "\u00e9\u0000\u00e9\u0000\u4e2d\u0000\ud834\udd1ea\ud834\udd1e\u0000\u00e9a\u00e9\ud83c\udf0d",
+      "result": "191318275"
+    },
+    {
+      "input": "\ud834\udd1e\u0000\u00e9a\u00e9\u0000\u4e2d\ud83c\udf0d\ud834\udd1e\u0000\u00e9\u0000\u4e2d\u0000\ud834\udd1e",
+      "result": "1285282002"
+    },
+    {
+      "input": "\ud83c\udf0d\u00e9\u0000\u00e9\u0000\u00e9\u0000\u00e9a\u4e2d\u0000\ud834\udd1e\ud83c\udf0d\u00e9\ud83c\udf0d\u00e9",
+      "result": "3259725826"
+    },
+    {
+      "input": "\ud83c\udf0d\u4e2d\u0000\u00e9a\u00e9a\u00e9\ud83c\udf0d\u4e2d\ud83c\udf0d\u00e9\u0000\u4e2d\ud83c\udf0d\u00e9\ud83c\udf0d",
+      "result": "2565975340"
+    },
+    {
+      "input": "\u00e9\u0000\ud834\udd1ea\u4e2da\ud834\udd1ea\ud834\udd1ea\u00e9\u0000\u4e2da\u4e2d\ud83c\udf0d\ud834\udd1ea",
+      "result": "1368155181"
+    },
+    {
+      "input": "\u4e2da\u00e9\ud83c\udf0d\u4e2d\ud83c\udf0d\u4e2da\u00e9\u0000\ud834\udd1e\u0000\ud834\udd1e\u0000\ud834\udd1ea\u00e9a\ud834\udd1e",
+      "result": "489643399"
+    },
+    {
+      "input": "\ud83c\udf0d\u00e9\u0000\u00e9\u0000\u00e9\u0000\ud834\udd1ea\u4e2d\u0000\u4e2d\u0000\u4e2d\u0000\ud834\udd1ea\ud834\udd1e\u0000\u00e9",
+      "result": "213656984"
+    },
+    {
+      "input": "\ud83c\udf0d\u00e9a\u4e2d\u0000\u00e9\ud83c\udf0d\ud834\udd1e\ud83c\udf0d\u00e9a\ud834\udd1ea\u00e9\u0000\ud834\udd1e\u0000\ud834\udd1ea\u4e2d\ud83c\udf0d",
+      "result": "475840782"
+    },
+    {
+      "input": "\u00e9a\ud834\udd1e\ud83c\udf0d\u4e2da\ud834\udd1e\u0000\u4e2da\ud834\udd1e\ud83c\udf0d\u00e9\u0000\ud834\udd1e\ud83c\udf0d\u4e2d\ud83c\udf0d\u4e2d\u0000\u4e2d\u0000",
+      "result": "1131704791"
+    },
+    {
+      "input": "\u00e9a\u4e2d\ud83c\udf0d\u4e2d\u0000\u00e9\ud83c\udf0d\ud834\udd1ea\u4e2d\u0000\u00e9\ud83c\udf0d\u00e9a\u00e9\u0000\u4e2da\ud834\udd1e\u0000\u4e2d",
+      "result": "2158917664"
+    },
+    {
+      "input": "\u0000\u4e2d\u0000\u4e2d\u0000\ud834\udd1e\u0000\ud834\udd1e\ud83c\udf0d\ud834\udd1ea\u4e2d\u0000\u00e9\ud83c\udf0d\u00e9\ud83c\udf0d\u4e2da\ud834\udd1e\ud83c\udf0d\ud834\udd1e\u0000\u00e9",
+      "result": "2178185667"
+    },
+    {
+      "input": "a\u4e2d\ud83c\udf0d\u00e9\u0000\ud834\udd1ea\u00e9\u0000\u00e9a\u4e2d\ud83c\udf0d\u4e2da\ud834\udd1e\u0000\u00e9a\ud834\udd1ea\u4e2da\ud834\udd1e\u0000",
+      "result": "881122983"
+    },
+    {
+      "input": "\u4e2da\u00e9\u0000\ud834\udd1e\u0000\u00e9\ud83c\udf0d\ud834\udd1ea\ud834\udd1e\ud83c\udf0d\u00e9a\ud834\udd1e\u0000\u4e2d\ud83c\udf0d\u4e2d\ud83c\udf0d\ud834\udd1e\ud83c\udf0d\ud834\udd1e\ud83c\udf0d\u00e9\ud83c\udf0d",
+      "result": "1052216809"
+    },
+    {
+      "input": "\u00e9\ud83c\udf0d\u00e9\u0000\ud834\udd1ea\ud834\udd1ea\u4e2da\ud834\udd1e\u0000\u4e2da\u00e9\u0000\ud834\udd1e\ud83c\udf0d\u00e9\ud83c\udf0d\u00e9\u0000\u00e9a\u00e9\u0000\u00e9",
+      "result": "229716746"
+    },
+    {
+      "input": "\ud83c\udf0d\u4e2d\ud83c\udf0d\u4e2da\ud834\udd1e\u0000\u00e9\ud83c\udf0d\u4e2d\u0000\ud834\udd1ea\ud834\udd1e\ud83c\udf0d\u00e9\u0000\ud834\udd1e\u0000\ud834\udd1ea\u4e2da\ud834\udd1ea\u4e2da\u4e2d",
+      "result": "38135440"
+    },
+    {
+      "input": "",
+      "result": ""
+    },
+    {
+      "input": "\u0000",
+      "result": "1793529146"
+    },
+    {
+      "input": "\ud834\udd1e\ud83c\udf0d",
+      "result": "4004571643"
+    },
+    {
+      "input": "\ud834\udd1ea\u4e2d",
+      "result": "4139615653"
+    },
+    {
+      "input": "\u0000\u4e2da\ud834\udd1e",
+      "result": "3963715499"
+    },
+    {
+      "input": "\ud83c\udf0d\ud834\udd1ea\u4e2d\u0000",
+      "result": "3582435890"
+    },
+    {
+      "input": "\u00e9\u0000\u4e2d\ud83c\udf0d\ud834\udd1e\u0000",
+      "result": "2759792215"
+    },
+    {
+      "input": "\ud834\udd1e\u0000\u4e2da\u00e9a\u4e2d",
+      "result": "1356005377"
+    },
+    {
+      "input": "a\u4e2d\u0000\u4e2da\u00e9\u0000\ud834\udd1e",
+      "result": "148333072"
+    },
+    {
+      "input": "\u0000\u4e2d\ud83c\udf0d\u00e9\u0000\u4e2d\u0000\u00e9\ud83c\udf0d",
+      "result": "3548529481"
+    },
+    {
+      "input": "\ud834\udd1e\ud83c\udf0d\ud834\udd1ea\ud834\udd1e\ud83c\udf0d\ud834\udd1e\ud83c\udf0d\u4e2da",
+      "result": "737719645"
+    },
+    {
+      "input": "\u00e9\ud83c\udf0d\u00e9a\u4e2d\ud83c\udf0d\u00e9\ud83c\udf0d\u4e2da\u00e9",
+      "result": "3374743201"
+    },
+    {
+      "input": "\u0000\ud834\udd1e\u0000\u00e9\u0000\ud834\udd1ea\ud834\udd1e\u0000\u4e2d\ud83c\udf0d\u4e2d",
+      "result": "1210156260"
+    },
+    {
+      "input": "\u0000\ud834\udd1e\u0000\u00e9\ud83c\udf0d\u4e2d\ud83c\udf0d\ud834\udd1e\ud83c\udf0d\u4e2da\u4e2d\ud83c\udf0d",
+      "result": "1403357166"
+    },
+    {
+      "input": "\ud834\udd1e\ud83c\udf0d\ud834\udd1ea\u00e9a\u00e9\ud83c\udf0d\u00e9\ud83c\udf0d\u4e2da\ud834\udd1e\u0000",
+      "result": "3629956004"
+    },
+    {
+      "input": "\ud834\udd1e\u0000\u00e9\u0000\u00e9\ud83c\udf0d\u00e9\u0000\ud834\udd1ea\u4e2d\ud83c\udf0d\u00e9\u0000\u4e2d",
+      "result": "1055984007"
+    },
+    {
+      "input": "a\u00e9\u0000\ud834\udd1e\ud83c\udf0d\ud834\udd1ea\u00e9a\ud834\udd1e\ud83c\udf0d\ud834\udd1e\ud83c\udf0d\u00e9\u0000\u4e2d",
+      "result": "2006439507"
+    },
+    {
+      "input": "a\u4e2da\u4e2d\ud83c\udf0d\u4e2d\u0000\ud834\udd1e\u0000\u4e2d\ud83c\udf0d\u00e9\u0000\ud834\udd1e\ud83c\udf0d\u00e9\u0000",
+      "result": "2316254296"
+    },
+    {
+      "input": "\ud834\udd1ea\u4e2d\ud83c\udf0d\u00e9a\u4e2d\u0000\ud834\udd1e\ud83c\udf0d\u4e2d\u0000\u00e9a\ud834\udd1ea\ud834\udd1e\ud83c\udf0d",
+      "result": "18139146"
+    },
+    {
+      "input": "\ud834\udd1e\ud83c\udf0d\ud834\udd1e\ud83c\udf0d\u4e2d\ud83c\udf0d\u4e2da\u00e9\u0000\u4e2da\ud834\udd1ea\u00e9\u0000\u4e2d\ud83c\udf0d\ud834\udd1e",
+      "result": "38827041"
+    },
+    {
+      "input": "\u0000\u00e9a\ud834\udd1ea\u00e9\ud83c\udf0d\u4e2da\ud834\udd1e\ud83c\udf0d\ud834\udd1e\ud83c\udf0d\u4e2d\u0000\u00e9\u0000\u4e2d\ud83c\udf0d\u4e2d",
+      "result": "4054093333"
+    },
+    {
+      "input": "\u0000\u4e2d\ud83c\udf0d\u00e9\ud83c\udf0d\u00e9a\u00e9\ud83c\udf0d\u4e2d\u0000\ud834\udd1e\u0000\u4e2d\u0000\u00e9\ud83c\udf0d\u4e2d\ud83c\udf0d\u00e9\ud83c\udf0d",
+      "result": "4151956441"
+    },
+    {
+      "input": "\ud834\udd1ea\u4e2d\u0000\ud834\udd1e\u0000\u4e2da\ud834\udd1ea\u4e2d\ud83c\udf0d\ud834\udd1e\ud83c\udf0d\u00e9\u0000\ud834\udd1e\ud83c\udf0d\u4e2da\u00e9a",
+      "result": "2681982965"
+    },
+    {
+      "input": "\ud834\udd1e\u0000\u00e9\u0000\u00e9\u0000\u00e9a\u00e9\u0000\u00e9\ud83c\udf0d\u4e2da\u4e2d\u0000\u00e9a\u00e9\u0000\ud834\udd1ea\u4e2d",
+      "result": "398115448"
+    },
+    {
+      "input": "\ud83c\udf0d\ud834\udd1ea\u4e2d\u0000\ud834\udd1ea\u00e9\ud83c\udf0d\ud834\udd1ea\u00e9\u0000\u00e9a\u00e9\u0000\ud834\udd1ea\ud834\udd1e\ud83c\udf0d\u00e9\ud83c\udf0d\ud834\udd1e",
+      "result": "607355740"
+    },
+    {
+      "input": "\u0000\u00e9\ud83c\udf0d\u00e9a\u4e2d\ud83c\udf0d\ud834\udd1e\ud83c\udf0d\u4e2d\u0000\u4e2d\u0000\u4e2d\ud83c\udf0d\ud834\udd1e\u0000\u4e2d\ud83c\udf0d\ud834\udd1e\u0000\u00e9\ud83c\udf0d\u00e9\ud83c\udf0d",
+      "result": "15632113"
+    },
+    {
+      "input": "\ud834\udd1e\u0000\ud834\udd1ea\u00e9\ud83c\udf0d\u4e2da\u4e2d\u0000\u4e2d\u0000\ud834\udd1e\u0000\ud834\udd1e\ud83c\udf0d\ud834\udd1ea\ud834\udd1e\ud83c\udf0d\u00e9\u0000\ud834\udd1e\ud83c\udf0d\ud834\udd1e\ud83c\udf0d",
+      "result": "2947308301"
+    },
+    {
+      "input": "\ud834\udd1ea\ud834\udd1ea\u4e2da\ud834\udd1e\ud83c\udf0d\u4e2da\u00e9\u0000\u4e2d\ud83c\udf0d\u00e9\ud83c\udf0d\ud834\udd1e\u0000\u4e2d\ud83c\udf0d\u4e2da\u00e9\u0000\u00e9a\ud834\udd1e",
+      "result": "4099217664"
+    },
+    {
+      "input": "\ud83c\udf0d\u4e2d\ud83c\udf0d\ud834\udd1ea\ud834\udd1ea\ud834\udd1e\u0000\u00e9a\u00e9a\u00e9a\u00e9\ud83c\udf0d\ud834\udd1e\u0000\u00e9\u0000\ud834\udd1e\ud83c\udf0d\u4e2da\u4e2d\u0000\ud834\udd1e",
+      "result": "912657584"
+    },
+    {
+      "input": "",
+      "result": ""
+    },
+    {
+      "input": "\ud83c\udf0d",
+      "result": "2905180020"
+    },
+    {
+      "input": "\u4e2d\u0000",
+      "result": "3608989535"
+    },
+    {
+      "input": "\u4e2d\ud83c\udf0d\u4e2d",
+      "result": "725971490"
+    },
+    {
+      "input": "\ud83c\udf0d\ud834\udd1e\u0000\ud834\udd1e",
+      "result": "3577990850"
+    },
+    {
+      "input": "a\u4e2d\ud83c\udf0d\u4e2d\ud83c\udf0d",
+      "result": "409773618"
+    },
+    {
+      "input": "\ud834\udd1e\u0000\u4e2d\ud83c\udf0d\u00e9\ud83c\udf0d",
+      "result": "2218391005"
+    },
+    {
+      "input": "\ud834\udd1e\ud83c\udf0d\ud834\udd1e\ud83c\udf0d\u4e2d\u0000\u4e2d",
+      "result": "3990553596"
+    },
+    {
+      "input": "a\ud834\udd1e\u0000\u00e9\ud83c\udf0d\u4e2da\u4e2d",
+      "result": "555720174"
+    },
+    {
+      "input": "\ud83c\udf0d\u00e9\u0000\u00e9a\ud834\udd1e\u0000\u00e9a",
+      "result": "1952787168"
+    },
+    {
+      "input": "\u00e9\ud83c\udf0d\ud834\udd1e\u0000\u4e2d\ud83c\udf0d\u00e9a\u00e9\u0000",
+      "result": "1537170514"
+    },
+    {
+      "input": "\u4e2d\ud83c\udf0d\ud834\udd1ea\ud834\udd1ea\u4e2d\u0000\ud834\udd1e\u0000\u4e2d",
+      "result": "3304441343"
+    },
+    {
+      "input": "a\u00e9\u0000\u00e9\u0000\u00e9\u0000\ud834\udd1e\ud83c\udf0d\u00e9\u0000\u4e2d",
+      "result": "2558598666"
+    },
+    {
+      "input": "\ud83c\udf0d\u4e2da\ud834\udd1ea\ud834\udd1ea\u4e2d\u0000\ud834\udd1ea\ud834\udd1ea",
+      "result": "2461492327"
+    },
+    {
+      "input": "\u4e2d\u0000\ud834\udd1e\ud83c\udf0d\u4e2d\ud83c\udf0d\u4e2d\u0000\u4e2d\u0000\ud834\udd1ea\ud834\udd1e\u0000",
+      "result": "4088181718"
+    },
+    {
+      "input": "\u00e9\ud83c\udf0d\ud834\udd1e\u0000\u4e2d\u0000\u4e2d\ud83c\udf0d\ud834\udd1e\ud83c\udf0d\u00e9a\ud834\udd1ea\u4e2d",
+      "result": "2539787373"
+    },
+    {
+      "input": "\u0000\u4e2d\ud83c\udf0d\ud834\udd1e\ud83c\udf0d\ud834\udd1ea\u4e2d\ud83c\udf0d\u00e9\ud83c\udf0d\u00e9a\u00e9\u0000\ud834\udd1e",
+      "result": "3807520064"
+    },
+    {
+      "input": "a\u00e9\u0000\u00e9\ud83c\udf0d\ud834\udd1e\u0000\ud834\udd1ea\u4e2da\u00e9\ud83c\udf0d\u00e9\ud83c\udf0d\u00e9\ud83c\udf0d",
+      "result": "2295137338"
+    },
+    {
+      "input": "\u00e9\u0000\u00e9\u0000\u4e2da\u4e2da\ud834\udd1ea\u4e2d\u0000\ud834\udd1ea\u4e2da\u4e2d\ud83c\udf0d",
+      "result": "3347456319"
+    },
+    {
+      "input": "\u00e9\ud83c\udf0d\u00e9\ud83c\udf0d\ud834\udd1e\u0000\u00e9\u0000\u4e2da\u4e2da\u4e2d\ud83c\udf0d\u00e9\ud83c\udf0d\u4e2d\u0000\u4e2d",
+      "result": "3847513593"
+    },
+    {
+      "input": "\u0000\ud834\udd1ea\u00e9\ud83c\udf0d\u4e2d\u0000\u00e9\u0000\u4e2d\u0000\u00e9a\ud834\udd1e\ud83c\udf0d\u00e9\u0000\u00e9\ud83c\udf0d\ud834\udd1e",
+      "result": "110667818"
+    },
+    {
+      "input": "a\u00e9\ud83c\udf0d\u4e2d\ud83c\udf0d\ud834\udd1e\ud83c\udf0d\u4e2da\u00e9\u0000\u4e2da\ud834\udd1e\ud83c\udf0d\ud834\udd1e\ud83c\udf0d\u00e9\u0000\u00e9\ud83c\udf0d",
+      "result": "75357626"
+    },
+    {
+      "input": "\u4e2d\ud83c\udf0d\ud834\udd1e\ud83c\udf0d\ud834\udd1e\u0000\u4e2d\u0000\u00e9\u0000\u4e2da\u4e2d\u0000\u4e2d\u0000\u00e9\u0000\ud834\udd1e\u0000\u00e9a",
+      "result": "2850427248"
+    },
+    {
+      "input": "\ud834\udd1e\u0000\u00e9a\ud834\udd1e\ud83c\udf0d\ud834\udd1e\u0000\u00e9\u0000\u4e2d\ud83c\udf0d\u00e9\u0000\ud834\udd1e\ud83c\udf0d\u00e9a\u4e2d\ud83c\udf0d\ud834\udd1e\ud83c\udf0d\u4e2d",
+      "result": "1706984630"
+    },
+    {
+      "input": "a\u4e2d\u0000\ud834\udd1e\u0000\ud834\udd1ea\ud834\udd1e\u0000\u00e9\ud83c\udf0d\u4e2da\ud834\udd1e\ud83c\udf0d\u4e2d\ud83c\udf0d\u4e2da\ud834\udd1e\u0000\u4e2da\u00e9",
+      "result": "1061720240"
+    },
+    {
+      "input": "\u0000\ud834\udd1e\u0000\ud834\udd1e\ud83c\udf0d\ud834\udd1e\u0000\u00e9\ud83c\udf0d\ud834\udd1e\u0000\ud834\udd1ea\ud834\udd1e\ud83c\udf0d\ud834\udd1ea\u4e2d\u0000\u4e2da\ud834\udd1ea\u00e9a",
+      "result": "2538166060"
+    },
+    {
+      "input": "\u4e2d\ud83c\udf0d\ud834\udd1e\ud83c\udf0d\u4e2d\u0000\u00e9\ud83c\udf0d\ud834\udd1e\u0000\ud834\udd1e\u0000\u4e2d\ud83c\udf0d\ud834\udd1e\u0000\u00e9a\u00e9\u0000\u4e2d\u0000\u4e2d\ud83c\udf0d\u4e2d\u0000",
+      "result": "2998681184"
+    },
+    {
+      "input": "\u00e9\ud83c\udf0d\u4e2da\u00e9\ud83c\udf0d\u00e9\ud83c\udf0d\u4e2d\u0000\u4e2da\ud834\udd1e\ud83c\udf0d\u4e2d\u0000\ud834\udd1e\u0000\u4e2d\u0000\u4e2d\u0000\u00e9\u0000\ud834\udd1ea\u4e2d",
+      "result": "4290316282"
+    },
+    {
+      "input": "\u0000\ud834\udd1e\u0000\ud834\udd1ea\ud834\udd1e\ud83c\udf0d\u00e9a\u4e2d\ud83c\udf0d\u00e9\ud83c\udf0d\u4e2d\ud83c\udf0d\ud834\udd1e\ud83c\udf0d\u00e9\ud83c\udf0d\ud834\udd1e\u0000\u00e9\ud83c\udf0d\u4e2da\ud834\udd1e\ud83c\udf0d\u4e2d",
+      "result": "2048964891"
+    },
+    {
+      "input": "",
+      "result": ""
+    },
+    {
+      "input": "\ud83c\udf0d",
+      "result": "2905180020"
+    },
+    {
+      "input": "\u00e9\u0000",
+      "result": "4260419710"
+    },
+    {
+      "input": "\u00e9\u0000\u00e9",
+      "result": "4282469709"
+    },
+    {
+      "input": "\u0000\ud834\udd1e\ud83c\udf0d\u4e2d",
+      "result": "2010218022"
+    },
+    {
+      "input": "a\ud834\udd1e\u0000\u4e2da",
+      "result": "3968280896"
+    },
+    {
+      "input": "\u4e2d\ud83c\udf0d\u4e2da\u4e2d\ud83c\udf0d",
+      "result": "3419205119"
+    },
+    {
+      "input": "\ud834\udd1e\u0000\u00e9\u0000\u4e2da\u00e9",
+      "result": "2811138363"
+    },
+    {
+      "input": "\u0000\u00e9\ud83c\udf0d\u00e9\ud83c\udf0d\u4e2d\u0000\u4e2d",
+      "result": "4259448429"
+    },
+    {
+      "input": "\ud83c\udf0d\u4e2d\u0000\ud834\udd1e\u0000\u00e9\ud83c\udf0d\u00e9\u0000",
+      "result": "778759762"
+    },
+    {
+      "input": "\ud834\udd1ea\u4e2d\ud83c\udf0d\u00e9\ud83c\udf0d\ud834\udd1ea\u4e2d\ud83c\udf0d",
+      "result": "1289190317"
+    },
+    {
+      "input": "\ud834\udd1e\ud83c\udf0d\u00e9a\u00e9a\u4e2d\u0000\ud834\udd1ea\u00e9",
+      "result": "4104387630"
+    },
+    {
+      "input": "\ud83c\udf0d\u4e2da\ud834\udd1e\u0000\u00e9a\u00e9\u0000\ud834\udd1e\ud83c\udf0d\u00e9",
+      "result": "1063159065"
+    },
+    {
+      "input": "\ud83c\udf0d\u00e9\u0000\u4e2d\ud83c\udf0d\u4e2da\u00e9\u0000\u4e2da\u00e9a",
+      "result": "1945550812"
+    },
+    {
+      "input": "\u4e2da\u4e2d\u0000\ud834\udd1e\ud83c\udf0d\ud834\udd1e\u0000\u00e9a\u4e2d\u0000\u4e2da",
+      "result": "930590094"
+    },
+    {
+      "input": "\u00e9\ud83c\udf0d\u4e2d\u0000\ud834\udd1e\u0000\u4e2d\u0000\u4e2da\ud834\udd1e\u0000\u4e2d\u0000\ud834\udd1e",
+      "result": "1888328412"
+    },
+    {
+      "input": "a\u4e2d\u0000\ud834\udd1e\ud83c\udf0d\u00e9\u0000\ud834\udd1e\ud83c\udf0d\u00e9\ud83c\udf0d\u4e2d\u0000\ud834\udd1e\u0000\u00e9",
+      "result": "1093691183"
+    },
+    {
+      "input": "a\ud834\udd1e\u0000\u4e2d\u0000\ud834\udd1e\ud83c\udf0d\u4e2d\ud83c\udf0d\u4e2d\ud83c\udf0d\u00e9a\ud834\udd1e\u0000\ud834\udd1e\ud83c\udf0d",
+      "result": "901629526"
+    },
+    {
+      "input": "\u4e2d\u0000\u4e2da\u4e2da\u4e2d\ud83c\udf0d\u00e9\u0000\u00e9\u0000\u4e2da\u4e2da\u4e2d\ud83c\udf0d",
+      "result": "3796556659"
+    },
+    {
+      "input": "\ud834\udd1ea\u4e2d\ud83c\udf0d\u4e2d\u0000\ud834\udd1e\ud83c\udf0d\ud834\udd1e\ud83c\udf0d\u00e9a\u4e2d\u0000\ud834\udd1ea\u4e2da\u00e9",
+      "result": "1825978222"
+    },
+    {
+      "input": "a\u00e9\u0000\u4e2da\ud834\udd1e\ud83c\udf0d\u00e9\u0000\u00e9\ud83c\udf0d\u4e2da\ud834\udd1ea\u4e2d\u0000\u00e9\ud83c\udf0d\ud834\udd1e",
+      "result": "1623972400"
+    },
+    {
+      "input": "a\u00e9\u0000\ud834\udd1e\ud83c\udf0d\u00e9a\u4e2da\ud834\udd1e\ud83c\udf0d\ud834\udd1ea\ud834\udd1e\u0000\u00e9\u0000\ud834\udd1e\u0000\u00e9a",
+      "result": "3774172280"
+    },
+    {
+      "input": "\u00e9\u0000\u4e2d\u0000\ud834\udd1ea\u00e9\u0000\u00e9\u0000\ud834\udd1e\u0000\u4e2da\ud834\udd1e\u0000\u4e2d\u0000\ud834\udd1e\u0000\u4e2d\ud83c\udf0d",
+      "result": "2940616630"
+    },
+    {
+      "input": "\ud834\udd1ea\u00e9\u0000\u4e2d\u0000\u00e9\u0000\u00e9\ud83c\udf0d\u00e9\u0000\u00e9a\u00e9a\u4e2d\ud83c\udf0d\u00e9\u0000\ud834\udd1ea\ud834\udd1e",
+      "result": "1936941550"
+    },
+    {
+      "input": "\ud83c\udf0d\u00e9\u0000\u4e2d\ud83c\udf0d\u00e9\ud83c\udf0d\u4e2d\u0000\u4e2d\ud83c\udf0d\ud834\udd1e\ud83c\udf0d\ud834\udd1e\u0000\u4e2da\u4e2d\ud83c\udf0d\ud834\udd1ea\ud834\udd1e\u0000\u4e2d",
+      "result": "3107402096"
+    },
+    {
+      "input": "a\u4e2d\ud83c\udf0d\ud834\udd1ea\u4e2da\u4e2da\u00e9\ud83c\udf0d\u00e9\ud83c\udf0d\u4e2d\u0000\u4e2d\ud83c\udf0d\u4e2d\ud83c\udf0d\u4e2da\u4e2d\ud83c\udf0d\ud834\udd1ea",
+      "result": "1765299447"
+    },
+    {
+      "input": "\u00e9\u0000\u00e9\ud83c\udf0d\u4e2d\u0000\u4e2d\ud83c\udf0d\ud834\udd1e\u0000\u4e2d\u0000\ud834\udd1e\ud83c\udf0d\u00e9\ud83c\udf0d\u00e9\ud83c\udf0d\u4e2da\u00e9\u0000\ud834\udd1e\u0000\u4e2d\u0000",
+      "result": "2597694739"
+    },
+    {
+      "input": "\u4e2da\u00e9\u0000\u4e2d\u0000\u4e2d\u0000\u4e2da\ud834\udd1e\ud83c\udf0d\u4e2d\ud83c\udf0d\u00e9a\ud834\udd1e\ud83c\udf0d\ud834\udd1ea\ud834\udd1e\u0000\u00e9\ud83c\udf0d\u4e2d\u0000\ud834\udd1e",
+      "result": "1675073602"
+    },
+    {
+      "input": "a\ud834\udd1e\ud83c\udf0d\u00e9\ud83c\udf0d\u4e2d\u0000\u00e9a\u00e9\ud83c\udf0d\ud834\udd1ea\u4e2d\ud83c\udf0d\u00e9\ud83c\udf0d\u4e2d\ud83c\udf0d\ud834\udd1ea\ud834\udd1e\u0000\u4e2d\ud83c\udf0d\u00e9\ud83c\udf0d\u00e9",
+      "result": "2858582757"
+    },
+    {
+      "input": "",
+      "result": ""
+    },
+    {
+      "input": "a",
+      "result": "3851149990"
+    },
+    {
+      "input": "\u00e9\ud83c\udf0d",
+      "result": "2050971412"
+    },
+    {
+      "input": "\u00e9\ud83c\udf0d\u4e2d",
+      "result": "3620002412"
+    },
+    {
+      "input": "\ud83c\udf0d\u4e2d\ud83c\udf0d\u4e2d",
+      "result": "1588635873"
+    },
+    {
+      "input": "\ud83c\udf0d\ud834\udd1e\ud83c\udf0d\ud834\udd1ea",
+      "result": "3276883357"
+    },
+    {
+      "input": "\u00e9a\u00e9a\ud834\udd1e\ud83c\udf0d",
+      "result": "3608547713"
+    },
+    {
+      "input": "\u4e2d\ud83c\udf0d\u00e9\u0000\u00e9\ud83c\udf0d\ud834\udd1e",
+      "result": "551110200"
+    },
+    {
+      "input": "a\u00e9\ud83c\udf0d\ud834\udd1e\ud83c\udf0d\u00e9\ud83c\udf0d\u00e9",
+      "result": "1903931726"
+    },
+    {
+      "input": "\ud83c\udf0d\u00e9\u0000\ud834\udd1ea\ud834\udd1ea\u00e9a",
+      "result": "1366065021"
+    },
+    {
+      "input": "\u4e2d\u0000\u4e2d\ud83c\udf0d\u00e9a\ud834\udd1ea\ud834\udd1e\ud83c\udf0d",
+      "result": "1218544090"
+    },
+    {
+      "input": "\u00e9a\ud834\udd1e\u0000\u00e9a\u00e9a\ud834\udd1ea\u00e9",
+      "result": "2465517847"
+    },
+    {
+      "input": "a\u4e2da\ud834\udd1e\ud83c\udf0d\u4e2da\u00e9\ud83c\udf0d\u00e9\ud83c\udf0d\u00e9",
+      "result": "3988227546"
+    },
+    {
+      "input": "\u0000\ud834\udd1e\u0000\u00e9\u0000\ud834\udd1e\ud83c\udf0d\ud834\udd1e\u0000\u00e9\ud83c\udf0d\u00e9\u0000",
+      "result": "382894077"
+    },
+    {
+      "input": "\u00e9\ud83c\udf0d\u4e2d\u0000\u4e2d\ud83c\udf0d\u00e9\u0000\ud834\udd1ea\u4e2da\u00e9\u0000",
+      "result": "4149583867"
+    },
+    {
+      "input": "\ud834\udd1e\u0000\u4e2da\u4e2d\u0000\u4e2d\ud83c\udf0d\u00e9\ud83c\udf0d\u00e9\u0000\u00e9a\u00e9",
+      "result": "706876799"
+    },
+    {
+      "input": "\u0000\u00e9a\u4e2d\u0000\u4e2d\u0000\u4e2da\u4e2da\u00e9\u0000\u4e2d\u0000\u4e2d",
+      "result": "1252920843"
+    },
+    {
+      "input": "a\ud834\udd1e\ud83c\udf0d\u00e9\ud83c\udf0d\u00e9\u0000\u4e2d\u0000\u00e9\u0000\ud834\udd1e\ud83c\udf0d\ud834\udd1e\u0000\u4e2da",
+      "result": "2680202062"
+    },
+    {
+      "input": "\u4e2d\u0000\u00e9a\u4e2da\u00e9\u0000\u4e2d\u0000\ud834\udd1e\ud83c\udf0d\ud834\udd1e\u0000\u00e9\ud83c\udf0d\u00e9\ud83c\udf0d",
+      "result": "3813720737"
+    },
+    {
+      "input": "\u00e9\u0000\ud834\udd1e\ud83c\udf0d\u00e9\ud83c\udf0d\u00e9a\u00e9a\ud834\udd1ea\u4e2d\u0000\u4e2da\u00e9a\u00e9",
+      "result": "145663624"
+    },
+    {
+      "input": "\u0000\u00e9\u0000\ud834\udd1e\u0000\ud834\udd1ea\u4e2da\ud834\udd1e\ud83c\udf0d\u00e9a\u4e2da\u4e2da\u4e2d\u0000\u00e9",
+      "result": "2354137386"
+    },
+    {
+      "input": "a\ud834\udd1e\ud83c\udf0d\u00e9\ud83c\udf0d\u4e2d\u0000\ud834\udd1e\ud83c\udf0d\u00e9\u0000\u00e9a\u00e9\ud83c\udf0d\ud834\udd1e\ud83c\udf0d\u00e9\ud83c\udf0d\u4e2d\ud83c\udf0d",
+      "result": "1278825871"
+    },
+    {
+      "input": "\u00e9\ud83c\udf0d\ud834\udd1ea\u4e2da\ud834\udd1ea\ud834\udd1ea\u00e9a\u4e2da\u00e9a\ud834\udd1e\ud83c\udf0d\u4e2da\u4e2d\ud83c\udf0d",
+      "result": "2106861861"
+    },
+    {
+      "input": "\u4e2d\u0000\u4e2d\u0000\u4e2d\ud83c\udf0d\ud834\udd1e\ud83c\udf0d\u4e2d\u0000\u00e9a\u4e2d\u0000\ud834\udd1e\ud83c\udf0d\ud834\udd1e\ud83c\udf0d\u4e2d\ud83c\udf0d\u4e2da\u4e2d",
+      "result": "4195778674"
+    },
+    {
+      "input": "\u0000\u4e2d\ud83c\udf0d\u00e9a\u00e9\ud83c\udf0d\u4e2d\u0000\ud834\udd1ea\ud834\udd1e\ud83c\udf0d\ud834\udd1ea\ud834\udd1ea\u4e2d\u0000\u4e2d\u0000\u00e9\ud83c\udf0d\u4e2d",
+      "result": "614141855"
+    },
+    {
+      "input": "\ud83c\udf0d\ud834\udd1e\u0000\u00e9a\u4e2d\u0000\ud834\udd1ea\ud834\udd1e\u0000\ud834\udd1e\u0000\ud834\udd1e\u0000\ud834\udd1e\ud83c\udf0d\u00e9a\u00e9a\u00e9\u0000\ud834\udd1e\ud83c\udf0d",
+      "result": "1461887722"
+    },
+    {
+      "input": "\u00e9\ud83c\udf0d\u4e2d\ud83c\udf0d\u4e2da\u00e9\ud83c\udf0d\u00e9\u0000\u4e2d\ud83c\udf0d\u00e9\ud83c\udf0d\u4e2d\u0000\u4e2d\ud83c\udf0d\u00e9\u0000\u00e9\u0000\u00e9\ud83c\udf0d\u00e9\u0000",
+      "result": "915422694"
+    },
+    {
+      "input": "\ud834\udd1ea\u4e2d\ud83c\udf0d\ud834\udd1e\u0000\u4e2d\ud83c\udf0d\u00e9\ud83c\udf0d\u4e2d\u0000\u00e9\u0000\ud834\udd1e\ud83c\udf0d\ud834\udd1e\ud83c\udf0d\u4e2d\u0000\u4e2d\u0000\ud834\udd1e\ud83c\udf0d\ud834\udd1e\u0000\ud834\udd1e",
+      "result": "3631269159"
+    },
+    {
+      "input": "\ud83c\udf0d\u00e9\ud83c\udf0d\u00e9\u0000\u00e9\ud83c\udf0d\u4e2da\ud834\udd1e\ud83c\udf0d\u4e2d\ud83c\udf0d\ud834\udd1e\ud83c\udf0d\u4e2d\u0000\u4e2d\ud83c\udf0d\ud834\udd1ea\ud834\udd1e\u0000\ud834\udd1ea\u4e2da\u4e2d",
+      "result": "100644268"
+    },
+    {
+      "input": "",
+      "result": ""
+    },
+    {
+      "input": "\ud83c\udf0d",
+      "result": "2905180020"
+    },
+    {
+      "input": "\u00e9\u0000",
+      "result": "4260419710"
+    },
+    {
+      "input": "\ud834\udd1ea\u00e9",
+      "result": "2994879119"
+    },
+    {
+      "input": "\u0000\ud834\udd1ea\u4e2d",
+      "result": "569654933"
+    },
+    {
+      "input": "\u0000\u00e9\ud83c\udf0d\u4e2da",
+      "result": "2712067976"
+    },
+    {
+      "input": "\ud834\udd1e\ud83c\udf0d\u00e9a\u4e2d\u0000",
+      "result": "4282333767"
+    },
+    {
+      "input": "\u4e2da\u4e2da\u00e9\u0000\u4e2d",
+      "result": "1627128151"
+    },
+    {
+      "input": "\u0000\ud834\udd1ea\u4e2d\ud83c\udf0d\u00e9a\ud834\udd1e",
+      "result": "796401017"
+    },
+    {
+      "input": "\u0000\u00e9\ud83c\udf0d\ud834\udd1e\ud83c\udf0d\ud834\udd1e\u0000\u4e2da",
+      "result": "3480806226"
+    },
+    {
+      "input": "\u00e9\ud83c\udf0d\ud834\udd1ea\u00e9\u0000\ud834\udd1e\ud83c\udf0d\ud834\udd1e\u0000",
+      "result": "1177364813"
+    },
+    {
+      "input": "\ud834\udd1ea\u4e2da\ud834\udd1e\u0000\u4e2d\ud83c\udf0d\u00e9\u0000\u00e9",
+      "result": "373141323"
+    },
+    {
+      "input": "\ud83c\udf0d\u4e2d\u0000\ud834\udd1e\ud83c\udf0d\u4e2d\ud83c\udf0d\ud834\udd1e\ud83c\udf0d\ud834\udd1e\u0000\u4e2d",
+      "result": "1293445866"
+    },
+    {
+      "input": "\ud83c\udf0d\ud834\udd1e\u0000\u00e9a\u4e2d\u0000\u00e9a\u00e9\u0000\u4e2da",
+      "result": "669452233"
+    },
+    {
+      "input": "\ud834\udd1e\u0000\u4e2d\u0000\ud834\udd1e\u0000\u00e9\u0000\u00e9\ud83c\udf0d\ud834\udd1e\u0000\ud834\udd1ea",
+      "result": "2991892463"
+    }
+  ]
+}

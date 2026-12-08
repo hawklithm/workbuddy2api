@@ -1,0 +1,45 @@
+{
+  "cases": [
+    {
+      "input": [
+        "SYN_mOzOne",
+        "SYN_WEBKITone",
+        "SYN_xmozY",
+        "SYN_AppleX",
+        "SYN_webkitTail"
+      ],
+      "output": {
+        "5": [
+          "SYN_mOzOne",
+          "SYN_xmozY"
+        ],
+        "6": [
+          "SYN_WEBKITone",
+          "SYN_webkitTail"
+        ],
+        "7": [
+          "SYN_AppleX"
+        ]
+      }
+    },
+    {
+      "input": [
+        "SYN_apple",
+        "SYN_xWEBKITy",
+        "SYN_mOzTwo",
+        "SYN_other"
+      ],
+      "output": {
+        "5": [
+          "SYN_mOzTwo"
+        ],
+        "6": [
+          "SYN_xWEBKITy"
+        ],
+        "7": [
+          "SYN_apple"
+        ]
+      }
+    }
+  ]
+}

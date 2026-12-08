@@ -1,0 +1,72 @@
+{
+  "cases": [
+    {
+      "one": [
+        "SYN_B",
+        "SYN_A"
+      ],
+      "two": [
+        "SYN_Z",
+        "SYN_X",
+        "SYN_Y"
+      ],
+      "result": [
+        2,
+        -1264271426,
+        -579914902,
+        3,
+        -543569529,
+        -2947493
+      ]
+    },
+    {
+      "one": [
+        "SYN_C",
+        "SYN_A",
+        "SYN_C"
+      ],
+      "two": [
+        "SYN_Y",
+        "SYN_X"
+      ],
+      "result": [
+        3,
+        -1993247078,
+        1910030489,
+        2,
+        -619568671,
+        1013998042
+      ]
+    },
+    {
+      "one": [],
+      "two": [],
+      "result": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "same_browser_synthetic_matches": [
+    true,
+    true
+  ],
+  "same_browser_native_matches": [
+    true,
+    true
+  ],
+  "observed_empty_null_and_no_context": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "observed_throw": "omitted",
+  "note": "Synthetic values and match booleans only; no real device values."
+}

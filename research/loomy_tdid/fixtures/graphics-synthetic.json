@@ -1,0 +1,26 @@
+[
+  {
+    "sentinel": "31",
+    "values": {
+      "7": "37542186",
+      "13": "TDID_GPU_VENDOR_ALPHA",
+      "14": "TDID_GPU_RENDERER_ALPHA"
+    },
+    "events": [
+      "sdk:true",
+      "init:0"
+    ]
+  },
+  {
+    "sentinel": "32",
+    "values": {
+      "7": "2120636120",
+      "13": "TDID_GPU_VENDOR_BETA",
+      "14": "TDID_GPU_RENDERER_BETA"
+    },
+    "events": [
+      "sdk:true",
+      "init:0"
+    ]
+  }
+]

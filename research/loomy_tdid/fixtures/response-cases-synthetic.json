@@ -1,0 +1,428 @@
+{
+  "base": {
+    "result": {
+      "ret": 0,
+      "err": "",
+      "deviceToken_type": "string",
+      "deviceToken_length": 0,
+      "isDowngrade": null,
+      "keys": [
+        "ret",
+        "deviceToken",
+        "seq",
+        "err"
+      ]
+    },
+    "transport": {
+      "status": 200,
+      "responseType": "",
+      "readyState": 4
+    },
+    "events": [
+      "sdk:true",
+      "init:0",
+      "v2:0"
+    ]
+  },
+  "resp_negative": {
+    "result": {
+      "ret": -100123,
+      "err": "server error",
+      "deviceToken_type": "string",
+      "deviceToken_length": 0,
+      "isDowngrade": null,
+      "keys": [
+        "ret",
+        "deviceToken",
+        "seq",
+        "err"
+      ]
+    },
+    "transport": {
+      "status": 200,
+      "responseType": "",
+      "readyState": 4
+    },
+    "events": [
+      "sdk:true",
+      "init:0",
+      "v2:-100123"
+    ]
+  },
+  "resp_positive": {
+    "result": {
+      "ret": -100123,
+      "err": "server error",
+      "deviceToken_type": "string",
+      "deviceToken_length": 0,
+      "isDowngrade": null,
+      "keys": [
+        "ret",
+        "deviceToken",
+        "seq",
+        "err"
+      ]
+    },
+    "transport": {
+      "status": 200,
+      "responseType": "",
+      "readyState": 4
+    },
+    "events": [
+      "sdk:true",
+      "init:0",
+      "v2:-100123"
+    ]
+  },
+  "root_error": {
+    "result": {
+      "ret": 0,
+      "err": "",
+      "deviceToken_type": "string",
+      "deviceToken_length": 0,
+      "isDowngrade": null,
+      "keys": [
+        "ret",
+        "deviceToken",
+        "seq",
+        "err"
+      ]
+    },
+    "transport": {
+      "status": 200,
+      "responseType": "",
+      "readyState": 4
+    },
+    "events": [
+      "sdk:true",
+      "init:0",
+      "v2:0"
+    ]
+  },
+  "dfp_error": {
+    "result": {
+      "ret": 0,
+      "err": "",
+      "deviceToken_type": "string",
+      "deviceToken_length": 0,
+      "isDowngrade": null,
+      "keys": [
+        "ret",
+        "deviceToken",
+        "seq",
+        "err"
+      ]
+    },
+    "transport": {
+      "status": 200,
+      "responseType": "",
+      "readyState": 4
+    },
+    "events": [
+      "sdk:true",
+      "init:0",
+      "v2:0"
+    ]
+  },
+  "missing_resp": {
+    "result": {
+      "ret": -1002,
+      "err": "network failed",
+      "deviceToken_type": "string",
+      "deviceToken_length": 0,
+      "isDowngrade": null,
+      "keys": [
+        "ret",
+        "deviceToken",
+        "seq",
+        "err"
+      ]
+    },
+    "transport": {
+      "status": 200,
+      "responseType": "",
+      "readyState": 4
+    },
+    "events": [
+      "sdk:true",
+      "init:0",
+      "v2:-1002"
+    ]
+  },
+  "http429": {
+    "result": {
+      "ret": -100429,
+      "err": "network failed",
+      "deviceToken_type": "string",
+      "deviceToken_length": 0,
+      "isDowngrade": null,
+      "keys": [
+        "ret",
+        "deviceToken",
+        "seq",
+        "err"
+      ]
+    },
+    "transport": {
+      "status": 429,
+      "responseType": "",
+      "readyState": 4
+    },
+    "events": [
+      "sdk:true",
+      "init:0",
+      "v2:-100429"
+    ]
+  },
+  "http500": {
+    "result": {
+      "ret": -100500,
+      "err": "network failed",
+      "deviceToken_type": "string",
+      "deviceToken_length": 0,
+      "isDowngrade": null,
+      "keys": [
+        "ret",
+        "deviceToken",
+        "seq",
+        "err"
+      ]
+    },
+    "transport": {
+      "status": 500,
+      "responseType": "",
+      "readyState": 4
+    },
+    "events": [
+      "sdk:true",
+      "init:0",
+      "v2:-100500"
+    ]
+  },
+  "badjson": {
+    "result": {
+      "ret": -1002,
+      "err": "network failed",
+      "deviceToken_type": "string",
+      "deviceToken_length": 0,
+      "isDowngrade": null,
+      "keys": [
+        "ret",
+        "deviceToken",
+        "seq",
+        "err"
+      ]
+    },
+    "transport": {
+      "status": 200,
+      "responseType": "",
+      "readyState": 4
+    },
+    "events": [
+      "sdk:true",
+      "init:0",
+      "v2:-1002"
+    ]
+  },
+  "code_neg1": {
+    "result": {
+      "ret": -100001,
+      "err": "server error",
+      "deviceToken_type": "string",
+      "deviceToken_length": 0,
+      "isDowngrade": null,
+      "keys": [
+        "ret",
+        "deviceToken",
+        "seq",
+        "err"
+      ]
+    },
+    "transport": {
+      "status": 200,
+      "responseType": "",
+      "readyState": 4
+    },
+    "events": [
+      "sdk:true",
+      "init:0",
+      "v2:-100001"
+    ]
+  },
+  "code_1": {
+    "result": {
+      "ret": -100001,
+      "err": "server error",
+      "deviceToken_type": "string",
+      "deviceToken_length": 0,
+      "isDowngrade": null,
+      "keys": [
+        "ret",
+        "deviceToken",
+        "seq",
+        "err"
+      ]
+    },
+    "transport": {
+      "status": 200,
+      "responseType": "",
+      "readyState": 4
+    },
+    "events": [
+      "sdk:true",
+      "init:0",
+      "v2:-100001"
+    ]
+  },
+  "code_999": {
+    "result": {
+      "ret": -100999,
+      "err": "server error",
+      "deviceToken_type": "string",
+      "deviceToken_length": 0,
+      "isDowngrade": null,
+      "keys": [
+        "ret",
+        "deviceToken",
+        "seq",
+        "err"
+      ]
+    },
+    "transport": {
+      "status": 200,
+      "responseType": "",
+      "readyState": 4
+    },
+    "events": [
+      "sdk:true",
+      "init:0",
+      "v2:-100999"
+    ]
+  },
+  "code_100000": {
+    "result": {
+      "ret": -200000,
+      "err": "server error",
+      "deviceToken_type": "string",
+      "deviceToken_length": 0,
+      "isDowngrade": null,
+      "keys": [
+        "ret",
+        "deviceToken",
+        "seq",
+        "err"
+      ]
+    },
+    "transport": {
+      "status": 200,
+      "responseType": "",
+      "readyState": 4
+    },
+    "events": [
+      "sdk:true",
+      "init:0",
+      "v2:-200000"
+    ]
+  },
+  "code_neg100000": {
+    "result": {
+      "ret": -200000,
+      "err": "server error",
+      "deviceToken_type": "string",
+      "deviceToken_length": 0,
+      "isDowngrade": null,
+      "keys": [
+        "ret",
+        "deviceToken",
+        "seq",
+        "err"
+      ]
+    },
+    "transport": {
+      "status": 200,
+      "responseType": "",
+      "readyState": 4
+    },
+    "events": [
+      "sdk:true",
+      "init:0",
+      "v2:-200000"
+    ]
+  },
+  "code_string": {
+    "result": {
+      "ret": -100123,
+      "err": "server error",
+      "deviceToken_type": "string",
+      "deviceToken_length": 0,
+      "isDowngrade": null,
+      "keys": [
+        "ret",
+        "deviceToken",
+        "seq",
+        "err"
+      ]
+    },
+    "transport": {
+      "status": 200,
+      "responseType": "",
+      "readyState": 4
+    },
+    "events": [
+      "sdk:true",
+      "init:0",
+      "v2:-100123"
+    ]
+  },
+  "code_null": {
+    "result": {
+      "ret": -100000,
+      "err": "server error",
+      "deviceToken_type": "string",
+      "deviceToken_length": 0,
+      "isDowngrade": null,
+      "keys": [
+        "ret",
+        "deviceToken",
+        "seq",
+        "err"
+      ]
+    },
+    "transport": {
+      "status": 200,
+      "responseType": "",
+      "readyState": 4
+    },
+    "events": [
+      "sdk:true",
+      "init:0",
+      "v2:-100000"
+    ]
+  },
+  "code_missing": {
+    "result": {
+      "ret": null,
+      "ret_is_nan": true,
+      "err": "server error",
+      "deviceToken_type": "string",
+      "deviceToken_length": 0,
+      "isDowngrade": null,
+      "keys": [
+        "ret",
+        "deviceToken",
+        "seq",
+        "err"
+      ]
+    },
+    "transport": {
+      "status": 200,
+      "responseType": "",
+      "readyState": 4
+    },
+    "events": [
+      "sdk:true",
+      "init:0",
+      "v2:NaN"
+    ]
+  }
+}

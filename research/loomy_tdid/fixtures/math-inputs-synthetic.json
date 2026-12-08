@@ -1,0 +1,186 @@
+{
+  "same_after_environment_changes": true,
+  "calls": {
+    "acos": {
+      "value_type": "number",
+      "inputs": [
+        [
+          0.12312423423423424
+        ]
+      ]
+    },
+    "acosh": {
+      "value_type": "number",
+      "inputs": [
+        [
+          1e+308
+        ]
+      ]
+    },
+    "acoshPf": {
+      "value_type": "number",
+      "inputs": []
+    },
+    "asin": {
+      "value_type": "number",
+      "inputs": [
+        [
+          0.12312423423423424
+        ]
+      ]
+    },
+    "asinh": {
+      "value_type": "number",
+      "inputs": [
+        [
+          1
+        ]
+      ]
+    },
+    "asinhPf": {
+      "value_type": "number",
+      "inputs": []
+    },
+    "atanh": {
+      "value_type": "number",
+      "inputs": [
+        [
+          0.5
+        ]
+      ]
+    },
+    "atanhPf": {
+      "value_type": "number",
+      "inputs": [
+        [
+          0.5
+        ]
+      ]
+    },
+    "atan": {
+      "value_type": "number",
+      "inputs": [
+        [
+          0.5
+        ]
+      ]
+    },
+    "sin": {
+      "value_type": "number",
+      "inputs": [
+        [
+          -1e+300
+        ]
+      ]
+    },
+    "sinh": {
+      "value_type": "number",
+      "inputs": [
+        [
+          1
+        ]
+      ]
+    },
+    "sinhPf": {
+      "value_type": "number",
+      "inputs": []
+    },
+    "cos": {
+      "value_type": "number",
+      "inputs": [
+        [
+          10.000000000123
+        ]
+      ]
+    },
+    "cosh": {
+      "value_type": "number",
+      "inputs": [
+        [
+          1
+        ]
+      ]
+    },
+    "coshPf": {
+      "value_type": "number",
+      "inputs": [
+        [
+          1
+        ]
+      ]
+    },
+    "tan": {
+      "value_type": "number",
+      "inputs": [
+        [
+          -1e+300
+        ]
+      ]
+    },
+    "tanh": {
+      "value_type": "number",
+      "inputs": [
+        [
+          1
+        ]
+      ]
+    },
+    "tanhPf": {
+      "value_type": "number",
+      "inputs": [
+        [
+          1
+        ]
+      ]
+    },
+    "exp": {
+      "value_type": "number",
+      "inputs": [
+        [
+          1
+        ],
+        [
+          1
+        ],
+        [
+          1
+        ],
+        [
+          1
+        ]
+      ]
+    },
+    "expm1": {
+      "value_type": "number",
+      "inputs": [
+        [
+          1
+        ]
+      ]
+    },
+    "expm1Pf": {
+      "value_type": "number",
+      "inputs": []
+    },
+    "log1p": {
+      "value_type": "number",
+      "inputs": [
+        [
+          10
+        ]
+      ]
+    },
+    "log1pPf": {
+      "value_type": "number",
+      "inputs": [
+        [
+          10
+        ]
+      ]
+    },
+    "powPI": {
+      "value_type": "number",
+      "inputs": []
+    }
+  }
+}

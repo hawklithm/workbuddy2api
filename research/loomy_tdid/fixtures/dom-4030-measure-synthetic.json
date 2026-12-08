@@ -1,0 +1,65 @@
+{
+  "same_browser_match": [
+    {
+      "7": true,
+      "8": true
+    },
+    {
+      "7": true,
+      "8": true
+    }
+  ],
+  "synthetic": [
+    {
+      "inputs": {
+        "lineRects": 2,
+        "floatLeftRatio": 0.43333333333333335,
+        "floatWidthRatio": 0.6333333333333333,
+        "tableRatio": 0.8333333333333334,
+        "flexCssWidth": 50,
+        "flexOffsetWidth": 50,
+        "scrollClientHeight": 40,
+        "scrollOffsetHeight": 50
+      },
+      "output": {
+        "7": 19,
+        "8": [
+          2,
+          0.43,
+          0.63,
+          0.83,
+          50,
+          50,
+          40,
+          50
+        ]
+      }
+    },
+    {
+      "inputs": {
+        "lineRects": 1,
+        "floatLeftRatio": 0.3,
+        "floatWidthRatio": 0.6666666666666666,
+        "tableRatio": 0.6,
+        "flexCssWidth": 40,
+        "flexOffsetWidth": 40,
+        "scrollClientHeight": 50,
+        "scrollOffsetHeight": 50
+      },
+      "output": {
+        "7": 7,
+        "8": [
+          1,
+          0.3,
+          0.67,
+          0.6,
+          40,
+          40,
+          50,
+          50
+        ]
+      }
+    }
+  ],
+  "note": "Only synthetic inputs and match booleans; no native layout measurements."
+}
