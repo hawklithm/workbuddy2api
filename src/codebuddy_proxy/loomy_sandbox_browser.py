@@ -55,3 +55,45 @@ def launch_args(executable: Path, seed: int, platform: str, profile: Path, headl
              '--mute-audio', '--disable-blink-features=AutomationControlled',
              f'--fingerprint={seed}', f'--fingerprint-platform={platform}']
     return args
+
+
+def emulation_for(seed: int, platform: str) -> list[tuple[str, dict]]:
+    """CDP calls that fill the gaps fingerprint-chromium leaves.
+
+    The build spoofs canvas, GPU and CPU but not screen size, DPR, timezone or
+    locale. These derive from the same seed, so they stay consistent with the
+    identity the build already presents.
+    """
+    from codebuddy_proxy.loomy_sandbox_identity import derive_screen, locale_for, timezone_for
+
+    screen = derive_screen(seed, platform)
+    calls = [('Emulation.setDeviceMetricsOverride', {
+        'width': screen['width'], 'height': screen['height'],
+        'deviceScaleFactor': screen['deviceScaleFactor'], 'mobile': False,
+        'screenWidth': screen['screenWidth'], 'screenHeight': screen['screenHeight'],
+    })]
+    timezone = timezone_for(platform)
+    if timezone:
+        calls.append(('Emulation.setTimezoneOverride', {'timezoneId': timezone}))
+    locale = locale_for(platform)
+    if locale:
+        calls.append(('Emulation.setLocaleOverride', {'locale': locale}))
+    return calls
+
+
+def screen_script(seed: int, platform: str) -> str:
+    """Screen properties CDP cannot set.
+
+    ``setDeviceMetricsOverride`` takes ``screenWidth``/``screenHeight`` but
+    silently ignores available-area fields, so the taskbar reservation is
+    applied here. Values come from the same seed as the rest of the identity.
+    """
+    from codebuddy_proxy.loomy_sandbox_identity import derive_screen
+
+    screen = derive_screen(seed, platform)
+    return (
+        "(function(){"
+        f"Object.defineProperty(Screen.prototype,'availWidth',{{configurable:true,get:()=>{screen['availWidth']}}});"
+        f"Object.defineProperty(Screen.prototype,'availHeight',{{configurable:true,get:()=>{screen['availHeight']}}});"
+        "})();"
+    )

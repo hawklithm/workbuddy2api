@@ -253,7 +253,14 @@ class LoomyDeviceEvidence:
             except (ValueError, AttributeError, OSError) as exc:
                 self._log(account_id, 'sandbox_identity', 'failed', error=exc)
             await asyncio.wait_for(browser.open(job['open_url'], sandbox=sandbox), 15)
-            self._log(account_id, 'silent_refresh', 'sandboxed' if browser.sandboxed else 'host_browser')
+            self._log(account_id, 'silent_refresh',
+                      'sandboxed' if browser.sandboxed else 'host_browser')
+            if browser.sandboxed:
+                # Screen and DPR come from CDP, not the build; a silent failure
+                # would leave the host resolution exposed.
+                self._log(account_id, 'sandbox_emulation',
+                          'failed' if browser.emulated_failed else 'ready',
+                          error=browser.emulated_failed and RuntimeError(browser.emulated_failed))
             deadline = time.monotonic() + 30
             while time.monotonic() < deadline:
                 result = await self.poll(account_id)

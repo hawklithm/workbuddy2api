@@ -74,12 +74,37 @@ $env:LOOMY_SANDBOX_VERSION = '144.0.7559.132'
 | Canvas / Audio 指纹 | ✅ 已改写 |
 | `navigator.webdriver` | ✅ 已置 false |
 | UA / 平台版本 | ✅ 已改写 |
-| 屏幕分辨率 / DPR | ❌ **未改写**（fingerprint-chromium 不支持 screen） |
-| 时区 / 语言 | ❌ 未改写 |
+| 屏幕分辨率 / DPR / 可用区域 | ✅ 已改写（CDP + 页面脚本补足） |
+| 时区 / 语言 | ⚠️ 默认不改，可用环境变量开启 |
 | WebGL 渲染像素（TDID 字段 4030） | ❌ **改不动**，来自真实 GPU |
 | 错误指纹（TDID 字段 4018） | ❌ **改不动**，来自真实 JS 引擎 |
 
-**结论：这降低了设备可关联性，但没有做到"完全禁止提取真实设备信息"。** 屏幕、时区、WebGL 像素仍是真机值。要补屏幕和时区，需要再叠加 CDP 的 `Emulation.setDeviceMetricsOverride` 与 `setTimezoneOverride`——本次没有做。
+**结论：这降低了设备可关联性，但没有做到"完全禁止提取真实设备信息"。** WebGL 渲染像素和错误指纹仍是真机值，这两项无法从客户端伪造。
+
+## 屏幕与时区怎么补的
+
+fingerprint-chromium 不做 screen，所以用两层补足：
+
+1. **CDP `Emulation.setDeviceMetricsOverride`**：设 `screenWidth`/`screenHeight`、视口、DPR。在导航前应用，页面首次渲染就能看到。
+2. **页面脚本**：CDP 会忽略 `availWidth`/`availHeight`（实测传了也不生效），所以用 `Object.defineProperty` 覆盖 `Screen.prototype` 的这两个属性，保留任务栏高度。
+
+屏幕从「按平台预设的真实机型池」里按种子挑选，例如 Windows 有 1366×768、1920×1080、2560×1440、3840×2160 等。同一账号永远同一块屏幕。
+
+实测（真实 TDID 读取的四个字段）：
+
+```
+无仿真: f10=800x600    f22=800x600    f50=24  f49=1
+有仿真: f10=1366x768   f22=1366x728   f50=24  f49=1
+```
+
+`f10` 是 `screen.width x height`，`f22` 是可用区域，`1366x728` = 768 减 40 像素任务栏。
+
+**时区默认不动**。Loomy 授权页是从用户自己的网络访问的，时区与出口 IP 一致；如果强行改时区而 IP 不变，反而制造矛盾。需要时用：
+
+```powershell
+$env:LOOMY_SANDBOX_TIMEZONE = 'Asia/Shanghai'
+$env:LOOMY_SANDBOX_LOCALE = 'zh-CN'
+```
 
 ## 测试
 

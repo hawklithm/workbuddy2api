@@ -34,6 +34,10 @@ class EvidenceBrowser:
         self.pending = {}
         self.sequence = 0
         self.sandboxed = False
+        self.emulation = None
+        self.screen_script = None
+        self.emulated = []
+        self.emulated_failed = None
 
     async def command(self, method, params=None, session=None):
         self.sequence += 1
@@ -95,10 +99,16 @@ class EvidenceBrowser:
         if sandbox_bin:
             seed, platform = sandbox
             command = sandbox_browser.launch_args(sandbox_bin, seed, platform, directory, headless=True)
+            # fingerprint-chromium does not spoof screen size or DPR; apply them
+            # over CDP so they match the identity the seed already implies.
+            self.emulation = sandbox_browser.emulation_for(seed, platform)
+            self.screen_script = sandbox_browser.screen_script(seed, platform)
         else:
             command = [executable, '--headless=new', '--remote-debugging-address=127.0.0.1',
                 '--remote-debugging-port=0', f'--user-data-dir={directory}', '--no-first-run', '--no-default-browser-check',
                 '--deny-permission-prompts', '--disable-background-networking', '--disable-sync', '--mute-audio']
+            self.emulation = None
+            self.screen_script = None
         self.sandboxed = bool(sandbox_bin)
         self.process = subprocess.Popen([*command, 'about:blank'],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
@@ -118,8 +128,26 @@ class EvidenceBrowser:
         session = (await self.command('Target.attachToTarget', {'targetId': target['targetId'], 'flatten': True}))['sessionId']
         await self.command('Fetch.enable', {'patterns': [{'urlPattern': '*'}]}, session)
         await self.command('Page.enable', session=session)
+        if self.emulation:
+            await self._apply_emulation(session)
+            await self.command('Page.addScriptToEvaluateOnNewDocument',
+                               {'source': self.screen_script}, session)
         await self.command('Page.addScriptToEvaluateOnNewDocument', {'source': 'window.open = () => null;'}, session)
         await self.command('Page.navigate', {'url': url}, session)
+
+    async def _apply_emulation(self, session):
+        """Override what fingerprint-chromium leaves alone, before first paint.
+
+        A failure here is not fatal: the page still collects, just with the host
+        screen. Callers see it through ``self.emulated``.
+        """
+        self.emulated = []
+        for method, params in self.emulation:
+            try:
+                await self.command(method, params, session)
+                self.emulated.append(method)
+            except Exception:
+                self.emulated_failed = method
 
     async def close(self):
         if self.socket:

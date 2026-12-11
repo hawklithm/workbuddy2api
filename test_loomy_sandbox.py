@@ -5,7 +5,8 @@ from pathlib import Path
 import pytest
 
 from codebuddy_proxy import loomy_sandbox_browser as sandbox
-from codebuddy_proxy.loomy_sandbox_identity import SandboxIdentity, derive_seed, host_platform
+from codebuddy_proxy.loomy_sandbox_identity import (
+    SandboxIdentity, derive_screen, derive_seed, host_platform, locale_for, timezone_for)
 
 
 def test_seed_is_stable_and_in_range():
@@ -146,3 +147,86 @@ def test_evidence_browser_falls_back_to_host(monkeypatch, tmp_path):
         assert page.sandboxed is False
 
     asyncio.run(run())
+
+
+def test_screen_drifts_with_seed_and_keeps_a_taskbar():
+    first = derive_screen(488925398, 'windows')
+    again = derive_screen(488925398, 'windows')
+    other = derive_screen(1923521371, 'windows')
+    assert first == again, '同一 seed 屏幕不稳定'
+    assert first != other, '不同 seed 屏幕相同'
+    assert first['availHeight'] < first['screenHeight'], '可用高度没有预留任务栏'
+    assert first['width'] <= first['screenWidth'] and first['height'] <= first['screenHeight']
+    assert first['deviceScaleFactor'] > 0
+    # 不能恰好等于无头默认值，否则等于没伪装。
+    assert (first['screenWidth'], first['screenHeight']) != (800, 600)
+
+
+def test_screen_pool_is_platform_specific():
+    mac = derive_screen(488925398, 'darwin')
+    win = derive_screen(488925398, 'windows')
+    assert mac['deviceScaleFactor'] >= 1
+    assert (mac['screenWidth'], mac['screenHeight']) != (win['screenWidth'], win['screenHeight'])
+
+
+def test_emulation_covers_screen_and_optional_timezone(monkeypatch):
+    calls = sandbox.emulation_for(488925398, 'windows')
+    methods = [m for m, _ in calls]
+    assert 'Emulation.setDeviceMetricsOverride' in methods
+    metrics = dict(calls)['Emulation.setDeviceMetricsOverride']
+    assert metrics['screenWidth'] == derive_screen(488925398, 'windows')['screenWidth']
+    assert metrics['mobile'] is False
+
+    # 时区默认不动：与出口 IP 不一致比用宿主时区更可疑。
+    monkeypatch.delenv('LOOMY_SANDBOX_TIMEZONE', raising=False)
+    monkeypatch.delenv('LOOMY_SANDBOX_LOCALE', raising=False)
+    assert timezone_for('windows') is None and locale_for('windows') is None
+    assert 'Emulation.setTimezoneOverride' not in [m for m, _ in sandbox.emulation_for(1, 'windows')]
+
+    monkeypatch.setenv('LOOMY_SANDBOX_TIMEZONE', 'Asia/Shanghai')
+    monkeypatch.setenv('LOOMY_SANDBOX_LOCALE', 'zh-CN')
+    methods = [m for m, _ in sandbox.emulation_for(1, 'windows')]
+    assert 'Emulation.setTimezoneOverride' in methods
+    assert 'Emulation.setLocaleOverride' in methods
+
+
+def test_screen_script_sets_available_area():
+    script = sandbox.screen_script(488925398, 'windows')
+    expected = derive_screen(488925398, 'windows')
+    assert 'availWidth' in script and 'availHeight' in script
+    assert str(expected['availHeight']) in script
+    assert 'Object.defineProperty' in script
+
+
+def test_evidence_browser_applies_emulation_for_sandbox(monkeypatch, tmp_path):
+    """The sandbox path must carry emulation and the screen script; host must not."""
+    from codebuddy_proxy import loomy_evidence_browser as browser_module
+
+    seen = {}
+
+    class Process:
+        returncode = 1
+        def poll(self): return 1
+        def wait(self, timeout=None): return 0
+
+    monkeypatch.setenv('LOOMY_SANDBOX_BROWSER', str(tmp_path / 'chrome.exe'))
+    monkeypatch.setenv('LOOMY_SANDBOX_VERSION', '144.0.7559.132')
+    (tmp_path / 'chrome.exe').write_bytes(b'')
+    monkeypatch.setattr(browser_module.subprocess, 'Popen', lambda a, **k: Process())
+    monkeypatch.setattr(browser_module.tempfile, 'mkdtemp', lambda **k: str(tmp_path / 'loomy-evidence-test'))
+    monkeypatch.setattr(browser_module.tempfile, 'gettempdir', lambda: str(tmp_path))
+    (tmp_path / 'loomy-evidence-test').mkdir()
+
+    async def run():
+        page = browser_module.EvidenceBrowser()
+        with pytest.raises(RuntimeError):
+            await page.open('https://loomy.xunfei.cn/auth/desktop/device-evidence',
+                            sandbox=(488925398, 'windows'))
+        seen['emulation'] = page.emulation
+        seen['script'] = page.screen_script
+        seen['sandboxed'] = page.sandboxed
+
+    asyncio.run(run())
+    assert seen['sandboxed'] is True
+    assert seen['emulation'] and seen['emulation'][0][0] == 'Emulation.setDeviceMetricsOverride'
+    assert seen['script'] and 'availHeight' in seen['script']
