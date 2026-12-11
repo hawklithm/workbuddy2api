@@ -59,6 +59,7 @@ build/
 !docs/browser-device-sandbox-research.md
 !docs/browser-fingerprint-virtualization-product.md
 !docs/tdid-real-sdk-sandbox-verification.md
+!docs/tdid-collection-layers-verification.md
 !research/loomy_tdid/*.md
 !research/loomy_tdid/fixtures/
 
