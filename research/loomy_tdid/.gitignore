@@ -12,3 +12,6 @@
 /reuse-*.json
 /v3-*.json
 /__pycache__/
+/real-host-metadata.json
+/device-snapshot.json
+/case-snapshots.json

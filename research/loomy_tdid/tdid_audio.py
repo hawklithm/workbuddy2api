@@ -76,6 +76,34 @@ def observed_long_audio_sha1(samples) -> str:
     return hashlib.sha1(text.encode('ascii')).hexdigest()
 
 
+def observed_long_audio_aggregate(samples: list, *, slot29: float | None = None,
+                                  layout: dict | None = None,
+                                  webgl_extensions: dict | None = None) -> dict:
+    """Assemble the verified asynchronous aggregation object for long audio.
+
+    The observed SHA-1 digest is written to key 29 of a separate object and then
+    grouped with field 57 and 4021 results. It was not present in the first
+    deviceObj or registration payload, so this helper must not be treated as a
+    registration field.
+    """
+    if not isinstance(samples, list) or len(samples) != 44100:
+        raise ValueError('exactly 44100 audio samples are required')
+    result = {'29': observed_long_audio_sha1(samples)}
+    if slot29 is not None:
+        if type(slot29) not in (int, float):
+            raise ValueError('slot29 must be numeric')
+        result['29'] = slot29  # host-captured post-hash value overrides digest
+    if layout is not None:
+        if not isinstance(layout, dict):
+            raise ValueError('layout must be an object')
+        result['57'] = layout
+    if webgl_extensions is not None:
+        if not isinstance(webgl_extensions, dict):
+            raise ValueError('webgl_extensions must be an object')
+        result['4021'] = webgl_extensions
+    return result
+
+
 def observed_audio256_fingerprint(samples) -> str:
     """Compare 256 finite Float32 samples with the observed 440 Hz reference."""
     if not isinstance(samples, (list, tuple)) or len(samples) != 256:

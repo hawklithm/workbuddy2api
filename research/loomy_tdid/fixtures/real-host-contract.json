@@ -1,0 +1,33 @@
+{
+  "source": "read-only Chromium analysis of real Loomy host page 2026-12-09; ticket endpoints blocked",
+  "url": {
+    "scheme": "https",
+    "host": "loomy.xunfei.cn",
+    "path": "/auth/desktop/device-evidence",
+    "query_keys": [
+      "request_id"
+    ],
+    "fragment_keys": [
+      "launch_ticket"
+    ],
+    "note": "values are one-time signed tokens; never stored in source or fixtures. Field 73 must be the full URL supplied by the caller at runtime."
+  },
+  "javascript": {
+    "characterSet": "UTF-8",
+    "page_dimensions": {
+      "body_width": 1424,
+      "body_height": 805,
+      "outer_width": 1440,
+      "outer_height": 900,
+      "inner_width": 1424,
+      "inner_height": 805
+    },
+    "sdk_script_path": "/vendor/tencent/TDID-saas-cn-2.10.0-201000-700609B5173DE3D4-true-nolog-16-1_20261125143138.js",
+    "tdid_loaded": true
+  },
+  "expected_fields": {
+    "74": "UTF-8",
+    "40": "1424x805",
+    "48": "1440,900,1424,805"
+  }
+}

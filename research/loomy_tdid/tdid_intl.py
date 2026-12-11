@@ -1,5 +1,7 @@
 """Known browser-side inputs used by the observed locale fingerprint."""
 
+import json
+
 try:
     from .tdid_codec import murmur3_js_low_bytes, safe_stringify_subset
 except ImportError:
@@ -41,6 +43,40 @@ def observed_intl_list_hash(items: list[str]) -> str:
         return ''
     ordered = sorted(items, key=lambda item: item.encode('utf-16be', errors='surrogatepass'))
     return murmur3_js_low_bytes('|'.join(ordered))
+
+
+def intl_timezone_expression() -> str:
+    """Collect the parts of device field 4013, which describes the local zone."""
+    return ("(()=>{const d=new Date(),o=new Intl.DateTimeFormat().resolvedOptions();"
+            "const part=(type)=>{try{const p=new Intl.DateTimeFormat(o.locale,{timeZoneName:type})"
+            ".formatToParts(d).find(x=>x.type==='timeZoneName');return p?p.value:''}catch{return ''}};"
+            "const fixed=new Date(Date.UTC(2020,0,1,5));"
+            "let hour='';try{hour=new Intl.DateTimeFormat(o.locale,{hour:'numeric'}).format(fixed)}catch{}"
+            "const zero=(()=>{try{return String(new Intl.NumberFormat(o.locale,{useGrouping:false}).format(0))}"
+            "catch{return '0'}})();"
+            "return {offset:d.getTimezoneOffset(),long:part('long'),timezone:o.timeZone,"
+            "locale:o.locale,calendar:o.calendar,numbering_zero:zero,hour:hour}})()")
+
+
+def observed_timezone_field(environment: dict) -> str:
+    """Assemble device field 4013 from the collected zone parts.
+
+    Key 9 formats a fixed UTC 05:00 instant, so it is that constant's local hour
+    rather than the current time; in UTC+8 it is always ``13时``.
+    """
+    keys = {'offset', 'long', 'timezone', 'locale', 'calendar', 'numbering_zero', 'hour'}
+    if not isinstance(environment, dict) or set(environment) != keys:
+        raise ValueError('invalid timezone environment')
+    if type(environment['offset']) is not int:
+        raise ValueError('invalid timezone offset')
+    for key in keys - {'offset'}:
+        if not isinstance(environment[key], str):
+            raise ValueError('timezone parts must be strings')
+    field = {'0': environment['offset'], '1': environment['offset'], '2': '', '3': '',
+             '4': environment['long'], '5': environment['timezone'], '6': environment['locale'],
+             '7': environment['calendar'], '8': environment['numbering_zero'],
+             '9': environment['hour']}
+    return json.dumps(field, ensure_ascii=False, separators=(',', ':'))
 
 
 def observed_intl_field(environment: dict) -> str:

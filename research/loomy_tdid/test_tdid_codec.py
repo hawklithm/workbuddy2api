@@ -942,8 +942,14 @@ def test_device_collection_uses_local_browser():
         pytest.skip('Chrome unavailable for local device collection')
     fixture = json.loads((FIXTURES / 'canvas-drawing-synthetic.json').read_text(encoding='utf-8'))
     fields = collect_device_fields(browser, fixture['draw'])
-    baseline = {'3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '21', '22', '23',
-                '32', '34', '43', '50', '52', '53', '54', '55', '56', '57', '58', '60', '68', '77', '83', '91', '4001', '4007', '4008', '4014', '4018', '4019', '4020', '4021', '4025'}
+    # Field 9 is deliberately absent: the SDK computes font detection but never
+    # writes it into deviceObj, so producing it by default would be wrong.
+    baseline = {'2', '3', '4', '5', '6', '7', '8', '10', '11', '12', '13', '14', '15', '21', '22',
+                '23', '24', '25', '26', '27', '31', '32', '33', '34', '35', '41', '42', '43', '45', '46',
+                '49', '50', '51', '52', '53', '54', '55', '56', '57', '58', '60', '61', '67', '68', '71',
+                '72', '75', '77', '78', '80', '81', '82', '83', '84', '85', '86', '87', '89', '90', '91',
+                '96', '97', '99', '4001', '4005', '4006', '4007', '4008', '4009', '4011', '4014', '4016',
+                '4013', '4017', '4018', '4019', '4020', '4021', '4025', '4026', '4027', '4028', '4030'}
     assert set(fields) - baseline in (set(), {'70'}, {'16', '17', '18', '19', '20'},
                                       {'16', '17', '18', '19', '20', '70'})
     assert baseline <= set(fields)
@@ -1348,6 +1354,90 @@ def test_webgl_extensions_collection_failure_and_empty():
       return JSON.stringify({missing,failed});})()"""
     result = json.loads(run_browser_expression(browser, expression))
     assert result == {'missing': {'one': [], 'two': []}, 'failed': None}
+
+
+def test_uuid_seed_field_is_supplied_and_validated():
+    """Field 1 is the stored seed: emitted only when supplied, and validated."""
+    from tdid_codec import generate_observed_uuid, load_or_create_observed_uuid
+    from tdid_device import device_fields_from_environment
+
+    environment = {'user_agent': 'synthetic', 'platform': 'synthetic', 'language': 'x-test',
+                   'webdriver': False, 'cookies': True, 'pdf': True, 'touch': 0, 'cores': 2, 'memory': 4,
+                   'width': 800, 'height': 600, 'available_width': 800, 'available_height': 600,
+                   'color_depth': 24, 'timezone': 0, 'effective_type': None, 'do_not_track': None,
+                   'languages': [], 'plugins': [], 'vendor': '', 'renderer': '', 'canvas': '',
+                   'emoji_canvas': '', 'webgl': None, 'math': {}, 'ua_high': None,
+                   'media': {'audio': '', 'video': ''},
+                   'layout': [{'rects': {}, 'first': [0] * 8} for _ in range(3)], 'fonts': '',
+                   'audio256': [0] * 256}
+    seed = '0123456789abcdef0123456789abcdef'
+    assert device_fields_from_environment(environment).get('1') is None
+    assert device_fields_from_environment(environment, uuid_seed=seed)['1'] == seed
+    for bad in ('', 'XYZ', seed.upper(), seed[:-1]):
+        with pytest.raises(ValueError):
+            device_fields_from_environment(environment, uuid_seed=bad)
+
+    # The generator and the storage path agree on the same seed.
+    storage = {}
+    created = load_or_create_observed_uuid(storage, '109171', lambda: 0.5)
+    assert created == generate_observed_uuid(lambda: 0.5)
+    assert load_or_create_observed_uuid(storage, '109171', lambda: 0.1) == created
+
+
+def test_console_methods_match_observed_field97():
+    """Field 97 is the browser's own console method list, in insertion order."""
+    from tdid_canvas import run_browser_expression
+    from tdid_device import console_methods_expression
+
+    browser = Path(r'C:\Program Files\Google\Chrome\Application\chrome.exe')
+    if not browser.is_file():
+        pytest.skip('Chrome unavailable for console method test')
+    actual = run_browser_expression(browser, console_methods_expression(), timeout=25)
+    expected = ('debug,error,info,log,warn,dir,dirxml,table,trace,group,groupCollapsed,groupEnd,'
+                'clear,count,countReset,assert,profile,profileEnd,time,timeLog,timeEnd,timeStamp,'
+                'context,createTask,memory')
+    assert actual == expected
+    assert run_browser_expression(browser, 'Object.keys(console).length', timeout=25) == '25'
+
+
+def test_hook_probe_matches_observed_field96_parts():
+    """Field 96's src and prop are environment-independent; only stk has the origin."""
+    from tdid_canvas import run_browser_expression
+    from tdid_device import observed_hook_field
+    from tdid_hooks import hook_probe_expression
+
+    browser = Path(r'C:\Program Files\Google\Chrome\Application\chrome.exe')
+    if not browser.is_file():
+        pytest.skip('Chrome unavailable for hook probe test')
+    actual = json.loads(run_browser_expression(browser, 'JSON.stringify((' + hook_probe_expression() + '))', timeout=25))
+    assert actual['src'] == 'function getImageData() { [native code] }'
+    assert actual['prop'] == 'TypeError: Object.prototype.__defineGetter__: Expecting function'
+    assert actual['stk'].startswith(actual['prop'] + ',')
+    assert '\n' not in actual['stk'] and ' at getImageData.__defineGetter__ (<anonymous>)' in actual['stk']
+    assert list(json.loads(observed_hook_field(actual))) == ['src', 'stk', 'prop']
+    with pytest.raises(ValueError):
+        observed_hook_field({'src': actual['src'], 'prop': actual['prop']})
+    with pytest.raises(ValueError):
+        observed_hook_field({**actual, 'stk': ''})
+
+
+def test_vendor_prefix_and_pixel_ratio_match_observed_fields():
+    """Fields 46/61 track window.chrome; field 49 is the device pixel ratio."""
+    from tdid_canvas import run_browser_expression
+    from tdid_device import pixel_ratio_expression, vendor_prefix_expression
+
+    browser = Path(r'C:\Program Files\Google\Chrome\Application\chrome.exe')
+    if not browser.is_file():
+        pytest.skip('Chrome unavailable for vendor prefix test')
+    prefix = json.loads(run_browser_expression(browser, 'JSON.stringify((' + vendor_prefix_expression() + '))', timeout=25))
+    assert prefix['prefix'] == 'webkit-chrome-'
+    assert prefix['chrome_present'] == 'true'
+    # A falsy window.chrome empties the prefix but leaves presence true.
+    falsy = json.loads(run_browser_expression(
+        browser, "JSON.stringify((()=>{window.chrome=0;return (" + vendor_prefix_expression() + ")})())", timeout=25))
+    assert falsy['prefix'] == 'webkit--' and falsy['chrome_present'] == 'true'
+    ratio = run_browser_expression(browser, pixel_ratio_expression(), timeout=25)
+    assert ratio == run_browser_expression(browser, 'String(window.devicePixelRatio)', timeout=25)
 
 
 def test_browser_vendor_flags_synthetic_original_vectors():

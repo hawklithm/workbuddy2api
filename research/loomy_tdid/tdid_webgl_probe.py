@@ -56,7 +56,11 @@ _BAD_FRAGMENT = 'precision mediump float; void main(){ gl_FragColor = vec4(no_su
 
 
 def webgl_render_environment_expression() -> str:
-    """Replay the observed WebGL draws and return pixels in memory for comparison."""
+    """Replay the observed WebGL draws and return pixels in memory for comparison.
+
+    Returns null when the context, a shader compile or a program link fails; the
+    SDK omits field 4030 in those cases instead of failing the whole collection.
+    """
     spec = json.dumps({'vertex': _VERTEX, 'fragments': _FRAGMENTS, 'bad': _BAD_FRAGMENT}, ensure_ascii=True)
     return ("(()=>{const spec=" + spec + ";const canvas=document.createElement('canvas');canvas.width=8;canvas.height=8;"
             "const gl=canvas.getContext('webgl');if(!gl)return null;const compile=(type,src)=>{"
@@ -81,4 +85,5 @@ def webgl_render_environment_expression() -> str:
             "frames.push(Array.from(pixels));if(tex)gl.deleteTexture(tex);gl.deleteProgram(p);gl.deleteShader(fs)}"
             "const bad=gl.createShader(gl.FRAGMENT_SHADER);gl.shaderSource(bad,spec.bad);gl.compileShader(bad);"
             "const badCompile=Number(!gl.getShaderParameter(bad,gl.COMPILE_STATUS)&&!!gl.getShaderInfoLog(bad));"
-            "return {precision,frames,badCompile}}finally{gl.getExtension('WEBGL_lose_context')?.loseContext()}})()")
+            "return {precision,frames,badCompile}}catch{return null}"
+            "finally{gl.getExtension('WEBGL_lose_context')?.loseContext()}})()")

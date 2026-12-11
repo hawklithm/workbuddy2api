@@ -74,16 +74,50 @@ def observed_v2_http_error(response: SyntheticHttpResponse) -> tuple[int, str]:
     return -100000 - abs(code), 'server error'
 
 
+def observed_v2_repeat_result(first: dict, elapsed_seconds: float, *, force: bool,
+                              cooldown_seconds: float | None) -> dict | None:
+    """Model the one verified V2 repeat branch after a failed first call.
+
+    The SDK does not send a second registration request in the observed runs.
+    Within the cooldown window both force=true and force=false return 100202
+    "retry later"; afterwards the cached failure result is returned. The
+    cooldown boundary was only bracketed between 1s and 61s, so callers must
+    supply it explicitly instead of relying on an invented default.
+    """
+    if not isinstance(first, dict) or type(first.get('ret')) is not int:
+        raise ValueError('invalid first V2 result')
+    if type(elapsed_seconds) not in (int, float) or elapsed_seconds < 0:
+        raise ValueError('elapsed_seconds must be nonnegative')
+    if type(force) is not bool:
+        raise ValueError('force must be a bool')
+    if cooldown_seconds is not None and (
+            type(cooldown_seconds) not in (int, float) or cooldown_seconds < 0):
+        raise ValueError('cooldown_seconds must be nonnegative or None')
+    if first['ret'] == 0:
+        return None  # success caching was not characterized; leave to caller
+    if cooldown_seconds is None:
+        return dict(first)
+    if elapsed_seconds < cooldown_seconds:
+        return {**first, 'ret': 100202, 'err': 'retry later'}
+    return dict(first)
+
+
 class ObservedSdk:
-    def __init__(self, *, seq_factory: Callable[[], str], transport):
+    def __init__(self, *, seq_factory: Callable[[], str], transport,
+                 clock: Callable[[], float] | None = None,
+                 retry_cooldown_seconds: float | None = None):
         self.seq_factory = seq_factory
         self.transport = transport
+        self.clock = clock
+        self.retry_cooldown_seconds = retry_cooldown_seconds
         self._initializing = False
         self._ready = False
         self._ready_event = asyncio.Event()
         self._tasks = []
         self._request = None
         self.channel = None
+        self._v2_result = None
+        self._v2_completed_at = None
 
     @staticmethod
     def get_sdk_ver():
@@ -143,8 +177,16 @@ class ObservedSdk:
                 result['isDowngrade'] = False
         return result
 
+    def _remember_v2(self, result: dict) -> None:
+        if self._v2_result is None:
+            self._v2_result = dict(result)
+            self._v2_completed_at = self.clock() if self.clock else 0.0
+
     def _get(self, kind, callback=None, force=False):
-        if force is not False:
+        # A repeat call during the observed cooldown is answered from cache for
+        # both force=true and force=false; only a fresh forced request is
+        # uncharacterized.
+        if force is not False and not (kind == 'v2' and self._v2_result is not None):
             raise IncompleteProtocolError('force-refresh behavior not yet characterized')
         if not callable(callback):
             return None
@@ -155,14 +197,27 @@ class ObservedSdk:
             if not self._ready:
                 callback(self._error_result(kind, -1017, 'SDK not ready', self._seq()))
                 return
+            if kind == 'v2' and self._v2_result is not None:
+                elapsed = self.clock() - self._v2_completed_at if self.clock else 0.0
+                repeat = observed_v2_repeat_result(
+                    self._v2_result, elapsed, force=force,
+                    cooldown_seconds=self.retry_cooldown_seconds)
+                if repeat is not None:
+                    callback({**repeat, 'seq': self._seq()})
+                    return
             response = await self._request
             if isinstance(response, TimeoutError):
                 if kind == 'v3':
                     raise IncompleteProtocolError('V3 local downgrade token not yet characterized')
-                callback(self._error_result(kind, -1012, 'request timeout', self._seq()))
+                result = self._error_result(kind, -1012, 'request timeout', self._seq())
+                if kind == 'v2':
+                    self._remember_v2(result)
+                callback(result)
                 return
             if kind == 'v2' and isinstance(response, SyntheticV2Internal):
-                callback(observed_v2_callback_subset(response.value, self._seq()))
+                result = observed_v2_callback_subset(response.value, self._seq())
+                self._remember_v2(result)
+                callback(result)
                 return
             if kind == 'v2' and isinstance(response, SyntheticHttpResponse):
                 payload = response.payload
@@ -170,10 +225,14 @@ class ObservedSdk:
                         and isinstance(payload.get('data'), dict)) else None
                 if (response.status == 200 and isinstance(body, dict)
                         and type(body.get('ret')) is int and body['ret'] == 0):
-                    callback(observed_empty_v2_success(response, self._seq()))
+                    result = observed_empty_v2_success(response, self._seq())
+                    self._remember_v2(result)
+                    callback(result)
                     return
                 ret, err = observed_v2_http_error(response)
-                callback(self._error_result(kind, ret, err, self._seq()))
+                result = self._error_result(kind, ret, err, self._seq())
+                self._remember_v2(result)
+                callback(result)
                 return
             raise IncompleteProtocolError('successful response parsing is not yet characterized')
 

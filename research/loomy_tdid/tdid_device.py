@@ -7,13 +7,17 @@ from pathlib import Path
 from tdid_canvas import canvas_expression, run_browser_expression
 from tdid_audio import observed_audio256_fingerprint, offline_audio_256_expression
 from tdid_dom import layout_fingerprint, layout_measurement_expression
+from tdid_dom4030 import dom4030_measurement_expression, observed_4030_field, observed_dom4030_result
 from tdid_fonts import font_detection_expression
-from tdid_intl import intl_environment_expression, observed_intl_field
+from tdid_intl import intl_environment_expression, intl_timezone_expression, observed_intl_field, observed_timezone_field
 from tdid_speech import speech_environment_expression, observed_speech_field
 from tdid_heap import heap_environment_expression, observed_heap_field
 from tdid_error_fingerprint import error_fingerprint_expression, observed_error_fingerprint_field
 from tdid_environment_checks import iframe_environment_expression, observed_environment_checks_field
 from tdid_webgl_extensions import webgl_extensions_expression, observed_webgl_extensions_field
+from tdid_webgl_probe import webgl_render_environment_expression, observed_webgl_pixel_counts
+from tdid_hooks import hook_probe_expression, observed_hook_field
+from tdid_constants import define_property_expression, observed_constant_fields
 from tdid_codec import (browser_feature_subset, browser_flag_subset, canvas_fingerprint, graphics_feature_subset,
                         hardware_feature_subset, plugins_feature_subset, privacy_language_feature_subset,
                         safe_stringify_subset, screen_feature_subset, timezone_network_feature_subset)
@@ -78,6 +82,28 @@ def browser_vendor_flags_expression() -> str:
             "Number(!!window.safari)].join(',')}catch{return null}})()")
 
 
+def console_methods_expression() -> str:
+    """Read the console method names observed in device field 97."""
+    return "(()=>{try{return Object.keys(console).join(',')}catch{return null}})()"
+
+
+def vendor_prefix_expression() -> str:
+    """Read the vendor prefix and chrome flag observed in device fields 46 and 61.
+
+    Field 46 is ``webkit-`` + ``chrome`` only when ``window.chrome`` is truthy
+    + ``-``. Field 61 tests presence instead: a falsy ``window.chrome`` such as
+    ``0`` empties 46 but still leaves 61 as ``true``.
+    """
+    return ("(()=>{try{return {prefix:'webkit-'+(window.chrome?'chrome':'')+'-',"
+            "chrome_present:String('chrome' in window)}"
+            "}catch{return null}})()")
+
+
+def pixel_ratio_expression() -> str:
+    """Read the device pixel ratio observed in device field 49."""
+    return "(()=>{try{return String(window.devicePixelRatio)}catch{return null}})()"
+
+
 def media_capabilities_expression() -> str:
     """Probe the audio/video MIME lists observed in this SDK version."""
     fixture = Path(__file__).resolve().parent / 'fixtures' / 'media-synthetic.json'
@@ -92,6 +118,24 @@ def media_capabilities_expression() -> str:
             "for(const q of qs){const isAudio=q.element==='AUDIO',el=isAudio?a:v;"
             "if(el.canPlayType(q.mime))out[isAudio?'audio':'video'].push(q.mime)}"
             "return {audio:out.audio.join(','),video:out.video.join(',')}})()")
+
+
+def observed_4030(environment: dict) -> str:
+    """Assemble field 4030 from the collected WebGL render and DOM layout parts.
+
+    Callers normally need no state; keys 0, 1, 2 default to the only values the
+    SDK was ever observed to emit. An environment may override them explicitly.
+    """
+    webgl = environment.get('webgl_render')
+    if (not isinstance(webgl, dict) or not {'precision', 'frames'} <= set(webgl)
+            or not set(webgl) <= {'precision', 'frames', 'badCompile'}):
+        raise ValueError('invalid WebGL render environment')
+    if type(webgl['precision']) is not int:
+        raise ValueError('invalid WebGL precision')
+    counts = observed_webgl_pixel_counts(webgl['frames'])
+    dom = observed_dom4030_result(environment['dom4030'])
+    return observed_4030_field(webgl={**counts, '5': int(webgl['precision'] > 0)},
+                               dom=dom, state=environment.get('field_4030_state'))
 
 
 def browser_environment_expression(draw: dict) -> str:
@@ -120,13 +164,21 @@ def browser_environment_expression(draw: dict) -> str:
             ",emoji_canvas:" + emoji_canvas +
             ",webgl:" + webgl_details_expression() + ",math:" + math_fingerprint_expression() +
             ",ua_high:ua,intl:" + intl_environment_expression() + ",speech:" + speech_environment_expression() +
+            ",timezone_field:" + intl_timezone_expression() +
             ",shadow:" + shadow_fingerprint_expression() +
             ",canvas_function:" + canvas_function_expression() +
             ",vendor_flags:" + browser_vendor_flags_expression() +
+            ",console_methods:" + console_methods_expression() +
+            ",vendor_prefix:" + vendor_prefix_expression() +
+            ",pixel_ratio:" + pixel_ratio_expression() +
+            ",define_property:" + define_property_expression() +
+            ",hook_probe:" + hook_probe_expression() +
             ",iframe_environment:" + iframe_environment_expression() +
             ",error_fingerprint:" + error_fingerprint_expression() +
             ",heap:" + heap_environment_expression() +
             ",webgl_extensions:" + webgl_extensions_expression() +
+            ",webgl_render:" + webgl_render_environment_expression() +
+            ",dom4030:" + dom4030_measurement_expression() +
             ",media:" + media_capabilities_expression() + ",layout:" + layout +
             ",fonts:" + font_detection_expression() + ",audio256:await (" + offline_audio_256_expression() + ")}})()")
 
@@ -189,12 +241,31 @@ def observed_ua_parenthesized(user_agent: str) -> str:
 
 def device_fields_from_environment(environment: dict, *, page_url: str | None = None,
                                    page_charset: str | None = None,
-                                   page_dimensions: dict | None = None) -> dict[str, str]:
+                                   page_dimensions: dict | None = None,
+                                   uuid_seed: str | None = None) -> dict[str, str]:
     """Convert only known fields; unavailable inputs fail instead of being invented."""
     e = environment
-    result = {}
+    # Fields whose value never varied across the tested environments; see
+    # tdid_constants for the evidence and the override path. Two of them are
+    # emitted only when the page still has the APIs the SDK's hooks need.
+    hooks_available = e.get('define_property')
+    if hooks_available is not None:
+        if (not isinstance(hooks_available, dict)
+                or set(hooks_available) != {'define_property', 'define_getter'}
+                or not all(type(hooks_available[k]) is bool for k in hooks_available)):
+            raise ValueError('invalid define-property environment')
+    result = observed_constant_fields(
+        e.get('constant_overrides'),
+        define_property=hooks_available is None or hooks_available['define_property'],
+        define_getter=hooks_available is None or hooks_available['define_getter'])
     result.update(browser_feature_subset(e['user_agent'], e['platform'], e['language']))
     result['4001'] = observed_ua_parenthesized(e['user_agent'])
+    # Field 1 is the persistent 32-hex seed the SDK reads from same-origin
+    # storage or creates on first use; the caller supplies it.
+    if uuid_seed is not None:
+        if not isinstance(uuid_seed, str) or not re.fullmatch(r'[0-9a-f]{32}', uuid_seed):
+            raise ValueError('uuid seed must be 32 lowercase hex characters')
+        result['1'] = uuid_seed
     browser_identity = observed_browser_identity(e['user_agent'])
     result.update(browser_identity)
     result.update(browser_flag_subset(e['webdriver'], e['cookies'], e['pdf']))
@@ -214,12 +285,16 @@ def device_fields_from_environment(environment: dict, *, page_url: str | None = 
     if e.get('mime_descriptions') is not None:
         result['23'] = observed_mime_descriptions(e['mime_descriptions'])
     result.update(graphics_feature_subset(e['canvas'], e['vendor'], e['renderer']))
+    # Field 33 is the canvas data URL as a JSON string literal, not the raw URL.
+    result['33'] = json.dumps(e['canvas'], ensure_ascii=False)
     result['58'] = canvas_fingerprint(e['emoji_canvas'])
     result['77'] = result['7']
     result['15'] = '' if e['webgl'] is None else safe_stringify_subset(e['webgl'])
     result['68'] = safe_stringify_subset(e['math'])
     if e.get('intl') is not None:
         result['4020'] = observed_intl_field(e['intl'])
+    if e.get('timezone_field') is not None:
+        result['4013'] = observed_timezone_field(e['timezone_field'])
     if e.get('heap') is not None:
         result['4019'] = observed_heap_field(e['heap'])
     if e.get('webgl_extensions') is not None:
@@ -228,8 +303,31 @@ def device_fields_from_environment(environment: dict, *, page_url: str | None = 
         if not isinstance(e['vendor_flags'], str) or not re.fullmatch(r'[01](?:,[01]){4}', e['vendor_flags']):
             raise ValueError('invalid browser vendor flags')
         result['83'] = e['vendor_flags']
+    if e.get('console_methods') is not None:
+        if not isinstance(e['console_methods'], str) or not e['console_methods']:
+            raise ValueError('invalid console method list')
+        result['97'] = e['console_methods']
+    if e.get('hook_probe') is not None:
+        result['96'] = observed_hook_field(e['hook_probe'])
+    if e.get('vendor_prefix') is not None:
+        prefix = e['vendor_prefix']
+        if (not isinstance(prefix, dict) or set(prefix) != {'prefix', 'chrome_present'}
+                or not all(isinstance(prefix[k], str) for k in prefix)):
+            raise ValueError('invalid vendor prefix environment')
+        if not re.fullmatch(r'webkit-(?:chrome)?-', prefix['prefix']) or prefix['chrome_present'] not in ('true', 'false'):
+            raise ValueError('invalid vendor prefix values')
+        result['46'] = prefix['prefix']
+        result['61'] = prefix['chrome_present']
+    if e.get('pixel_ratio') is not None:
+        ratio = e['pixel_ratio']
+        if not isinstance(ratio, str) or not re.fullmatch(r'\d+(?:\.\d+)?', ratio):
+            raise ValueError('invalid device pixel ratio')
+        result['49'] = ratio
     if e.get('iframe_environment') is not None:
         result['4025'] = observed_environment_checks_field(e['iframe_environment'])
+    if e.get('webgl_render') is not None and e.get('dom4030') is not None:
+        # The SDK omits 4030 entirely when it cannot render or compile.
+        result['4030'] = observed_4030(e)
     if e.get('error_fingerprint') is not None:
         result['4018'] = observed_error_fingerprint_field(e['error_fingerprint'])
     if 'shadow' in e:
@@ -246,9 +344,13 @@ def device_fields_from_environment(environment: dict, *, page_url: str | None = 
         result['70'] = safe_stringify_subset(e['ua_high'])
     result.update({'11': e['media']['audio'], '12': e['media']['video']})
     result['57'] = layout_fingerprint(e['layout'])
-    if not isinstance(e['fonts'], str):
-        raise ValueError('font detection result must be a string')
-    result['9'] = e['fonts']
+    # The SDK does not emit field 9 in this build: font detection is computed
+    # but never written to deviceObj. It is exposed only when the caller opts
+    # in, so the default output matches the SDK exactly.
+    if e.get('emit_fonts'):
+        if not isinstance(e['fonts'], str):
+            raise ValueError('font detection result must be a string')
+        result['9'] = e['fonts']
     result['4008'] = observed_audio256_fingerprint(e['audio256'])
     if page_url is not None:
         if not isinstance(page_url, str):
@@ -265,7 +367,9 @@ def device_fields_from_environment(environment: dict, *, page_url: str | None = 
 
 def collect_device_fields(browser: Path, draw: dict, *, timeout: int = 35,
                           page_url: str | None = None, page_charset: str | None = None,
-                          page_dimensions: dict | None = None) -> dict[str, str]:
+                          page_dimensions: dict | None = None,
+                          field_4030_state: dict | None = None,
+                          uuid_seed: str | None = None) -> dict[str, str]:
     """Collect locally; page values must describe the host, not the temporary probe."""
     if page_url is not None and not isinstance(page_url, str):
         raise ValueError('page URL must be a string')
@@ -273,6 +377,9 @@ def collect_device_fields(browser: Path, draw: dict, *, timeout: int = 35,
         raise ValueError('page charset must be a string')
     if page_dimensions is not None:
         observed_page_dimensions(page_dimensions)
+    if uuid_seed is not None and (not isinstance(uuid_seed, str)
+                                  or not re.fullmatch(r'[0-9a-f]{32}', uuid_seed)):
+        raise ValueError('uuid seed must be 32 lowercase hex characters')
     expression = browser_environment_expression(draw)
     text = run_browser_expression(browser, '(async()=>JSON.stringify(await (' + expression + ')))()',
                                   timeout=timeout, virtual_time_ms=70000)
@@ -280,7 +387,9 @@ def collect_device_fields(browser: Path, draw: dict, *, timeout: int = 35,
         environment = json.loads(text)
         if not isinstance(environment, dict):
             raise ValueError('not an object')
+        if field_4030_state is not None:
+            environment['field_4030_state'] = field_4030_state
         return device_fields_from_environment(environment, page_url=page_url, page_charset=page_charset,
-                                              page_dimensions=page_dimensions)
+                                              page_dimensions=page_dimensions, uuid_seed=uuid_seed)
     except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
         raise RuntimeError('browser device collection returned incomplete data') from exc
