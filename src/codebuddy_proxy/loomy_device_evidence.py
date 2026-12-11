@@ -37,6 +37,15 @@ class LoomyDeviceEvidence:
         self.retry_at = {}
         self.last_used = {}
         self.closed = False
+        self._sandbox = None
+
+    @property
+    def sandbox(self):
+        """Lazily bound: construction must not require a writable store."""
+        if self._sandbox is None:
+            from codebuddy_proxy.loomy_sandbox_identity import SandboxIdentity
+            self._sandbox = SandboxIdentity(self.accounts.root)
+        return self._sandbox
 
     def _log(self, account_id, stage, outcome, *, error=None, status=None, code=None):
         if not getattr(self.accounts, 'logger', None):
@@ -236,7 +245,15 @@ class LoomyDeviceEvidence:
         try:
             job = await self.start(account_id, silent=True)
             active_job = self.jobs.get(account_id)
-            await asyncio.wait_for(browser.open(job['open_url']), 15)
+            # Use the account's bound sandbox identity so the same account keeps
+            # one device; falls back to the host browser when no build is set.
+            sandbox = None
+            try:
+                sandbox = self.sandbox.bind(account_id)
+            except (ValueError, AttributeError, OSError) as exc:
+                self._log(account_id, 'sandbox_identity', 'failed', error=exc)
+            await asyncio.wait_for(browser.open(job['open_url'], sandbox=sandbox), 15)
+            self._log(account_id, 'silent_refresh', 'sandboxed' if browser.sandboxed else 'host_browser')
             deadline = time.monotonic() + 30
             while time.monotonic() < deadline:
                 result = await self.poll(account_id)

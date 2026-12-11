@@ -348,6 +348,13 @@ class LoomyAccounts:
     async def delete(self, account_id):
         await self.device_evidence.cancel(account_id)
         self.device_evidence.cache.pop(account_id, None)
+        try:
+            self.device_evidence.sandbox.forget(account_id)
+        except (ValueError, AttributeError, OSError) as exc:
+            # A leftover binding is harmless; never block account deletion.
+            if self.logger:
+                self.logger('loomy_sandbox_identity', stage='cleanup', outcome='failed',
+                            error_type=type(exc).__name__)
         async with self.lock:
             accounts = self._load()
             remaining = [a for a in accounts if a['id'] != account_id]

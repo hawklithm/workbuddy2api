@@ -60,6 +60,9 @@ build/
 !docs/browser-fingerprint-virtualization-product.md
 !docs/tdid-real-sdk-sandbox-verification.md
 !docs/tdid-collection-layers-verification.md
+!docs/loomy-sandbox-integration.md
+# Local scratch database created by a stray tool run
+/workouts2.db
 !research/loomy_tdid/*.md
 !research/loomy_tdid/fixtures/
 

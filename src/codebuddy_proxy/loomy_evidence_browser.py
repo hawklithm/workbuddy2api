@@ -11,6 +11,7 @@ import time
 from urllib.parse import urlsplit
 
 from codebuddy_proxy.dumate_browser_login import _browser_executable
+from codebuddy_proxy import loomy_sandbox_browser as sandbox_browser
 
 _ALLOWED = {'loomy.xunfei.cn', 'browsertdidticket.m.qq.com', 'gatherer.m.qq.com'}
 
@@ -32,6 +33,7 @@ class EvidenceBrowser:
         self.process = self.socket = self.reader = self.directory = None
         self.pending = {}
         self.sequence = 0
+        self.sandboxed = False
 
     async def command(self, method, params=None, session=None):
         self.sequence += 1
@@ -71,10 +73,16 @@ class EvidenceBrowser:
                 if not future.done():
                     future.set_exception(RuntimeError('设备采集浏览器已关闭'))
 
-    async def open(self, url):
+    async def open(self, url, *, sandbox=None):
+        """Open the consent page; ``sandbox`` is an optional (seed, platform) pair.
+
+        Without a sandbox identity the host browser is used, which exposes the
+        real device. Callers that must not leak pass the account's bound identity.
+        """
         if not _allowed(url, 'Document'):
             raise ValueError('设备采集地址无效')
-        executable = _browser_executable()
+        sandbox_bin = sandbox_browser.sandbox_path() if sandbox else None
+        executable = str(sandbox_bin) if sandbox_bin else _browser_executable()
         if not executable:
             raise RuntimeError('未找到可用的 Chromium 浏览器')
         import websockets
@@ -84,9 +92,15 @@ class EvidenceBrowser:
             raise RuntimeError('设备采集临时目录无效')
         self.directory = directory
         flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
-        self.process = subprocess.Popen([executable, '--headless=new', '--remote-debugging-address=127.0.0.1',
-            '--remote-debugging-port=0', f'--user-data-dir={directory}', '--no-first-run', '--no-default-browser-check',
-            '--deny-permission-prompts', '--disable-background-networking', '--disable-sync', '--mute-audio', 'about:blank'],
+        if sandbox_bin:
+            seed, platform = sandbox
+            command = sandbox_browser.launch_args(sandbox_bin, seed, platform, directory, headless=True)
+        else:
+            command = [executable, '--headless=new', '--remote-debugging-address=127.0.0.1',
+                '--remote-debugging-port=0', f'--user-data-dir={directory}', '--no-first-run', '--no-default-browser-check',
+                '--deny-permission-prompts', '--disable-background-networking', '--disable-sync', '--mute-audio']
+        self.sandboxed = bool(sandbox_bin)
+        self.process = subprocess.Popen([*command, 'about:blank'],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
         port_file = directory / 'DevToolsActivePort'
         deadline = time.monotonic() + 10

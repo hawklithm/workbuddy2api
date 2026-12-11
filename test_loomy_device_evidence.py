@@ -171,7 +171,8 @@ def test_silent_refresh_reuses_account_consent_and_singleflight(monkeypatch):
     from codebuddy_proxy import loomy_evidence_browser
     accounts=Accounts(); evidence=LoomyDeviceEvidence(accounts); rid='r'*43; calls=[]
     class Browser:
-        async def open(self,url): calls.append('browser_open')
+        sandboxed = False
+        async def open(self,url,*,sandbox=None): calls.append(('browser_open',sandbox))
         async def close(self): calls.append('browser_close')
     monkeypatch.setattr(loomy_evidence_browser,'EvidenceBrowser',Browser)
     async def workspace(client,path,body=None,*,token=None):
