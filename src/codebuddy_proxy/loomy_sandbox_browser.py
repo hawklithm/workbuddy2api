@@ -57,21 +57,27 @@ def launch_args(executable: Path, seed: int, platform: str, profile: Path, headl
     return args
 
 
-def emulation_for(seed: int, platform: str) -> list[tuple[str, dict]]:
+def emulation_for(seed: int, platform: str, *, headed: bool = False) -> list[tuple[str, dict]]:
     """CDP calls that fill the gaps fingerprint-chromium leaves.
 
     The build spoofs canvas, GPU and CPU but not screen size, DPR, timezone or
     locale. These derive from the same seed, so they stay consistent with the
     identity the build already presents.
+
+    A headed window must keep its real size: overriding metrics there would make
+    the window and the reported screen disagree, and the person solving the
+    challenge would see a mis-sized page.
     """
     from codebuddy_proxy.loomy_sandbox_identity import derive_screen, locale_for, timezone_for
 
     screen = derive_screen(seed, platform)
-    calls = [('Emulation.setDeviceMetricsOverride', {
-        'width': screen['width'], 'height': screen['height'],
-        'deviceScaleFactor': screen['deviceScaleFactor'], 'mobile': False,
-        'screenWidth': screen['screenWidth'], 'screenHeight': screen['screenHeight'],
-    })]
+    calls = []
+    if not headed:
+        calls.append(('Emulation.setDeviceMetricsOverride', {
+            'width': screen['width'], 'height': screen['height'],
+            'deviceScaleFactor': screen['deviceScaleFactor'], 'mobile': False,
+            'screenWidth': screen['screenWidth'], 'screenHeight': screen['screenHeight'],
+        }))
     timezone = timezone_for(platform)
     if timezone:
         calls.append(('Emulation.setTimezoneOverride', {'timezoneId': timezone}))

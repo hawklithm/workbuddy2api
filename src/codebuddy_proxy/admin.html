@@ -870,6 +870,7 @@
           "loomy.invalidPhone": "请输入有效的 11 位手机号。",
           "loomy.sent": "验证码已发送，请查收短信。",
           "loomy.verifyPending": "请打开人机验证链接完成验证，验证通过后将自动发送短信。",
+          "loomy.verifyInSandbox": "已在隔离浏览器窗口中打开人机验证，请在该窗口完成验证；验证通过后将自动发送短信。",
           "loomy.getCodeFirst": "请先获取验证码。",
           "loomy.invalidCode": "请输入短信验证码。",
           "loomy.success": "Loomy 账号关联成功。",
@@ -1351,6 +1352,7 @@
           "loomy.invalidPhone": "Enter a valid 11-digit phone number.",
           "loomy.sent": "Verification code sent. Check your messages.",
           "loomy.verifyPending": "Open the verification link. The code will be sent automatically after verification.",
+          "loomy.verifyInSandbox": "The verification page opened in an isolated browser window. Complete it there; the code will be sent automatically.",
           "loomy.getCodeFirst": "Request a verification code first.",
           "loomy.invalidCode": "Enter your verification code.",
           "loomy.success": "Loomy account linked.",
@@ -3730,7 +3732,7 @@
       const loomyRewardStatus = document.getElementById('loomy-reward-status');
       const loomyRewardClose = document.getElementById('loomy-reward-close');
       let loomyReward = null;
-      let loomyJob = null, loomyTarget = null, loomyGeneration = 0, loomyReturnFocus = null, loomyPollTimer = null, loomySmsReady = false;
+      let loomyJob = null, loomyTarget = null, loomyGeneration = 0, loomyReturnFocus = null, loomyPollTimer = null, loomySmsReady = false, loomySandboxed = false;
       let loomyAccounts = [];
       let loomySettings = {auto_checkin_enabled:false}, loomySettingsBusy = false;
       const loomyCheckins = new Map();
@@ -3938,13 +3940,16 @@
           }
           const job = result.job_id;
           loomyJob = job; loomyVerification.href = result.verification_url;
+          // The sandbox window is already on screen; keep the link only as a fallback.
+          loomySandboxed = Boolean(result.sandboxed);
           async function poll() {
             if (generation !== loomyGeneration || loomyJob !== job) return;
             try {
               const result = await request('/loomy/sms/verify', {method:'POST', write:true, body:{job_id:job}});
               if (generation !== loomyGeneration || loomyJob !== job) return;
               if (result.status === 'pending') {
-                loomyVerification.hidden = false; loomyMessage(t('loomy.verifyPending'));
+                loomyVerification.hidden = false;
+                loomyMessage(loomySandboxed ? t('loomy.verifyInSandbox') : t('loomy.verifyPending'));
                 loomySend.disabled = true; loomySubmit.disabled = true;
                 loomyPollTimer = window.setTimeout(poll, 750); return;
               }

@@ -17,6 +17,7 @@ import httpx
 from buddy_agent_auth.providers.codebuddy.account_store import _atomic_json
 from buddy_agent_auth.providers.codebuddy.login_jobs import AccountManagerError
 from codebuddy_proxy import loomy_protocol as protocol
+from codebuddy_proxy import loomy_sandbox_browser as sandbox_browser
 
 
 class LoomyAccounts:
@@ -217,7 +218,48 @@ class LoomyAccounts:
             job_id = uuid.uuid4().hex
             self.jobs[job_id] = {'phone': phone, 'target': target, 'expires': min(time.time() + 180, challenge['expiresAt'] / 1000), 'client': client, 'challenge': cid, 'claim': claim}
             self._sms_log('challenge_create', 'success', job_id=job_id)
-            return {'job_id': job_id, 'verification_url': url, 'expires_in': max(0, int(self.jobs[job_id]['expires'] - time.time()))}
+            result = {'job_id': job_id, 'verification_url': url,
+                      'expires_in': max(0, int(self.jobs[job_id]['expires'] - time.time()))}
+            # Open the challenge on the account's virtual device so the person can
+            # solve it without exposing the host. Falls back to the link below.
+            if await self._open_verification(job_id, url):
+                result['sandboxed'] = True
+            return result
+
+    async def _open_verification(self, job_id, url):
+        """Show the challenge in a headed sandbox window; False to fall back."""
+        from codebuddy_proxy.loomy_evidence_browser import EvidenceBrowser
+        job = self.jobs.get(job_id)
+        if job is None or not sandbox_browser.available():
+            return False
+        try:
+            identity = self.device_evidence.sandbox.bind(job_id)
+        except (ValueError, AttributeError, OSError) as exc:
+            self._sms_log('sandbox_identity', 'failed', job_id=job_id, error=exc)
+            return False
+        browser = EvidenceBrowser()
+        try:
+            await asyncio.wait_for(
+                browser.open(url, sandbox=identity, headless=False, restrict=False), 20)
+        except Exception as exc:
+            self._sms_log('sandbox_open', 'failed', job_id=job_id, error=exc)
+            try:
+                await browser.close()
+            except Exception:
+                pass
+            return False
+        job['browser'] = browser
+        self._sms_log('sandbox_open', 'shown', job_id=job_id)
+        return True
+
+    async def _close_verification(self, job):
+        browser = job.pop('browser', None) if job else None
+        if browser is None:
+            return
+        try:
+            await browser.close()
+        except Exception as exc:
+            self._sms_log('sandbox_close', 'failed', error=exc)
 
     async def verify_sms(self, job_id):
         async with self.lock:
@@ -241,6 +283,7 @@ class LoomyAccounts:
                     self._sms_log('challenge_status', 'rejected', job_id=job_id)
                     raise AccountManagerError('人机验证未通过，请重新获取验证码', status_code=400)
                 self._sms_log('challenge_status', 'verified', job_id=job_id)
+                await self._close_verification(job)
                 job['send_attempted'] = True
                 result = await protocol.workspace(job['client'], 'auth/sms-code', {'phone': job['phone'], 'challengeId': job['challenge'], **body})
                 msgid = result.get('messageId')
@@ -263,6 +306,7 @@ class LoomyAccounts:
         if job is None:
             return {'ok': True}
         try:
+            await self._close_verification(job)
             if not job.get('send_attempted'):
                 try:
                     await asyncio.wait_for(protocol.workspace(job['client'], f"auth/sms-challenges/{job['challenge']}/cancel", {'claimToken': job['claim']}), 3)
@@ -304,14 +348,17 @@ class LoomyAccounts:
                     self._save([a for a in data if a['id'] != account['id']] + [account])
                     self.model_cache.pop(account['id'], None)
                     self.jobs.pop(job_id, None)
+                    await self._close_verification(job)
                     await client.aclose()
                     self._sms_log('login', 'success', job_id=job_id)
                     return {'account_id': account['id'], 'initialized': False}
             except protocol.LoomyError as exc:
                 self._sms_log('login', 'failed', job_id=job_id, status=exc.status_code, code=exc.code, error=exc)
+                await self._close_verification(job)
                 raise AccountManagerError(str(exc), status_code=exc.status_code) from None
             except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
                 self._sms_log('login', 'failed', job_id=job_id, error=exc)
+                await self._close_verification(job)
                 raise AccountManagerError('登录失败，请检查网络或验证码', status_code=502) from None
 
     async def get(self, account_id):
@@ -624,5 +671,6 @@ class LoomyAccounts:
                 pass
             self.task = None
         for job in self.jobs.values():
+            await self._close_verification(job)
             await job['client'].aclose()
         self.jobs.clear()

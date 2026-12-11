@@ -1,5 +1,7 @@
 import asyncio
 import sys
+import time
+from types import SimpleNamespace
 from pathlib import Path
 
 import pytest
@@ -230,3 +232,107 @@ def test_evidence_browser_applies_emulation_for_sandbox(monkeypatch, tmp_path):
     assert seen['sandboxed'] is True
     assert seen['emulation'] and seen['emulation'][0][0] == 'Emulation.setDeviceMetricsOverride'
     assert seen['script'] and 'availHeight' in seen['script']
+
+
+def test_headed_launch_drops_headless_flag(tmp_path):
+    args = sandbox.launch_args(Path('chrome.exe'), 12345, 'windows', tmp_path, headless=False)
+    assert '--headless=new' not in args
+    assert '--fingerprint=12345' in args
+    assert '--disable-blink-features=AutomationControlled' in args
+
+
+def test_headed_emulation_keeps_real_window_size():
+    """A headed window must not have its metrics overridden."""
+    methods = [m for m, _ in sandbox.emulation_for(488925398, 'windows', headed=True)]
+    assert 'Emulation.setDeviceMetricsOverride' not in methods
+    # Screen script still runs: it only fills available-area fields.
+    script = sandbox.screen_script(488925398, 'windows')
+    assert 'availHeight' in script
+
+
+def test_send_sms_opens_headed_sandbox_and_closes_it(monkeypatch, tmp_path):
+    """The challenge must open in a headed sandbox and close when verified."""
+    from codebuddy_proxy import loomy_accounts as accounts_module
+
+    opened = []
+
+    class Browser:
+        def __init__(self): self.closed = False
+        async def open(self, url, *, sandbox=None, headless=True, restrict=True):
+            opened.append({'url': url, 'sandbox': sandbox, 'headless': headless, 'restrict': restrict})
+        async def close(self): self.closed = True
+
+    monkeypatch.setattr('codebuddy_proxy.loomy_evidence_browser.EvidenceBrowser', Browser)
+    monkeypatch.setenv('LOOMY_SANDBOX_BROWSER', str(tmp_path / 'chrome.exe'))
+    monkeypatch.setenv('LOOMY_SANDBOX_VERSION', '144.0.7559.132')
+    (tmp_path / 'chrome.exe').write_bytes(b'')
+
+    async def workspace(client, path, body=None, *, token=None):
+        if path == 'auth/sms-challenges':
+            return {'challengeId': 'c' * 43, 'claimToken': 'claim',
+                    'verificationUrl': 'https://loomy.xunfei.cn/api/workspace/auth/sms-verification#challengeId=' + 'c' * 43 + '&pageToken=pt',
+                    'expiresAt': (time.time() + 300) * 1000}
+        if path.endswith('/status'):
+            return {'status': 'verified'}
+        if path == 'auth/sms-code':
+            return {'messageId': 'm1'}
+        raise AssertionError(path)
+
+    monkeypatch.setattr(accounts_module.protocol, 'workspace', workspace)
+
+    store = accounts_module.LoomyAccounts(tmp_path)
+    store.device_evidence = SimpleNamespace(
+        sandbox=SimpleNamespace(bind=lambda key: (777, 'windows')),
+        close=lambda: None)
+
+    async def run():
+        result = await store.send_sms('13800138000')
+        assert result.get('sandboxed') is True
+        assert opened and opened[0]['headless'] is False, '验证页未用有头模式打开'
+        assert opened[0]['restrict'] is False, '验证页不应被资源白名单拦截'
+        assert opened[0]['sandbox'] == (777, 'windows'), '未使用账号绑定身份'
+        assert 'sms-verification' in opened[0]['url']
+
+        # 验证通过后应关闭窗口
+        await store.verify_sms(result['job_id'])
+        job = store.jobs[result['job_id']]
+        assert 'browser' not in job, '验证通过后窗口未释放'
+        await store.cancel_sms(result['job_id'])
+
+    asyncio.run(run())
+
+
+def test_send_sms_falls_back_when_sandbox_missing(monkeypatch, tmp_path):
+    from codebuddy_proxy import loomy_accounts as accounts_module
+
+    monkeypatch.delenv('LOOMY_SANDBOX_BROWSER', raising=False)
+    opened = []
+
+    class Browser:
+        async def open(self, *a, **k): opened.append(True)
+        async def close(self): pass
+
+    monkeypatch.setattr('codebuddy_proxy.loomy_evidence_browser.EvidenceBrowser', Browser)
+
+    async def workspace(client, path, body=None, *, token=None):
+        if path == 'auth/sms-challenges':
+            return {'challengeId': 'c' * 43, 'claimToken': 'claim',
+                    'verificationUrl': 'https://loomy.xunfei.cn/api/workspace/auth/sms-verification#challengeId=' + 'c' * 43 + '&pageToken=pt',
+                    'expiresAt': (time.time() + 300) * 1000}
+        if path.endswith('/cancel'):
+            return {}
+        raise AssertionError(path)
+
+    monkeypatch.setattr(accounts_module.protocol, 'workspace', workspace)
+    store = accounts_module.LoomyAccounts(tmp_path)
+    store.device_evidence = SimpleNamespace(sandbox=SimpleNamespace(bind=lambda k: (1, 'windows')), close=lambda: None)
+
+    async def run():
+        result = await store.send_sms('13800138000')
+        assert not result.get('sandboxed'), '沙盒缺失时不应声称已沙盒打开'
+        assert not opened, '沙盒缺失时不应启动浏览器'
+        # 仍然返回链接，前端可以自己打开
+        assert 'sms-verification' in result['verification_url']
+        await store.cancel_sms(result['job_id'])
+
+    asyncio.run(run())

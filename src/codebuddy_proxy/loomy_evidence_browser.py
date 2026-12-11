@@ -77,11 +77,15 @@ class EvidenceBrowser:
                 if not future.done():
                     future.set_exception(RuntimeError('设备采集浏览器已关闭'))
 
-    async def open(self, url, *, sandbox=None):
-        """Open the consent page; ``sandbox`` is an optional (seed, platform) pair.
+    async def open(self, url, *, sandbox=None, headless=True, restrict=True):
+        """Open a Loomy page; ``sandbox`` is an optional (seed, platform) pair.
 
         Without a sandbox identity the host browser is used, which exposes the
         real device. Callers that must not leak pass the account's bound identity.
+
+        ``headless=False`` shows the window so a person can solve a challenge on
+        the virtual device. ``restrict=False`` stops blocking sub-resources,
+        which a verification page needs to load its own scripts.
         """
         if not _allowed(url, 'Document'):
             raise ValueError('设备采集地址无效')
@@ -98,18 +102,19 @@ class EvidenceBrowser:
         flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
         if sandbox_bin:
             seed, platform = sandbox
-            command = sandbox_browser.launch_args(sandbox_bin, seed, platform, directory, headless=True)
+            command = sandbox_browser.launch_args(sandbox_bin, seed, platform, directory, headless=headless)
             # fingerprint-chromium does not spoof screen size or DPR; apply them
             # over CDP so they match the identity the seed already implies.
-            self.emulation = sandbox_browser.emulation_for(seed, platform)
+            self.emulation = sandbox_browser.emulation_for(seed, platform, headed=not headless)
             self.screen_script = sandbox_browser.screen_script(seed, platform)
         else:
-            command = [executable, '--headless=new', '--remote-debugging-address=127.0.0.1',
+            command = [executable, *([] if not headless else ['--headless=new']), '--remote-debugging-address=127.0.0.1',
                 '--remote-debugging-port=0', f'--user-data-dir={directory}', '--no-first-run', '--no-default-browser-check',
                 '--deny-permission-prompts', '--disable-background-networking', '--disable-sync', '--mute-audio']
             self.emulation = None
             self.screen_script = None
         self.sandboxed = bool(sandbox_bin)
+        self.headless = headless
         self.process = subprocess.Popen([*command, 'about:blank'],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
         port_file = directory / 'DevToolsActivePort'
@@ -126,13 +131,16 @@ class EvidenceBrowser:
         await self.command('Browser.setDownloadBehavior', {'behavior': 'deny'})
         target = await self.command('Target.createTarget', {'url': 'about:blank'})
         session = (await self.command('Target.attachToTarget', {'targetId': target['targetId'], 'flatten': True}))['sessionId']
-        await self.command('Fetch.enable', {'patterns': [{'urlPattern': '*'}]}, session)
+        if restrict:
+            await self.command('Fetch.enable', {'patterns': [{'urlPattern': '*'}]}, session)
         await self.command('Page.enable', session=session)
         if self.emulation:
             await self._apply_emulation(session)
             await self.command('Page.addScriptToEvaluateOnNewDocument',
                                {'source': self.screen_script}, session)
-        await self.command('Page.addScriptToEvaluateOnNewDocument', {'source': 'window.open = () => null;'}, session)
+        if restrict:
+            # Only the consent page is denied popups; a login page may need them.
+            await self.command('Page.addScriptToEvaluateOnNewDocument', {'source': 'window.open = () => null;'}, session)
         await self.command('Page.navigate', {'url': url}, session)
 
     async def _apply_emulation(self, session):
