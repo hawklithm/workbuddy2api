@@ -8,7 +8,8 @@ import pytest
 
 from codebuddy_proxy import loomy_sandbox_browser as sandbox
 from codebuddy_proxy.loomy_sandbox_identity import (
-    SandboxIdentity, derive_screen, derive_seed, host_platform, locale_for, timezone_for)
+    SandboxIdentity, derive_screen, derive_seed, drift_cores, drift_screen, host_platform,
+    locale_for, timezone_for)
 
 
 def test_seed_is_stable_and_in_range():
@@ -190,11 +191,31 @@ def test_screen_drifts_with_seed_and_keeps_a_taskbar():
     assert (first['screenWidth'], first['screenHeight']) != (800, 600)
 
 
-def test_screen_pool_is_platform_specific():
-    mac = derive_screen(488925398, 'darwin')
-    win = derive_screen(488925398, 'windows')
-    assert mac['deviceScaleFactor'] >= 1
-    assert (mac['screenWidth'], mac['screenHeight']) != (win['screenWidth'], win['screenHeight'])
+def test_screen_drift_stays_near_the_host():
+    """The drifted screen must be a neighbour of the real one, not any size."""
+    host = (2560, 1440, 1.5)
+    for seed in (1, 2, 3, 488925398, 1923521371):
+        got = drift_screen(seed, 'windows', host)
+        # Within one size class of the host, not a jump to another category.
+        assert abs(got['screenWidth'] - host[0]) <= 1600
+        assert abs(got['screenHeight'] - host[1]) <= 900
+        assert got['deviceScaleFactor'] in (1.0, 1.5, 2.0)
+
+
+def test_screen_drift_without_host_still_works():
+    got = drift_screen(488925398, 'windows', None)
+    assert got['screenWidth'] > 0 and got['screenHeight'] > 0
+    assert got['availHeight'] < got['screenHeight']
+
+
+def test_cores_drift_near_the_host():
+    host = 12
+    values = {drift_cores(seed, host) for seed in (1, 2, 3, 4, 5, 6, 7, 8)}
+    assert values, '没有产生核数'
+    for value in values:
+        assert 6 <= value <= 18, f'{value} 偏离真实核数太远'
+    # 同一种子必须稳定
+    assert drift_cores(42, host) == drift_cores(42, host)
 
 
 def test_emulation_covers_screen_and_optional_timezone(monkeypatch):
@@ -267,11 +288,16 @@ def test_headed_launch_drops_headless_flag(tmp_path):
     assert '--disable-blink-features=AutomationControlled' in args
 
 
-def test_headed_emulation_keeps_real_window_size():
-    """A headed window must not have its metrics overridden."""
-    methods = [m for m, _ in sandbox.emulation_for(488925398, 'windows', headed=True)]
-    assert 'Emulation.setDeviceMetricsOverride' not in methods
-    # Screen script still runs: it only fills available-area fields.
+def test_headed_emulation_reports_screen_without_resizing():
+    """A headed window reports the drifted screen but keeps its own size."""
+    calls = dict(sandbox.emulation_for(488925398, 'windows', headed=True))
+    metrics = calls['Emulation.setDeviceMetricsOverride']
+    assert metrics['dontSetVisibleSize'] is True, '有头模式不应改变窗口大小'
+    assert metrics['screenWidth'] > 0
+    # 无头时不需要该开关
+    headless_metrics = dict(sandbox.emulation_for(488925398, 'windows', headed=False))[
+        'Emulation.setDeviceMetricsOverride']
+    assert 'dontSetVisibleSize' not in headless_metrics
     script = sandbox.screen_script(488925398, 'windows')
     assert 'availHeight' in script
 

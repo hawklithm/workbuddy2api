@@ -1,5 +1,5 @@
-﻿# 本机运行产物：含明文真实设备值，不提交。
-/probe-results.json
+﻿/probe-results.json
 /tdid-runs/
 /tdid-comparison.json
+/sandbox-fingerprint-snapshot.json
 /__pycache__/

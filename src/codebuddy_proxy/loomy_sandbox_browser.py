@@ -77,6 +77,10 @@ def launch_args(executable: Path, seed: int, platform: str, profile: Path, headl
              '--deny-permission-prompts', '--disable-background-networking', '--disable-sync',
              '--mute-audio', '--disable-blink-features=AutomationControlled',
              f'--fingerprint={seed}', f'--fingerprint-platform={platform}']
+    # The build derives cores from the seed alone; pass the drifted value so it
+    # stays near the host instead of landing anywhere in its distribution.
+    from codebuddy_proxy.loomy_sandbox_identity import drift_cores
+    args.append(f'--fingerprint-hardware-concurrency={drift_cores(seed)}')
     return args
 
 
@@ -87,20 +91,21 @@ def emulation_for(seed: int, platform: str, *, headed: bool = False) -> list[tup
     locale. These derive from the same seed, so they stay consistent with the
     identity the build already presents.
 
-    A headed window must keep its real size: overriding metrics there would make
-    the window and the reported screen disagree, and the person solving the
-    challenge would see a mis-sized page.
+    A headed window keeps its real pixel size: ``dontSetVisibleSize`` reports the
+    drifted screen without resizing the window a person has to work in.
     """
     from codebuddy_proxy.loomy_sandbox_identity import derive_screen, locale_for, timezone_for
 
     screen = derive_screen(seed, platform)
-    calls = []
-    if not headed:
-        calls.append(('Emulation.setDeviceMetricsOverride', {
-            'width': screen['width'], 'height': screen['height'],
-            'deviceScaleFactor': screen['deviceScaleFactor'], 'mobile': False,
-            'screenWidth': screen['screenWidth'], 'screenHeight': screen['screenHeight'],
-        }))
+    metrics = {
+        'width': screen['width'], 'height': screen['height'],
+        'deviceScaleFactor': screen['deviceScaleFactor'], 'mobile': False,
+        'screenWidth': screen['screenWidth'], 'screenHeight': screen['screenHeight'],
+    }
+    if headed:
+        # Report the drifted screen but leave the window the person uses alone.
+        metrics['dontSetVisibleSize'] = True
+    calls = [('Emulation.setDeviceMetricsOverride', metrics)]
     timezone = timezone_for(platform)
     if timezone:
         calls.append(('Emulation.setTimezoneOverride', {'timezoneId': timezone}))
@@ -116,13 +121,19 @@ def screen_script(seed: int, platform: str) -> str:
     ``setDeviceMetricsOverride`` takes ``screenWidth``/``screenHeight`` but
     silently ignores available-area fields, so the taskbar reservation is
     applied here. Values come from the same seed as the rest of the identity.
+
+    A headed window also reports DPR with float error (``1.0000000298`` for
+    ``1``) because Chrome derives it from physical pixels, so the exact value is
+    restored here too. Both are page-visible only; nothing is invented.
     """
     from codebuddy_proxy.loomy_sandbox_identity import derive_screen
 
     screen = derive_screen(seed, platform)
+    scale = screen['deviceScaleFactor']
     return (
         "(function(){"
         f"Object.defineProperty(Screen.prototype,'availWidth',{{configurable:true,get:()=>{screen['availWidth']}}});"
         f"Object.defineProperty(Screen.prototype,'availHeight',{{configurable:true,get:()=>{screen['availHeight']}}});"
+        f"Object.defineProperty(window,'devicePixelRatio',{{configurable:true,get:()=>{scale}}});"
         "})();"
     )

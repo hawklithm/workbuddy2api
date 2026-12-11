@@ -13,15 +13,11 @@ import sys
 
 from codebuddy_proxy.device_identity import DeviceIdentityStore
 
-# Realistic desktop screens per declared platform. The seed picks one, so the
-# value is stable per account and never the host's own resolution.
-_SCREENS = {
-    'windows': [(1920, 1080, 1.0), (2560, 1440, 1.0), (1366, 768, 1.0),
-                (1600, 900, 1.0), (3840, 2160, 1.5), (1920, 1200, 1.0)],
-    'darwin': [(1440, 900, 2.0), (1512, 982, 2.0), (1728, 1117, 2.0),
-               (2560, 1600, 2.0), (1920, 1080, 1.0)],
-    'linux': [(1920, 1080, 1.0), (2560, 1440, 1.0), (1366, 768, 1.0), (1600, 900, 1.0)],
-}
+# Common desktop resolutions, used only to keep a drifted value realistic.
+_COMMON = [(1366, 768), (1440, 900), (1512, 982), (1536, 864), (1600, 900),
+           (1680, 1050), (1728, 1117), (1920, 1080), (1920, 1200), (2048, 1152),
+           (2560, 1080), (2560, 1440), (2560, 1600), (2880, 1620), (3440, 1440),
+           (3840, 2160)]
 
 # Taskbar/menu bar height reserved from the available area.
 _TASKBAR = {'windows': 40, 'darwin': 25, 'linux': 27}
@@ -43,16 +39,63 @@ def derive_seed(provider: str, account: str) -> int:
     return int.from_bytes(digest[:4], 'big') % 2_000_000_000 + 1
 
 
-def derive_screen(seed: int, platform: str) -> dict:
-    """Pick one realistic screen for this seed; deterministic, never the host's."""
-    pool = _SCREENS[platform]
-    width, height, scale = pool[seed % len(pool)]
+def host_screen() -> tuple[int, int, float] | None:
+    """The host's real screen size and scale, or None when it cannot be read.
+
+    Read once per call and never persisted: only the drifted result is stored.
+    """
+    if sys.platform == 'win32':
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            user32.SetProcessDPIAware()
+            width, height = user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
+            dpi = user32.GetDpiForSystem() if hasattr(user32, 'GetDpiForSystem') else 96
+            if width > 0 and height > 0:
+                return width, height, round(dpi / 96, 2)
+        except Exception:
+            return None
+    return None
+
+
+def drift_screen(seed: int, platform: str, real: tuple[int, int, float] | None) -> dict:
+    """Drift the host screen to a nearby common resolution, stable per seed.
+
+    The host value decides the neighbourhood; the seed decides which member of
+    it, so one account always lands on the same screen. Without a host value the
+    seed alone picks from the common list.
+    """
+    if real is None:
+        width, height = _COMMON[seed % len(_COMMON)]
+        scale = 1.0
+    else:
+        host_w, host_h, host_scale = real
+        # Nearest few resolutions to the host, then the seed picks among them so
+        # the result stays plausible instead of jumping to another size class.
+        ranked = sorted(_COMMON, key=lambda r: abs(r[0] - host_w) + abs(r[1] - host_h))
+        width, height = ranked[seed % min(3, len(ranked))]
+        # Keep the host's scale unless the drifted screen is far from it.
+        scale = host_scale if abs(width - host_w) <= 400 else 1.0
     reserved = _TASKBAR[platform]
-    # A maximised-looking window keeps screen and viewport proportionate.
     return {'width': round(width * .8), 'height': round(height * .8),
             'screenWidth': width, 'screenHeight': height,
             'availWidth': width, 'availHeight': height - reserved,
             'deviceScaleFactor': scale}
+
+
+def derive_screen(seed: int, platform: str, real=None) -> dict:
+    """Backwards-compatible wrapper; reads the host when no value is given."""
+    return drift_screen(seed, platform, real if real is not None else host_screen())
+
+
+def drift_cores(seed: int, real: int | None = None) -> int:
+    """Drift the host core count within a plausible band, stable per seed."""
+    if real is None or real <= 0:
+        return 4 + seed % 13
+    # Stay within roughly half to one and a half of the real count.
+    low = max(2, real // 2)
+    high = max(low, int(real * 1.5))
+    return low + seed % (high - low + 1)
 
 
 def timezone_for(platform: str) -> str | None:
