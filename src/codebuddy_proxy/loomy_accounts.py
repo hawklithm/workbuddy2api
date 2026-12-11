@@ -230,7 +230,12 @@ class LoomyAccounts:
         """Show the challenge in a headed sandbox window; False to fall back."""
         from codebuddy_proxy.loomy_evidence_browser import EvidenceBrowser
         job = self.jobs.get(job_id)
-        if job is None or not sandbox_browser.available():
+        if job is None:
+            self._sms_log('sandbox_open', 'skipped_no_job', job_id=job_id)
+            return False
+        if not sandbox_browser.available():
+            # Recorded so a missing build is visible instead of a silent fallback.
+            self._sms_log('sandbox_open', 'skipped_unconfigured', job_id=job_id)
             return False
         try:
             identity = self.device_evidence.sandbox.bind(job_id)

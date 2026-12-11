@@ -79,8 +79,34 @@ def test_missing_binary_falls_back(monkeypatch, tmp_path):
     monkeypatch.setenv('LOOMY_SANDBOX_BROWSER', str(tmp_path / 'absent.exe'))
     assert sandbox.sandbox_path() is None
     monkeypatch.delenv('LOOMY_SANDBOX_BROWSER')
+    # 未设置时回落到标准安装位置；用空目录模拟「本机没装」。
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'empty'))
+    (tmp_path / 'empty').mkdir()
     assert sandbox.sandbox_path() is None
     assert sandbox.available() is False
+
+
+def test_standard_install_is_detected_without_env(monkeypatch, tmp_path):
+    """A standard install must be found even when no variable is set."""
+    root = tmp_path / 'fp-chromium'
+    versioned = root / '144.0.7559.132'
+    versioned.mkdir(parents=True)
+    binary = versioned / 'chrome.exe'
+    binary.write_bytes(b'')
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path))
+    monkeypatch.delenv('LOOMY_SANDBOX_BROWSER', raising=False)
+    assert sandbox.sandbox_path() == binary
+    assert sandbox.available() is True
+
+
+def test_rejected_version_is_not_auto_detected(monkeypatch, tmp_path):
+    """150 deadlocks, so an install of that line must not be picked up."""
+    root = tmp_path / 'fp-chromium'
+    (root / '150.0.7871.186').mkdir(parents=True)
+    (root / '150.0.7871.186' / 'chrome.exe').write_bytes(b'')
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path))
+    monkeypatch.delenv('LOOMY_SANDBOX_BROWSER', raising=False)
+    assert sandbox.sandbox_path() is None
 
 
 def test_evidence_browser_uses_sandbox_when_bound(monkeypatch, tmp_path):
@@ -306,6 +332,9 @@ def test_send_sms_falls_back_when_sandbox_missing(monkeypatch, tmp_path):
     from codebuddy_proxy import loomy_accounts as accounts_module
 
     monkeypatch.delenv('LOOMY_SANDBOX_BROWSER', raising=False)
+    # 本机若装了标准内核，自动探测会找到；用空 LOCALAPPDATA 模拟未安装。
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'empty'))
+    (tmp_path / 'empty').mkdir()
     opened = []
 
     class Browser:

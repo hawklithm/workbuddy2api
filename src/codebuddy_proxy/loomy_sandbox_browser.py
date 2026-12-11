@@ -18,18 +18,41 @@ import re
 _ACCEPTED = re.compile(r'^14[0-9]\.')
 
 
+def _default_binaries():
+    """Install locations checked when no environment variable is set.
+
+    Environment variables are easy to lose (a shell started before they were
+    written never sees them), so a standard install is found by path as well.
+    """
+    candidates = []
+    local = os.environ.get('LOCALAPPDATA')
+    if local:
+        root = Path(local) / 'fp-chromium'
+        candidates.append(root / 'chrome.exe')
+        if root.is_dir():
+            # Versioned layout: fp-chromium/<version>/chrome.exe, newest first.
+            for entry in sorted(root.iterdir(), key=lambda p: p.name, reverse=True):
+                if entry.is_dir() and _ACCEPTED.match(entry.name):
+                    candidates.append(entry / 'chrome.exe')
+    return candidates
+
+
 def sandbox_path() -> Path | None:
     """The configured fingerprint-chromium binary, if it is a usable build."""
     value = os.environ.get('LOOMY_SANDBOX_BROWSER')
-    if not value:
-        return None
-    path = Path(value)
-    if not path.is_file():
-        return None
-    version = os.environ.get('LOOMY_SANDBOX_VERSION', '')
-    if version and not _ACCEPTED.match(version):
-        return None
-    return path
+    if value:
+        path = Path(value)
+        if not path.is_file():
+            return None
+        version = os.environ.get('LOOMY_SANDBOX_VERSION', '')
+        if version and not _ACCEPTED.match(version):
+            return None
+        return path
+    # No explicit setting: use a standard install if one is present.
+    for candidate in _default_binaries():
+        if candidate.is_file():
+            return candidate
+    return None
 
 
 def available() -> bool:
