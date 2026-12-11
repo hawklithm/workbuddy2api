@@ -1,0 +1,5 @@
+﻿# 本机运行产物：含明文真实设备值，不提交。
+/probe-results.json
+/tdid-runs/
+/tdid-comparison.json
+/__pycache__/
