@@ -788,6 +788,9 @@
           "codearts.authDesktop": "桌面关联", "codearts.authDesktopRenewal": "依赖客户端续期", "codearts.authOauth": "独立授权", "codearts.authValid": "有效", "codearts.authExpired": "已过期", "codearts.authRenewalDue": "待续期", "codearts.authReauthorize": "需重新授权", "codearts.authUnavailable": "不可用", "codearts.authExpires": "有效期至", "codearts.successOther": "已关联另一个 CodeArts 账号，原账号保持不变。", "codearts.title": "关联 CodeArts Agent 账号", "codearts.description": "选择浏览器授权登录，或关联本机 CodeArts Agent 桌面账号。凭据不会显示在页面中。", "codearts.profile": "桌面账号", "codearts.submit": "验证并关联", "codearts.oauthStart": "浏览器授权登录", "codearts.empty": "未找到可用的桌面登录账号，也可以使用浏览器授权登录。", "codearts.success": "CodeArts Agent 账号关联成功。", "codearts.delete": "确定删除这个 CodeArts Agent 账号？", "codearts.checkinUnknown": "签到状态未知，请先查询。", "codearts.auto": "自动领取每日签到积分",
           "codearts.authRejected": "刷新令牌被授权服务拒绝", "codearts.authUnconfirmed": "续期结果未确认，当前凭据到期后需重新授权", "codearts.authRetry": "连接失败，稍后重试续期",
           "account.note": "备注", "account.noteEdit": "编辑备注", "account.noteEmpty": "暂无备注", "account.notePrompt": "输入账号备注（最多 120 字，留空可清除）",
+          "compact.title": "低余额压缩", "compact.enabled": "为此账号启用", "compact.threshold": "剩余积分阈值",
+          "compact.help": "需要 DeepSeek Harness 插件和按会话自动分配。积分大于零且低于阈值时，在步骤之间或空闲时压缩。生成摘要会消耗积分。",
+          "compact.switch": "压缩成功后，下次请求优先换到其他可用账号", "compact.save": "保存设置", "compact.invalid": "请输入大于零的积分阈值。",
           "codearts.profileLinked": "已关联", "codearts.profileOther": "已关联其他账号", "codearts.profileExpired": "凭据不可用", "codearts.profileLinkedHint": "当前桌面账号已关联，请在对应账号卡片点击重新登录。",
           "qoder.keepalive": "令牌保活",
           "qoder.logs": "运行记录",
@@ -1270,6 +1273,9 @@
           "codearts.authDesktop": "Desktop link", "codearts.authDesktopRenewal": "Renewed by desktop client", "codearts.authOauth": "Independent login", "codearts.authValid": "Valid", "codearts.authExpired": "Expired", "codearts.authRenewalDue": "Renewal due", "codearts.authReauthorize": "Reauthorization required", "codearts.authUnavailable": "Unavailable", "codearts.authExpires": "Expires", "codearts.successOther": "A different CodeArts account was linked; the original account was kept.", "codearts.title": "Link a CodeArts Agent account", "codearts.description": "Sign in through your browser or link a local CodeArts Agent desktop account. Credentials are not shown here.", "codearts.profile": "Desktop account", "codearts.submit": "Verify and link", "codearts.oauthStart": "Sign in through browser", "codearts.empty": "No usable desktop account found. You can sign in through your browser.", "codearts.success": "CodeArts Agent account linked.", "codearts.delete": "Delete this CodeArts Agent account?", "codearts.checkinUnknown": "Check-in status unknown. Check status first.", "codearts.auto": "Automatically claim daily check-in credits",
           "codearts.authRejected": "Refresh token rejected", "codearts.authUnconfirmed": "Renewal result unknown; reauthorize when the current credential expires", "codearts.authRetry": "Connection failed; retrying renewal",
           "account.note": "Note", "account.noteEdit": "Edit note", "account.noteEmpty": "No note", "account.notePrompt": "Enter a note (up to 120 characters; leave empty to clear)",
+          "compact.title": "Low balance compaction", "compact.enabled": "Enable for this account", "compact.threshold": "Remaining credit threshold",
+          "compact.help": "Requires the DeepSeek Harness plugin and session assignment. When credits are positive and below the threshold, summarize between steps or while idle. Summaries also cost credits.",
+          "compact.switch": "Prefer another available account on the next request after successful compaction", "compact.save": "Save settings", "compact.invalid": "Enter a positive credit threshold.",
           "codearts.profileLinked": "Already linked", "codearts.profileOther": "Linked to another account", "codearts.profileExpired": "Credentials unavailable", "codearts.profileLinkedHint": "This desktop account is already linked; use Re-login on its account card.",
           "qoder.keepalive": "Token keepalive",
           "qoder.logs": "Activity log",
@@ -2016,6 +2022,71 @@
           renderRouting();
         } catch (error) { showErrorNotice(error); }
       }
+      const compactPolicies = new Map();
+      function compactLabel(key) {
+        const rule = compactPolicies.get(key);
+        return t('compact.title') + (rule ? ' < ' + rule.threshold + (rule.switch_after ? ' ⇄' : '') : '');
+      }
+      function updateCompactLabels() {
+        for (const node of document.querySelectorAll('[data-compact-key]')) node.textContent = compactLabel(node.dataset.compactKey);
+      }
+      async function loadCompactPolicies() {
+        const data = await request('/dsh-compact');
+        compactPolicies.clear();
+        for (const entry of data.settings || []) compactPolicies.set(accountNoteKey(entry.provider, entry.account_id), entry);
+        updateCompactLabels();
+      }
+      async function openCompact(provider, account) {
+        try { await loadCompactPolicies(); } catch (error) { showErrorNotice(error); return; }
+        const key = accountNoteKey(provider, account.id);
+        const rule = compactPolicies.get(key);
+        const dialog = document.createElement('dialog');
+        dialog.className = 'mapping-dialog'; dialog.style.maxWidth = '500px';
+        dialog.setAttribute('aria-label', t('compact.title'));
+        const form = document.createElement('form'); form.className = 'modal-card';
+        const grid = document.createElement('fieldset'); grid.className = 'policy-grid'; grid.style.gridTemplateColumns = '1fr';
+        function field(type, label) {
+          const row = document.createElement('label');
+          const input = document.createElement('input'); input.type = type;
+          if (type === 'checkbox') { row.className = 'policy-check'; row.append(input); }
+          row.append(makeText('span', '', t(label)));
+          if (type !== 'checkbox') row.append(input);
+          grid.append(row);
+          return input;
+        }
+        const enabled = field('checkbox', 'compact.enabled'); enabled.checked = Boolean(rule);
+        const amount = field('number', 'compact.threshold');
+        amount.value = rule?.threshold ?? 50; amount.min = '0'; amount.max = '1000000000'; amount.step = 'any'; amount.required = true;
+        const rotate = field('checkbox', 'compact.switch'); rotate.checked = Boolean(rule?.switch_after);
+        const sync = () => { amount.disabled = rotate.disabled = !enabled.checked; };
+        enabled.addEventListener('change', sync); sync();
+        const error = makeText('p', 'settings-status', ''); error.setAttribute('role', 'alert');
+        const buttons = document.createElement('div'); buttons.className = 'toolbar';
+        const save = makeText('button', 'button primary', t('compact.save')); save.type = 'submit';
+        buttons.append(save, makeButton(t('unified.close'), 'button', () => dialog.close()));
+        form.append(makeText('h2', '', t('compact.title')), makeText('p', 'section-note', provider + ' · ' + (account.nickname || account.uid || account.id)),
+          makeText('p', 'section-note', t('compact.help')), grid, error, buttons);
+        form.addEventListener('submit', async event => {
+          event.preventDefault();
+          const threshold = enabled.checked ? Number(amount.value) : null;
+          if (threshold !== null && !(threshold > 0 && Number.isFinite(threshold))) {
+            error.textContent = t('compact.invalid'); return;
+          }
+          if (save.disabled) return;
+          save.disabled = true;
+          try {
+            const updated = await request('/dsh-compact', {method:'PUT', write:true,
+              body:{provider, account_id:String(account.id), threshold, switch_after:enabled.checked && rotate.checked}});
+            if (updated.threshold === null) compactPolicies.delete(key); else compactPolicies.set(key, updated);
+            updateCompactLabels();
+            dialog.close();
+          } catch (failure) { error.textContent = failure.message; }
+          finally { save.disabled = false; }
+        });
+        dialog.append(form);
+        dialog.addEventListener('close', () => dialog.remove(), {once:true});
+        document.body.append(dialog); dialog.showModal();
+      }
       function renderAccountNote(provider, account) {
         const row = document.createElement('div'); row.className = 'account-meta';
         const value = makeText('span', 'account-note-value', '');
@@ -2039,7 +2110,11 @@
           } catch (error) { showErrorNotice(error); }
           finally { edit.disabled = false; }
         });
-        row.append(value, edit);
+        const key = accountNoteKey(provider, account.id);
+        const compact = makeButton(compactLabel(key), 'button small', () => openCompact(provider, account));
+        compact.setAttribute('data-compact-key', key);
+        compact.setAttribute('aria-haspopup', 'dialog');
+        row.append(value, edit, compact);
         return row;
       }
 
@@ -4792,6 +4867,7 @@
       window.setInterval(() => { if (loomySettings.auto_checkin_enabled || [...loomyEvidence.values()].some(item => item.status === 'ready')) void refreshLoomy(); }, 60000);
       applyLanguage();
       void refreshAccountNotes();
+      void loadCompactPolicies().catch(() => {});
       (async () => {
         await refreshAccounts();
         await refreshSettings();

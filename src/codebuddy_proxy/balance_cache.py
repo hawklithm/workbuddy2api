@@ -21,11 +21,12 @@ class BalanceCache:
     def invalidate(self, root, provider, account):
         self.entries.pop((asyncio.get_running_loop(), str(root), provider, account), None)
 
-    async def get(self, root, provider, account, fetch, *, refresh=False):
+    async def get(self, root, provider, account, fetch, *, refresh=False, max_age=60):
         key = (asyncio.get_running_loop(), str(root), provider, account)
         entry = self.entries.get(key)
         now = time.monotonic()
-        if entry and (not entry['task'].done() or (not refresh and now < entry['expires'])):
+        if entry and (not entry['task'].done() or (not refresh and now < entry['expires']
+                                                   and now - entry['completed'] < max_age)):
             return await asyncio.shield(entry['task'])
 
         async def query():
@@ -33,13 +34,15 @@ class BalanceCache:
                 value = await fetch()
             except BaseException:
                 if self.entries.get(key) is entry:
-                    entry['expires'] = time.monotonic() + 5
+                    entry['completed'] = time.monotonic()
+                    entry['expires'] = entry['completed'] + 5
                 raise
             if self.entries.get(key) is entry:
-                entry['expires'] = time.monotonic() + 60
+                entry['completed'] = time.monotonic()
+                entry['expires'] = entry['completed'] + 60
             return value
 
-        entry = {'expires': 0}
+        entry = {'expires': 0, 'completed': 0}
         entry['task'] = asyncio.create_task(query())
         entry['task'].add_done_callback(lambda task: task.exception() if not task.cancelled() else None)
         self.entries[key] = entry

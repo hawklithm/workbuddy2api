@@ -1397,7 +1397,7 @@ async def _dispatch_routed_attempt(upstream_body, protocol, original, state, man
 
 async def _route_model_chat(body, protocol, original=None):
     """Pin an explicit target or a model-capable provider's default account."""
-    from codebuddy_proxy.model_routing import ModelRouting, RoutingError, provider_defaults, add_loomy_default, get_loomy_accounts, list_candidates, automatic_target, failover_state
+    from codebuddy_proxy.model_routing import ModelRouting, RoutingError, provider_defaults, add_loomy_default, list_candidates, automatic_target, failover_state
     from codebuddy_proxy.model_failover import observe_response, error_outcome, preflight_stream, cooldown_seconds, expose_model
     from codebuddy_proxy.session_routing import SessionRouting, SessionRoutingError, session_key
     state = get_request_state()
@@ -1472,39 +1472,25 @@ async def _route_model_chat(body, protocol, original=None):
     if auto_assign:
         try:
             session = session_key(original if isinstance(original, dict) else body, getattr(state, 'inbound_headers', {}))
-            all_candidates, failed = await list_candidates(app, manager, **({'mappings': mappings} if mappings else {}))
+            failed_accounts = set()
+            all_candidates, failed = await list_candidates(app, manager, mappings=mappings, failed_accounts=failed_accounts)
+            if failed:
+                trace.emit('model_catalog_incomplete', failed_count=failed,
+                           failed_accounts=[{'provider': p, 'account_id': a} for p, a in sorted(failed_accounts)[:20]])
             options = all_candidates.get(name, [])
             if auto_switch:
                 options = healthy_candidates(options)
-            options, empty_accounts = await balance_candidates(options)
+            options, _ = await balance_candidates(options)
             switch_priority = routing.order_candidates(name, options, configured_target) if auto_switch else None
-            known = {('workbuddy', item['id']) for item in manager.store.list_accounts()} if failed else None
-            trae_accounts = getattr(manager, 'trae_accounts', None)
-            if failed and trae_accounts is not None:
-                known.update(('trae', item['id']) for item in trae_accounts.snapshot()['accounts'])
-            loomy_accounts = get_loomy_accounts(manager)
-            if failed and loomy_accounts is not None:
-                known.update(('loomy', item['id']) for item in (await loomy_accounts.snapshot())['accounts'])
-            if failed:
-                from codebuddy_proxy.model_routing import get_dumate_accounts
-                dumate_accounts = get_dumate_accounts(manager)
-                if dumate_accounts is not None:
-                    known.update(('dumate', item['id']) for item in (await dumate_accounts.snapshot())['accounts'])
-                from codebuddy_proxy.model_routing import get_codearts_accounts
-                codearts_accounts = get_codearts_accounts(manager)
-                if codearts_accounts is not None:
-                    known.update(('codearts', item['id']) for item in (await codearts_accounts.snapshot())['accounts'])
-            if failed:
-                from codebuddy_proxy.model_routing import get_qoder_accounts
-                for region in ('cn', 'global'):
-                    accounts = get_qoder_accounts(manager, region, create=False)
-                    if accounts is not None:
-                        known.update(('qoder-' + region, item['id']) for item in (await accounts.snapshot())['accounts'])
-            if known is not None:
-                known.difference_update(empty_accounts)
             session_routes = SessionRouting(root, event_logger=trace.emit)
-            target = await asyncio.to_thread(session_routes.resolve, session, name, options, bool(failed), known,
-                                             switch_order=switch_priority, live_loads=routing_loads(options))
+
+            async def resolve_session(attempted=None):
+                return await asyncio.to_thread(
+                    session_routes.resolve, session, name, options,
+                    failed_accounts=failed_accounts, auto_switch=auto_switch, attempted=attempted,
+                    switch_order=switch_priority, live_loads=routing_loads(options))
+
+            target = await resolve_session()
         except HTTPException:
             raise
         except SessionRoutingError as exc:
@@ -1692,8 +1678,7 @@ async def _route_model_chat(body, protocol, original=None):
             unavailable_reason = '候选账号已尝试或处于冷却中'
             if auto_assign:
                 try:
-                    next_target = await asyncio.to_thread(session_routes.resolve, session, name, options, bool(failed), known, attempted,
-                                                          switch_order=switch_priority, live_loads=routing_loads(options))
+                    next_target = await resolve_session(attempted)
                 except SessionRoutingError as exc:
                     unavailable_reason = str(exc)
             else:

@@ -2224,6 +2224,51 @@ async function verifyCatTravelControls() {
   assert.match(walk(findAccountCard(elements, 'existing')).map(node => node.textContent).join(' '), /已派出/);
 }
 
+async function verifyCompactSettings() {
+  const elements = makePageElements(), document = makeDocument(elements), {window} = makeWindow(makeTimers());
+  document.body = new Element('body');
+  const writes = [];
+  async function fetch(url, options = {}) {
+    if (url.endsWith('/dsh-compact')) {
+      if (options.method === 'PUT') {
+        const body = JSON.parse(options.body);
+        assert.equal(options.headers.get('X-Account-Manager'), '1');
+        writes.push(body);
+        return jsonResponse(body);
+      }
+      return jsonResponse({settings:writes.slice(-1)});
+    }
+    if (url.endsWith('/accounts')) return jsonResponse(snapshotFixture());
+    if (url.endsWith('/settings')) return jsonResponse(settingsFixture());
+    return jsonResponse({});
+  }
+  startPage(document, window, fetch);
+  await flushMany();
+  const open = walk(elements['account-list']).find(node => node.textContent === '低余额压缩');
+  assert.ok(open);
+  await open.dispatch('click');
+  const form = walk(document.body).find(node => node.tagName === 'FORM');
+  const [enabled, amount, rotate] = walk(form).filter(node => node.tagName === 'INPUT');
+  assert.ok(!enabled.checked && amount.disabled && rotate.disabled);
+  enabled.checked = true;
+  await enabled.dispatch('change');
+  amount.value = '0';
+  await form.dispatch('submit');
+  assert.equal(writes.length, 0);
+  amount.value = '10.5'; rotate.checked = true;
+  await form.dispatch('submit');
+  assert.deepEqual(writes[0], {provider:'workbuddy',account_id:'existing',threshold:10.5,switch_after:true});
+  assert.ok(open.textContent.includes('10.5'));
+  await open.dispatch('click');
+  const second = walk(document.body).filter(node => node.tagName === 'FORM').at(-1);
+  const [again, value, checked] = walk(second).filter(node => node.tagName === 'INPUT');
+  assert.ok(again.checked && checked.checked && Number(value.value) === 10.5);
+  again.checked = false;
+  await second.dispatch('submit');
+  assert.equal(writes[1].threshold, null);
+  assert.equal(writes[1].switch_after, false);
+}
+
 async function verifyAccountNotes() {
   const elements = makePageElements(), document = makeDocument(elements), {window} = makeWindow(makeTimers());
   const saves = [];
@@ -2255,6 +2300,7 @@ async function verifyAccountNotes() {
 }
 
 (async () => {
+  await verifyCompactSettings();
   await verifyAccountNotes();
   await verifyOverviewPolling();
   await verifyRecentOverviewRows();

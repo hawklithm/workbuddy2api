@@ -388,19 +388,11 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
         from codebuddy_proxy.account_notes import AccountNotes
         return {'notes': await asyncio.to_thread(AccountNotes(get_manager().store.root).list)}
 
-    @router.put('/admin/api/account-notes')
-    async def save_account_note(request: Request):
-        from codebuddy_proxy.account_notes import AccountNotes
+    async def require_provider_account(provider, account_id):
         from codebuddy_proxy.model_routing import get_loomy_accounts, get_dumate_accounts, get_codearts_accounts, get_qoder_accounts
-        _require_write_header(request)
-        payload = await _read_json_object(request, _MAX_SETTINGS_BODY)
-        if set(payload) != {'provider', 'account_id', 'note'}:
-            raise HTTPException(400, '请求参数无效')
-        provider, account_id, note = payload['provider'], payload['account_id'], payload['note']
         if (provider not in ('workbuddy', 'trae', 'loomy', 'qoder-cn', 'qoder-global', 'dumate', 'codearts')
-                or not isinstance(account_id, str) or not account_id or len(account_id) > 256
-                or not isinstance(note, str) or len(note) > 120 or any(ord(c) < 32 or ord(c) == 127 for c in note)):
-            raise HTTPException(400, '备注须为不超过 120 个字符的单行文字')
+                or not isinstance(account_id, str) or not account_id or len(account_id) > 256):
+            raise HTTPException(400, '供应商或账号无效')
         manager = get_manager()
         if provider == 'workbuddy':
             records = manager.store.list_accounts()
@@ -414,6 +406,68 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
             records = (await accounts.snapshot())['accounts'] if accounts is not None else []
         if not any(item.get('id') == account_id for item in records):
             raise HTTPException(404, '未找到供应商账号')
+        return manager
+
+    @router.get('/admin/api/dsh-compact')
+    async def compact_settings():
+        from codebuddy_proxy.dsh_compact import CompactStore
+        return {'settings': await asyncio.to_thread(CompactStore(get_manager().store.root).settings)}
+
+    @router.put('/admin/api/dsh-compact')
+    async def save_compact_settings(request: Request):
+        from codebuddy_proxy.dsh_compact import CompactStore, valid_threshold
+        _require_write_header(request)
+        payload = await _read_json_object(request, _MAX_SETTINGS_BODY)
+        if set(payload) != {'provider', 'account_id', 'threshold', 'switch_after'}:
+            raise HTTPException(400, '请求参数无效')
+        threshold, switch = payload['threshold'], payload['switch_after']
+        if (threshold is not None and not valid_threshold(threshold)) or type(switch) is not bool:
+            raise HTTPException(400, '压缩阈值或切换设置无效')
+        provider, account = payload['provider'], payload['account_id']
+        manager = await require_provider_account(provider, account)
+        await asyncio.to_thread(CompactStore(manager.store.root).configure, provider, account, threshold, switch)
+        return payload
+
+    @router.post('/admin/api/dsh-compact/{action}')
+    async def compact_control(action: str, request: Request):
+        from codebuddy_proxy.dsh_compact import CompactStore, claim_compaction
+        from codebuddy_proxy.routing_diagnostics import RouteTrace
+        _require_write_header(request)
+        manager = get_manager()
+        store = CompactStore(manager.store.root)
+        if not store.authorized(_one_header(request, 'x-dsh-compact-key')):
+            raise HTTPException(403, '插件未授权')
+        data = await _read_json_object(request, _MAX_SETTINGS_BODY)
+        session, model = data.get('session_hash'), data.get('model')
+        if (not isinstance(session, str) or not re.fullmatch('[a-f0-9]{64}', session)
+                or not isinstance(model, str) or not 0 < len(model) <= 256 or not model.isprintable()):
+            raise HTTPException(400, '会话或模型无效')
+        trace = RouteTrace(event_logger, session_hash=session, public_model=model)
+        if (action == 'claim' and not set(data) - {'session_hash', 'model', 'idle'}
+                and type(data.get('idle', False)) is bool):
+            result = await claim_compaction(manager, store, session, model, idle=data.get('idle', False))
+            if result:
+                trace.emit('dsh_compact_requested', threshold=result['threshold'], remaining=result['remaining'])
+            return result or {}
+        if (action == 'result' and set(data) == {'session_hash', 'model', 'event_id', 'status'}
+                and isinstance(data['event_id'], str) and re.fullmatch('[a-f0-9]{48}', data['event_id'])
+                and data['status'] in ('success', 'failed', 'busy', 'skipped')):
+            state = await asyncio.to_thread(store.finish, session, model, data['event_id'], data['status'])
+            trace.emit('dsh_compact_result', status=data['status'], state=state or 'stale')
+            return {'accepted': state is not None, 'switch_pending': state == 'switch'}
+        raise HTTPException(400, '请求参数无效')
+
+    @router.put('/admin/api/account-notes')
+    async def save_account_note(request: Request):
+        from codebuddy_proxy.account_notes import AccountNotes
+        _require_write_header(request)
+        payload = await _read_json_object(request, _MAX_SETTINGS_BODY)
+        if set(payload) != {'provider', 'account_id', 'note'}:
+            raise HTTPException(400, '请求参数无效')
+        provider, account_id, note = payload['provider'], payload['account_id'], payload['note']
+        if not isinstance(note, str) or len(note) > 120 or any(ord(c) < 32 or ord(c) == 127 for c in note):
+            raise HTTPException(400, '备注须为不超过 120 个字符的单行文字')
+        manager = await require_provider_account(provider, account_id)
         note = note.strip()
         await asyncio.to_thread(AccountNotes(manager.store.root).set, provider, account_id, note)
         return {'provider': provider, 'account_id': account_id, 'note': note}

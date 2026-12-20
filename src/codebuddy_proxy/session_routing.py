@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 
 from codebuddy_proxy.session_context import SESSION_HEADERS, text
+from codebuddy_proxy.dsh_compact import ensure_schema, switch_requested
 from codebuddy_proxy.routing_limits import ERROR_THRESHOLD, ERROR_WINDOW_SECONDS, MAX_SESSION_SWITCHES, SWITCH_WINDOW_SECONDS
 
 INACTIVE_BINDING_SECONDS = 30 * 24 * 3600
@@ -56,9 +57,11 @@ class SessionRouting:
                     raise
         db.execute('CREATE TABLE IF NOT EXISTS assignment_exclusions (model TEXT NOT NULL, provider TEXT NOT NULL, account TEXT NOT NULL, PRIMARY KEY(model,provider,account))')
         db.execute('CREATE TABLE IF NOT EXISTS switch_events (session TEXT NOT NULL, model TEXT NOT NULL, changed REAL NOT NULL)')
+        ensure_schema(db)
         return db
 
-    def resolve(self, session, model, options, catalog_incomplete=False, known_accounts=None, attempted=None, switch_order=None, live_loads=None):
+    def resolve(self, session, model, options, *, failed_accounts=(), auto_switch=False, attempted=None,
+                switch_order=None, live_loads=None):
         now = time.time()
         eligible = {(o['provider'], o['account_id']) for o in options}
         db = self.connect()
@@ -71,27 +74,33 @@ class SessionRouting:
             blocked = set(blocked_details)
             excluded = {tuple(r) for r in db.execute('SELECT provider,account FROM assignment_exclusions WHERE model=?', (model,))}
             excluded.update(attempted or ())
-            if row and row not in blocked and row not in excluded and row in eligible:
+            candidates = eligible - blocked - excluded
+            rotate = row in candidates and len(candidates) > 1 and switch_requested(db, session, model, row)
+            if rotate:
+                candidates.remove(row)
+            if row in candidates:
                 db.execute('UPDATE bindings SET updated=? WHERE session=? AND model=?', (now, session, model))
                 db.commit()
                 return {'provider': row[0], 'account_id': row[1]}
-            if (row and row not in blocked and row not in excluded and catalog_incomplete
-                    and known_accounts is not None and row in known_accounts):
+            # A successful catalog that no longer contains the model invalidates the binding.
+            # A failed lookup leaves support unknown, so switching requires explicit opt-in.
+            bound_unavailable = row in failed_accounts and row not in blocked and row not in excluded
+            if bound_unavailable and (not auto_switch or not candidates):
                 db.rollback()
                 self.log_event('session_assignment_failed', session_hash=session, model=model,
-                               reason='bound_catalog_unavailable', previous_provider=row[0], previous_account_id=row[1])
+                               reason='bound_catalog_unavailable', previous_provider=row[0], previous_account_id=row[1],
+                               candidate_count=len(candidates), auto_switch=auto_switch,
+                               blocked_count=len(eligible & blocked), excluded_count=len(eligible & excluded))
                 raise SessionRoutingError('当前绑定账号的模型列表不可用，无法确认是否支持该模型')
-            candidates = eligible - blocked - excluded
             if not candidates:
                 db.rollback()
                 self.log_event('session_assignment_failed', session_hash=session, model=model,
                                reason='no_candidates', eligible_count=len(eligible),
                                blocked_count=len(eligible & blocked), excluded_count=len(eligible & excluded),
-                               catalog_incomplete=bool(catalog_incomplete),
+                               catalog_incomplete=bool(failed_accounts),
                                previous_provider=row[0] if row else None, previous_account_id=row[1] if row else None)
-                if eligible and not (eligible - blocked - excluded):
-                    if eligible - excluded and not (eligible - excluded - blocked):
-                        raise SessionRoutingError('该模型没有可用的候选账号：允许使用的账号均在冷却中，请稍后重试')
+                if eligible - excluded:
+                    raise SessionRoutingError('该模型没有可用的候选账号：允许使用的账号均在冷却中，请稍后重试')
                 raise SessionRoutingError('该模型没有可用的候选账号')
             loads = {(p, a): count for p, a, count in db.execute('SELECT provider,account,COUNT(*) FROM bindings WHERE model=? AND updated>=? GROUP BY provider,account', (model, now - ACTIVE_BINDING_SECONDS))}
             db.execute('DELETE FROM switch_events WHERE changed<?', (now - SWITCH_WINDOW_SECONDS,))
@@ -99,6 +108,9 @@ class SessionRouting:
                 switches = db.execute('SELECT COUNT(*) FROM switch_events WHERE session=? AND model=?', (session, model)).fetchone()[0]
                 if switches >= MAX_SESSION_SWITCHES:
                     db.commit()
+                    if rotate:
+                        # A voluntary move must not interrupt a still usable session.
+                        return {'provider': row[0], 'account_id': row[1]}
                     self.log_event('session_assignment_failed', session_hash=session, model=model,
                                    reason='switch_budget', switches=switches, window_seconds=SWITCH_WINDOW_SECONDS)
                     raise SessionRoutingError('会话账号切换过于频繁，请稍后重试')
@@ -114,8 +126,8 @@ class SessionRouting:
             if row:
                 db.execute('INSERT INTO switch_events(session,model,changed) VALUES(?,?,?)', (session, model, now))
             db.commit()
-            reason = ('initial' if not row else 'blocked' if row in blocked else
-                      'excluded' if row in excluded else 'not_eligible')
+            reason = ('initial' if not row else 'compact_success' if rotate else 'blocked' if row in blocked else
+                      'excluded' if row in excluded else 'bound_catalog_unavailable' if bound_unavailable else 'not_eligible')
             self.log_event('session_binding_changed', session_hash=session, model=model, reason=reason,
                            previous_provider=row[0] if row else None, previous_account_id=row[1] if row else None,
                            provider=provider, account_id=account, candidate_count=len(candidates),

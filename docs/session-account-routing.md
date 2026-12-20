@@ -7,6 +7,8 @@
 | 事件 | 用来回答的问题 |
 | --- | --- |
 | `model_route_config` | 当时指定哪个账号，自动切换、会话分配是否开启？ |
+| `model_catalog_incomplete` | 会话分配时有多少账号无法提供可靠目录？`failed_accounts` 最多列出 20 组供应商和账号 ID。 |
+| `session_binding_changed` / `session_assignment_failed` | 原绑定因何被替换，或为何保留并返回错误？`bound_catalog_unavailable` 表示原账号自身的目录不可用。 |
 | `model_route_selected` | 实际选择哪个账号，是否沿用之前的备用账号？当前哪些账号仍在冷却？ |
 | `model_route_attempt` | 本次第几次账号尝试，实际供应商、账号、公开模型和上游模型分别是什么？ |
 | `loomy_upstream_response` / `loomy_upstream_error` | Loomy 原始 HTTP 状态、可解析错误码/原因、请求 ID、原始 `Retry-After` 是什么？是否连接失败或错误正文读取不完整？HTTP 200 后流内拒绝与 HTTP 层拒绝可据此区分。 |
@@ -42,6 +44,8 @@ Loomy 错误正文最多读取 8 KiB、最多等待 2 秒，只提取有限字�
 ## 会话分配与切换
 
 模型可分别开启会话自动分配与异常自动切换，均默认关闭。自动分配需要客户端提供稳定的 session ID；不使用基于消息内容推导的标识作为持久绑定。一个共享 API 凭据下的 session ID 必须由客户端保证唯一，不能将其视为安全隔离凭据。
+
+会话分配按供应商和账号分别判断目录状态。原账号的目录已确认不再提供该模型时（例如上游更改了模型 ID，旧映射失效），代理会从支持该公开模型的候选中重新分配，其他账号的目录错误不会阻止分配。如果原账号自身的目录暂时无法读取，开启自动切换且有可用候选时会切换并保存新绑定。关闭自动切换或没有可用候选时保留原绑定并返回 409。代理不会猜测新旧模型 ID 的对应关系。
 
 Qoder 自定义模型应选择 `openai-responses` 协议，Base URL 保持 `http://localhost:8787/v1`。当前客户端会默认将内部 sessionId 放入 Responses 请求的 `prompt_cache_key`；代理在显式会话字段和会话请求头均缺失时，以该字段作为持久路由标识，并沿用长度校验及哈希存储。其他客户端使用该回退时也必须保证此键按会话唯一，不能跨会话共享缓存键。Qoder 的 `openai`（Chat Completions）分支未传出这一字段。修改协议后需让 Qoder 重新加载供应商配置，代理代码更新需重启进程。
 
@@ -92,6 +96,28 @@ DuMate 桌面关联账号读取对应桌面数据目录中的原版设备 ID；�
 流式 `model_route_response` 的 `stream_done_seen` / `stream_finish_seen` 标记是否观察到协议结束信号，`chunks_emitted`、`bytes_emitted` 与 `elapsed_ms` 描述代理输出过程；取消事件的 `cancellation_source=unknown` 表示尚无法判断客户端断开或内部取消，结束信号也不保证客户端已收到全部内容。`provider_policy_throttled` 的 `gate_reason` 区分退避窗口与恢复探测进行中，不改变重试或切换策略。Loomy 上游 HTTP 拒绝保留其状态码、业务码、脱敏原因及请求 ID；等待上游响应的读取超时标记为 `upstream_response_wait` 并返回 504。
 
 诊断事件 `provider_policy_matched` 记录规则 ID、版本、原始状态、业务码、类型与原因；`provider_policy_balance` 记录余额事实、查询时间及是否共享缓存；`provider_policy_retry` 记录次数、实际选用间隔及来源；`provider_policy_finished` / `provider_policy_throttled` 记录最终动作与冷却；`provider_policies_changed` 记录管理保存版本和规则 ID。事件沿用路由 ID、会话哈希与账号关联，不记录凭据和消息正文。首次部署需要重启加载代码，之后通过管理页保存策略不需要重启；已有旧额度冷却不会因部署自动清除。
+
+## DeepSeek Harness 低余额压缩
+
+适用于本机 `workbuddy` 供应商、`http://localhost:8787/v1` 或对应回环地址。先在模型路由中打开目标模型的“按会话自动分配”，再到账号卡片点击“低余额压缩”。每个供应商和账号单独保存设置，默认关闭。输入正数阈值（例如 10 或 50），可勾选压缩成功后切换。只有完整、可信且大于零、严格小于阈值的余额才触发。余额为零仍由原路由规则处理。账号阈值按该供应商原有余额单位计算，摘要调用会消耗积分，需要为长上下文预留足够额度。
+
+从 workbuddy2api 根目录运行以下命令，安装到已经存在的 Web 和 ACP Profile。可以只指定其中一个。脚本保留原有配置，在同目录备份发生变化的文件，重复运行可以更新插件。插件可以独立携带会话头，也可与原有 `workbuddy-session-header.mjs` 共存。
+
+```powershell
+python integrations/deepseek-harness/install-low-balance.py web acp
+```
+
+重启代理和相应的 Harness 进程以加载新代码。安装不改动 Harness 仓库。自定义 Profile 根目录可指定 `--home` 或 `DSH_HOME`。要卸载，在相应 `cordis.patch.yml` 中移除 `workbuddy-low-balance` 插件的插入块，移除同目录的 `workbuddy-low-balance.mjs`，再重启 Harness。
+
+插件只跟踪普通主请求。每次进入下一步推理前，插件按 Agent 读取 Web 预设或宿主的压缩服务，调用原生 `compactRegion`，保留系统消息与最近一组完整消息，避免拆开工具调用及结果。空闲时使用原生 `compactNow`。已有原生压缩开始后不再重复处理当前请求。正在生成回复或执行工具时不会中断，长时间没有步骤边界就不会立即压缩。运行期间复用最多 10 秒的余额查询结果，空闲检查会请求刷新。积分结算延迟、查询失败或单次调用已经耗尽积分时，无法保证提前完成摘要。
+
+压缩成功且启用换号时，下一次会话路由优先选择其他可用账号。这个开关独立于模型的异常自动切换。只影响同一会话与公开模型，沿用候选过滤、冷却、手动排除和切换预算。没有可用替代或预算不足时保留仍可使用的原绑定，后续请求再尝试。压缩失败、取消、无可压缩历史及旧绑定的迟到回执均不触发主动换号。正常的额度耗尽、认证失败等路由规则继续生效。
+
+代理把设置和压缩状态保存在账号目录的 `session-routing.sqlite3`，同一账号只允许一个低余额压缩任务，领取有效期 5 分钟。插件给摘要请求设置 4 分钟取消期限。成功后同一会话、模型和账号不会反复触发，检测到余额恢复至阈值或以上后重新启用。失败或跳过等待 60 秒，忙碌等待 2 秒，下次有请求时再检查。
+
+首次启用时在账号目录生成 `dsh-compact.key`。插件默认读取 `~/.workbuddy2api/accounts/dsh-compact.key`，自定义账号目录时将 Harness 环境变量 `WORKBUDDY_DSH_KEY_FILE` 指向同一文件。不要共享该文件。插件只向回环管理接口 `/admin/api/dsh-compact/claim` 与 `/admin/api/dsh-compact/result` 提交会话哈希、公开模型和控制字段，不发送会话文本。诊断时按 `session_hash` 查找 `dsh_compact_requested`、`dsh_compact_result` 以及 `session_binding_changed` 的 `reason=compact_success`。
+
+运行 `python -m pytest -q -s test_dsh_compact.py` 验证策略及联动。跨项目测试默认从 `F:/deepseek-harness` 加载已安装依赖的 Harness 源码，也可通过 `DSH_CHECKOUT` 指定路径。缺少 Node 或 tsx 时该项跳过。测试使用本机临时端口、临时数据库和模拟供应商，不需要真实积分。
 
 ## 自动切换后仍失败的提示
 

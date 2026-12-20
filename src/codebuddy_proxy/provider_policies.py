@@ -287,10 +287,10 @@ class PolicyRuntime:
 runtime = PolicyRuntime()
 
 
-async def fetch_balance(manager, target):
+async def fetch_balance(manager, target, *, max_age=60):
     from codebuddy_proxy.balance_cache import balance_cache
     return await balance_cache.get(manager.store.root, target['provider'], target['account_id'],
-                                   lambda: _fetch_balance(manager, target))
+                                   lambda: _fetch_balance(manager, target), max_age=max_age)
 
 
 async def _fetch_balance(manager, target):

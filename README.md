@@ -4,7 +4,7 @@
 
 > **中文版文档见 [README_zh.md](README_zh.md).**
 
-> **Version status (2026-12-06):** This README describes the `2.0.9` main-branch source. PyPI currently offers WorkBuddy2API `2.0.8`; the `0.1.2` authentication and `0.1.4` check-in dependencies required by `2.0.9` have not yet been published. Published packages may have different features. See [installation](#installation).
+> This README covers the `2.0.9` source tree. For [DeepSeek Harness low balance compaction](#deepseek-harness-low-balance-compaction), [run the proxy from source](#running-from-local-source) and install the included plugin. Published packages may differ.
 
 Login is provided by `buddy-agent-auth`; check-in and travel use `buddy-agent-checkin` (DailyCheckin). Python 3.10 or later is required. The current source requires authentication `>=0.1.2,<0.2` and check-in `>=0.1.4,<0.2`.
 
@@ -24,7 +24,7 @@ DuMate accounts can sign in through an isolated browser on the machine running t
 
 CodeArts Agent accounts can use independent browser authorization or be linked from a signed-in Windows desktop profile. Browser accounts are matched by cloud identity; authorizing another account adds it or updates its existing record without changing the original account or routes. Browser credentials are stored separately and renewed by the proxy, using Windows user DPAPI or a local encryption key on other systems; if renewal is uncertain, the current credential remains usable until expiry; it then requires reauthorization. For desktop links, the proxy checks the identity and reads short-lived credentials without storing, refreshing, or rewriting them; renew the login in the official client when needed. The integration supports models, credits, and opt-in daily check-in. Model calls can consume credits. On Windows, basic model calls, browser authorization, identity and read-only credit queries were checked. The account page shows login method, expiry and renewal status. Live renewal succeeded previously; uncertain-response recovery, check-in claims, other platforms and live tool calls remain unverified. See [renewal behavior](docs/codearts-renewal.md). `CODEARTS_USER_DATA` selects a nonstandard desktop data directory.
 
-Use the Model routing tab to select a provider and account for each model offered by the account catalogs. Configured routes apply to `/v1/chat/completions`, `/v1/responses`, and `/v1/messages`; unconfigured models use a default account whose catalog offers the requested model, preferring WorkBuddy when multiple providers offer it. Missing model catalogs or route targets return an error; per-model automatic switching is off by default.
+The **Model routing** tab controls account selection for `/v1/chat/completions`, `/v1/responses`, and `/v1/messages`. Without an explicit route, the proxy chooses a default account that offers the model and prefers WorkBuddy when several providers qualify. Session assignment and automatic switching are opt-in.
 
 ![Account management example](docs/images/account-manager-checkin.png)
 
@@ -41,6 +41,7 @@ Use the Model routing tab to select a provider and account for each model offere
 - **Domestic and international backends** - Uses domestic CodeBuddy by default and switches to the international CodeBuddy service with `--global`, with isolated sessions and model catalogs
 - **Multi-provider accounts** - Link WorkBuddy, Trae CN, Loomy, Qoder CN/Global, DuMate and CodeArts Agent; inspect available models, credits and account notes
 - **Model and session routing** - Configure provider model mappings, priorities, cooldowns, zero-balance exceptions and optional session-stable account switching
+- **[DeepSeek Harness low balance compaction](#deepseek-harness-low-balance-compaction)** - Set a credit threshold per account and optionally switch accounts after a successful summary
 - **Usage overview** - Inspect active accounts, token-rate curves and historical usage with source selection ([measurement details](docs/proxy-overview.md))
 - **Daily check-in** - Check status or check in manually, or enable background check-ins separately for each provider
 
@@ -433,8 +434,8 @@ In **Model routing**, set a default account for each provider and optionally sel
 
 Each model has two independent options, both off by default:
 
-- **Automatic session assignment** requires a stable client session ID, for example `X-Session-Id`. A session and model stay bound to an account. Excluded accounts and accounts not confirmed to offer the model cannot be assigned.
-- **Automatic account switching** can try another eligible account for confirmed quota, authentication or access failures before useful output is sent, subject to configured policies and candidate limits. Temporary throttling can retain the binding or use a configured retry policy. A stream that has already emitted useful content is not replayed; if no candidate is available, the request fails.
+- **Assign by session** requires a stable client session ID, such as `X-Session-Id`. The proxy keeps the same account for a session and model while it remains eligible. If its catalog no longer lists the model, the proxy selects another eligible account. A catalog failure on a different account does not block reassignment.
+- **Switch accounts automatically** lets a session move to another confirmed candidate if its bound account’s catalog is unavailable. With switching off, the proxy keeps that binding and returns HTTP 409 until it can verify support. Switching also covers eligible quota, authentication, and access failures before useful output begins. The proxy never replays a stream after it has emitted useful content.
 
 See [session routing](docs/session-account-routing.md) for persistence, cooldowns, and the DeepSeek Harness session ID integration.
 
@@ -442,11 +443,29 @@ Credentials are stored under `~/.workbuddy2api/accounts` by default; `--accounts
 
 The **WorkBuddy cat travel** controls can query status, send a cat, or claim rewards. Automatic travel is off by default and applies to domestic accounts only; it checks on startup, then checks claims every 15 minutes and departures every 30 minutes. Uncertain outcomes block duplicate submissions.
 
-The published `buddy-agent-checkin 0.1.3` contains the travel module but requires `buddy-agent-auth >=0.1.2`, which is not yet published. The current source requires check-in `0.1.4`; use matching local wheels before publication.
+If dependency resolution fails, [build the matching authentication and check-in wheels locally](#running-from-local-source).
 
 Trae account login uses a preallocated device profile associated with the user ID after login; conflicting bindings are not overwritten, and legacy accounts keep their existing device identity.
 
 Automatic check-in settings are independent per provider and off by default; background check-in requires the proxy process to remain running. The admin page and `/admin/api` are limited to loopback access. The `--login` and `--session-file` options remain available for WorkBuddy terminal login and import.
+
+### DeepSeek Harness low balance compaction
+
+The [Cordis plugin](integrations/deepseek-harness/workbuddy-low-balance.mjs) uses Harness’s native compaction engine. During a task, it waits for a step boundary so it can keep tool calls paired with their results. When the agent is idle, it uses the same operation as `/compact`.
+
+1. [Run the proxy from source](#running-from-local-source). In Harness, configure the `workbuddy` provider with `http://127.0.0.1:8787/v1` as its base URL.
+2. From the repository root, install the plugin into the existing profiles you use. For example, to install it for both Web and ACP, run
+
+   ```bash
+   python integrations/deepseek-harness/install-low-balance.py web acp
+   ```
+
+3. Restart the proxy and the affected Harness processes. In the [admin page](http://127.0.0.1:8787/admin), enable **Assign by session** for the target model under **Model routing**.
+4. On an account card, open **Low balance compaction**, enable it, and enter a threshold. With a threshold of `50`, a confirmed balance of `49` qualifies. A balance of `50`, zero, or an unknown balance does not. Summaries consume credits, so leave enough for a long request.
+
+Each account defaults to off. The optional switch after a successful summary applies to the next request for that session and model, independently of automatic switching on errors. If no other account is eligible, the proxy keeps the current account while it remains usable. A failed summary does not trigger a switch.
+
+For a custom `--accounts-dir`, set `WORKBUDDY_DSH_KEY_FILE` in Harness to the `dsh-compact.key` file in that directory. The proxy creates it when you first enable a rule. See the [setup and troubleshooting guide (Chinese)](docs/session-account-routing.md#deepseek-harness-低余额压缩) for diagnostics and removal.
 
 ### Listening on all interfaces (LAN sharing)
 
@@ -457,7 +476,7 @@ uv run --with workbuddy2api python -m codebuddy_proxy --host 0.0.0.0 --desensiti
 
 ## API endpoints
 
-All endpoints do not require an extra token in the request by default; the proxy authenticates using the local session.
+Model requests use the proxy’s local provider sessions by default. The Harness plugin authenticates its compaction requests separately with a local key.
 
 | Method | Path | Purpose |
 | --- | --- | --- |

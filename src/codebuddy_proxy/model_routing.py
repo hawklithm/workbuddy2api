@@ -391,8 +391,9 @@ def provider_defaults(manager, pinned_client=None):
     return {'workbuddy': work_id, 'trae': trae_id}
 
 
-async def list_candidates(app, manager, refresh=False, defaults=None, include_metadata=False, mappings=None):
-    """List only account/model pairs from non-static provider catalogs."""
+async def list_candidates(app, manager, refresh=False, defaults=None, include_metadata=False, mappings=None,
+                          *, failed_accounts=None):
+    """List non-static catalogs, optionally collecting (provider, account_id) failures."""
     from codebuddy_proxy.trae_models import models_for_account
     from codebuddy_proxy.model_mappings import ModelMappings, MappingError, provider_scope
     if mappings is None:
@@ -417,45 +418,49 @@ async def list_candidates(app, manager, refresh=False, defaults=None, include_me
         result = await app.state.admin_workbuddy_models(client, refresh)
         if result.get('catalog', {}).get('source') == 'builtin':
             return None
-        return record, 'workbuddy', result.get('models', []), result.get('catalog', {}).get('source')
+        return result.get('models'), result.get('catalog', {}).get('source')
     async def tr(record):
         result = await models_for_account(app, trae, record['id'], refresh)
         if result.get('source') == 'static_fallback':
             return None
-        return record, 'trae', result.get('data', []), result.get('source')
+        return result.get('data'), result.get('source')
     async def lm(record):
         from codebuddy_proxy.loomy_gateway import routing_models_for_account
         result = await routing_models_for_account(loomy, record['id'], refresh)
-        return record, 'loomy', result.get('data', []), 'live'
+        return result.get('data'), 'live'
     async def dm(record):
         from codebuddy_proxy.dumate_gateway import models_for_account
         result = await models_for_account(dumate, record['id'], refresh)
-        return record, 'dumate', result.get('data', []), 'live'
+        return result.get('data'), 'live'
     async def ca(record):
         from codebuddy_proxy.codearts_gateway import models_for_account
         result = await models_for_account(codearts, record['id'], refresh)
-        return record, 'codearts', result.get('data', []), 'live'
-    qoder_calls = []
+        return result.get('data'), 'live'
+    # Keep each account paired with its fetcher even when the request raises.
+    sources = [(provider, record, fetch) for provider, records, fetch in (
+        ('workbuddy', work, wb), ('trae', trae_records, tr), ('loomy', loomy_records, lm),
+        ('dumate', dumate_records, dm), ('codearts', codearts_records, ca),
+    ) for record in records]
     for region in ('cn', 'global'):
         accounts = get_qoder_accounts(manager, region, create=False)
         if accounts is None:
             continue
         records = (await accounts.snapshot())['accounts']
-        async def qd(record, accounts=accounts, region=region):
+        async def qd(record, accounts=accounts):
             from codebuddy_proxy.qoder_gateway import models_for_account
             result = await models_for_account(accounts, record['id'], refresh)
-            return record, 'qoder-' + region, result['data'], 'live'
-        qoder_calls.extend(qd(r) for r in records if defaults is None or r['id'] == defaults.get('qoder-' + region))
-    results = await asyncio.gather(*(wb(r) for r in work), *(tr(r) for r in trae_records), *(lm(r) for r in loomy_records), *(dm(r) for r in dumate_records), *(ca(r) for r in codearts_records), *qoder_calls, return_exceptions=True)
+            return result['data'], 'live'
+        provider = 'qoder-' + region
+        sources.extend((provider, r, qd) for r in records if defaults is None or r['id'] == defaults.get(provider))
+    results = await asyncio.gather(*(fetch(record) for _, record, fetch in sources), return_exceptions=True)
     models, failed = {}, 0
-    for result in results:
-        if isinstance(result, BaseException) or result is None:
+    for (provider, record, _), result in zip(sources, results):
+        if isinstance(result, BaseException) or result is None or not isinstance(result[0], list):
             failed += 1
+            if failed_accounts is not None:
+                failed_accounts.add((provider, record['id']))
             continue
-        record, provider, entries, source = result
-        if not isinstance(entries, list):
-            failed += 1
-            continue
+        entries, source = result
         for entry in entries:
             upstream = entry.get('id') if isinstance(entry, dict) else None
             if not isinstance(upstream, str) or not upstream.strip():

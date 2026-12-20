@@ -139,8 +139,105 @@ def test_catalog_failure_does_not_route_unconfirmed_bound_account(tmp_path):
     a, b = {'provider':'workbuddy','account_id':'a'}, {'provider':'trae','account_id':'b'}
     assert store.resolve('s', 'm', [a,b]) == a
     with pytest.raises(SessionRoutingError, match='无法确认'):
-        store.resolve('s', 'm', [b], True, {('workbuddy','a'), ('trae','b')})
-    assert store.resolve('s', 'm', [b], True, {('trae','b')}) == b
+        store.resolve('s', 'm', [b], failed_accounts={('workbuddy', 'a')})
+    assert store.resolve('s', 'm', [b], failed_accounts={('trae', 'other')}) == b
+
+
+def test_bound_catalog_failure_keeps_binding_until_an_alternative_is_available(tmp_path):
+    from codebuddy_proxy.session_routing import SessionRouting, SessionRoutingError
+    store = SessionRouting(tmp_path)
+    a = {'provider': 'loomy', 'account_id': 'a'}
+    b = {'provider': 'dumate', 'account_id': 'b'}
+    store.resolve('s', 'm', [a])
+    failed = {('loomy', 'a')}
+    for options, attempted in [([], set()), ([b], {('dumate', 'b')})]:
+        with pytest.raises(SessionRoutingError, match='无法确认'):
+            store.resolve('s', 'm', options, failed_accounts=failed, auto_switch=True, attempted=attempted)
+    assert store.binding_counts() == {'m': [{**a, 'count': 1}]}
+    assert store.resolve('s', 'm', [b], failed_accounts=failed, auto_switch=True) == b
+    assert store.resolve('s', 'm', [a, b], auto_switch=True) == b
+
+
+@pytest.mark.parametrize('catalog, auto_switch, should_switch', [
+    ('renamed', True, True),
+    ('renamed', False, True),  # Confirmed removal invalidates the binding even without error failover.
+    ('offline', True, True),
+    ('offline', False, False),
+])
+def test_bound_catalog_with_unrelated_failure(tmp_path, monkeypatch, catalog, auto_switch, should_switch):
+    import httpx
+    from fastapi.responses import JSONResponse
+    import codebuddy_proxy.__main__ as proxy
+    import codebuddy_proxy.dumate_gateway as dumate
+    import codebuddy_proxy.loomy_gateway as loomy
+    import codebuddy_proxy.provider_policies as policies
+    from codebuddy_proxy.model_mappings import ModelMappings
+    from codebuddy_proxy.session_routing import SessionRouting, session_key
+
+    routing = ModelRouting(tmp_path)
+    routing.set_auto_assign('shared', True)
+    routing.set_auto_switch('shared', auto_switch)
+    mappings = ModelMappings(tmp_path)
+    mappings.set('loomy', 'flash-1017', 'shared')
+    mappings.set('dumate', 'dm-native', 'shared')
+    sessions = SessionRouting(tmp_path)
+    body = {'session_id': 's', 'model': 'shared', 'messages': []}
+    bound = {'provider': 'loomy', 'account_id': 'a'}
+    sessions.resolve(session_key(body, {}), 'shared', [bound])
+
+    async def lm_snapshot():
+        return {'accounts': [{'id': 'a'}]}
+    async def dm_snapshot():
+        return {'accounts': [{'id': x} for x in ('a', 'empty', 'excluded', 'cold', 'ready')]}
+    manager = SimpleNamespace(client=None, store=SimpleNamespace(root=tmp_path, list_accounts=lambda: []),
+                              loomy_accounts=SimpleNamespace(snapshot=lm_snapshot),
+                              dumate_accounts=SimpleNamespace(snapshot=dm_snapshot))
+    async def lm_models(*args):
+        if catalog == 'offline':
+            raise TimeoutError()
+        return {'data': [{'id': 'flash-1214'}]}
+    async def dm_models(accounts, account_id, refresh):
+        if account_id == 'a':  # Same ID as the bound account, different provider.
+            raise TimeoutError()
+        return {'data': [{'id': 'dm-native'}]}
+    async def balance(manager, target):
+        return {'remaining': 0 if target['account_id'] == 'empty' else 500}
+    calls, events = [], []
+    async def send(body, accounts, account_id):
+        calls.append((account_id, body['model']))
+        return JSONResponse({'model': body['model'], 'choices': []})
+    monkeypatch.setattr(loomy, 'routing_models_for_account', lm_models)
+    monkeypatch.setattr(dumate, 'models_for_account', dm_models)
+    monkeypatch.setattr(dumate, 'forward_dumate', send)
+    monkeypatch.setattr(policies, 'fetch_balance', balance)
+    sessions.set_assignment_excluded('shared', 'dumate', 'excluded', True)
+    sessions.record('shared', {'provider': 'dumate', 'account_id': 'cold'}, 'quota', True)
+
+    state = proxy.ProxyState(None, None, None, account_manager=manager)
+    state.write_log = lambda event, **fields: events.append((event, fields))
+    monkeypatch.setattr(proxy, 'proxy_state', state)
+
+    async def run():
+        transport = httpx.ASGITransport(app=proxy.app)
+        async with httpx.AsyncClient(transport=transport, base_url='http://localhost') as client:
+            for _ in range(2):
+                result = await client.post('/v1/chat/completions', json=body)
+                if should_switch:
+                    assert result.status_code == 200 and result.json()['model'] == 'shared'
+                else:
+                    assert result.status_code == 409 and '无法确认' in result.json()['detail']
+    asyncio.run(run())
+    assert calls == ([('ready', 'dm-native')] * 2 if should_switch else [])
+    failures = [data['failed_accounts'] for event, data in events if event == 'model_catalog_incomplete']
+    expected_failures = [{'provider': 'dumate', 'account_id': 'a'}]
+    if catalog == 'offline':
+        expected_failures.append(bound)
+    assert failures == [expected_failures] * 2
+    changes = [data['reason'] for event, data in events if event == 'session_binding_changed']
+    reason = 'bound_catalog_unavailable' if catalog == 'offline' else 'not_eligible'
+    assert changes == ([reason] if should_switch else [])
+    expected = {'provider': 'dumate', 'account_id': 'ready'} if should_switch else bound
+    assert SessionRouting(tmp_path).binding_counts()['shared'] == [{**expected, 'count': 1}]
 
 
 def test_failure_failover_respects_excluded_and_supported_accounts(tmp_path, monkeypatch):
@@ -190,7 +287,7 @@ def test_assignment_exclusions_apply_to_existing_and_new_sessions(tmp_path):
     assert store.resolve('other-model', 'other', [a, b]) == a
     store.set_assignment_excluded('m', 'trae', 'b', True)
     with pytest.raises(SessionRoutingError, match='没有可用'):
-        store.resolve('existing', 'm', [a, b], True, {('workbuddy','a'), ('trae','b')})
+        store.resolve('existing', 'm', [a, b], failed_accounts={('trae', 'other')})
     store.set_assignment_excluded('m', 'workbuddy', 'a', False)
     assert store.resolve('existing', 'm', [a, b]) == a
 
@@ -238,7 +335,7 @@ def test_excluded_bound_account_is_not_reused_during_catalog_failure(tmp_path):
     a, b = {'provider':'workbuddy','account_id':'a'}, {'provider':'trae','account_id':'b'}
     assert store.resolve('s', 'm', [a, b]) == a
     store.set_assignment_excluded('m', 'workbuddy', 'a', True)
-    assert store.resolve('s', 'm', [b], True, {('workbuddy','a'), ('trae','b')}) == b
+    assert store.resolve('s', 'm', [b], failed_accounts={('workbuddy', 'a')}) == b
 
 
 def test_concurrent_reassignment_converges_on_one_binding(tmp_path):
