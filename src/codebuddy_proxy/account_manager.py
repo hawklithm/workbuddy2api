@@ -87,6 +87,18 @@ class AccountManager(WorkBuddyLoginJobs):
         else:
             self.travel = WorkBuddyTravelService(store) if getattr(store, 'root', None) is not None else None
 
+    def _commit_login(self, job, client):
+        super()._commit_login(job, client)
+        if job.status == 'succeeded' and job.account_id:
+            from codebuddy_proxy.session_routing import SessionRouting
+            from codebuddy_proxy.model_routing import failover_state
+            try:
+                SessionRouting(self.store.root).clear_auth('workbuddy', job.account_id)
+                failover_state.clear_auth(self.store.root, 'workbuddy', job.account_id)
+            except Exception:
+                import logging
+                logging.getLogger(__name__).exception('Unable to clear WorkBuddy authentication cooldown')
+
     @property
     def client(self) -> Any | None:
         """Return the currently active client, if the store has one."""

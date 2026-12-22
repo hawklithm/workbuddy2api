@@ -45,6 +45,7 @@ class SessionRouting:
     def connect(self):
         db = sqlite3.connect(self.path, timeout=10, isolation_level=None)
         db.execute('PRAGMA busy_timeout=10000')
+        db.execute('CREATE TABLE IF NOT EXISTS workbuddy_relogin (account TEXT PRIMARY KEY, revision INTEGER NOT NULL)')
         db.execute('CREATE TABLE IF NOT EXISTS bindings (session TEXT NOT NULL, model TEXT NOT NULL, provider TEXT NOT NULL, account TEXT NOT NULL, updated REAL NOT NULL, PRIMARY KEY(session,model))')
         db.execute('CREATE TABLE IF NOT EXISTS availability (model TEXT NOT NULL, provider TEXT NOT NULL, account TEXT NOT NULL, failures INTEGER NOT NULL DEFAULT 0, blocked_until REAL NOT NULL DEFAULT 0, reason TEXT, PRIMARY KEY(model,provider,account))')
         columns = {row[1] for row in db.execute('PRAGMA table_info(availability)')}
@@ -200,11 +201,56 @@ class SessionRouting:
         finally:
             db.close()
 
+    def require_login(self, client, account, authorization):
+        """Ignore late rejections of a credential already replaced by login."""
+        path = self.path.parent / f'account-{account}.json'
+        if path != client.session_file or not path.is_file():
+            return False
+        revision = path.stat().st_mtime_ns
+        if not client.authorization_status(authorization)['matches_disk']:
+            return False
+        db = self.connect()
+        try:
+            db.execute('BEGIN IMMEDIATE')
+            if path.stat().st_mtime_ns != revision:
+                return False
+            db.execute('INSERT OR REPLACE INTO workbuddy_relogin VALUES(?,?)', (account, revision))
+            db.commit()
+            return True
+        finally:
+            db.close()
+
+    def login_required(self):
+        if not self.path.exists():
+            return set()
+        db = sqlite3.connect(self.path, timeout=10, isolation_level=None)
+        try:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE name='workbuddy_relogin'").fetchone():
+                return set()
+            blocked = set()
+            for account, revision in db.execute('SELECT account,revision FROM workbuddy_relogin').fetchall():
+                path = self.path.parent / f'account-{account}.json'
+                if path.is_file() and path.stat().st_mtime_ns == revision:
+                    blocked.add(account)
+                else:
+                    db.execute('BEGIN IMMEDIATE')
+                    if db.execute('DELETE FROM workbuddy_relogin WHERE account=? AND revision=?',
+                                  (account, revision)).rowcount:
+                        db.execute("DELETE FROM availability WHERE provider='workbuddy' AND account=? AND reason='auth'", (account,))
+                        from codebuddy_proxy.model_routing import failover_state
+                        failover_state.clear_auth(self.path.parent, 'workbuddy', account)
+                    db.commit()
+            return blocked
+        finally:
+            db.close()
+
     def clear_auth(self, provider, account):
         if not self.path.exists():
             return 0
         db = self.connect()
         try:
+            if provider == 'workbuddy':
+                db.execute('DELETE FROM workbuddy_relogin WHERE account=?', (account,))
             return db.execute('DELETE FROM availability WHERE provider=? AND account=? AND reason=?',
                               (provider, account, 'auth')).rowcount
         finally:

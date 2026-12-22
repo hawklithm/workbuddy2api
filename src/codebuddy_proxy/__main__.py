@@ -1433,7 +1433,14 @@ async def _route_model_chat(body, protocol, original=None):
             raise HTTPException(503, '模型供应商暂时不可用，请稍后重试')
         return usable
 
+    relogin = await asyncio.to_thread(SessionRouting(root).login_required)
+
     async def balance_candidates(options):
+        if relogin:
+            eligible = [o for o in options if o['provider'] != 'workbuddy' or o['account_id'] not in relogin]
+            if options and not eligible:
+                raise HTTPException(409, 'WorkBuddy 账号凭据已失效，请重新登录')
+            options = eligible
         from codebuddy_proxy.balance_cache import confirmed_empty
         from codebuddy_proxy.model_mappings import provider_scope
         chargeable = [option for option in options
@@ -1478,6 +1485,7 @@ async def _route_model_chat(body, protocol, original=None):
                 trace.emit('model_catalog_incomplete', failed_count=failed,
                            failed_accounts=[{'provider': p, 'account_id': a} for p, a in sorted(failed_accounts)[:20]])
             options = all_candidates.get(name, [])
+            failed_accounts.difference_update(('workbuddy', account) for account in relogin)
             if auto_switch:
                 options = healthy_candidates(options)
             options, _ = await balance_candidates(options)
@@ -1556,6 +1564,8 @@ async def _route_model_chat(body, protocol, original=None):
     while True:
         account_id = target['account_id']
         pair = (target['provider'], account_id)
+        if pair[0] == 'workbuddy' and account_id in relogin:
+            raise HTTPException(409, 'WorkBuddy 账号凭据已失效，请重新登录')
         attempted.add(pair)
         candidate = next((item for item in options if (item['provider'], item['account_id']) == pair), None)
         if candidate is None and not auto_assign and 'candidates' in locals():
@@ -1965,7 +1975,32 @@ async def _forward_chat_once(body, protocol, original, state):
                                lambda: _forward_chat_once_impl(body, protocol, original, state))
 
 
-async def _forward_chat_once_impl(body, protocol, original, state):
+def _observe_workbuddy_send(http, state, model, request_id):
+    if not isinstance(state, ProxyState) or not isinstance(state.client, CodeBuddyClient):
+        return
+    client = state.client
+
+    async def observe(request):
+        try:
+            fields = await asyncio.to_thread(client.authorization_status, request.headers.get("authorization"))
+        except Exception as exc:
+            fields = dict(matches_disk=None, check_error=type(exc).__name__)
+        state.write_log("workbuddy_auth_send", request_id=request_id, model=model,
+                        account_id=getattr(state, "traffic_account_id", None), **fields)
+
+    async def rejected(response):
+        if response.status_code == 401:
+            challenge = response.headers.get("www-authenticate", "").lower()
+            state.write_log("workbuddy_auth_rejected", request_id=request_id, model=model,
+                            account_id=getattr(state, "traffic_account_id", None),
+                            invalid_token="invalid_token" in challenge,
+                            session_revoked="session" in challenge and "revoked" in challenge)
+
+    http.event_hooks["request"].append(observe)
+    http.event_hooks["response"].append(rejected)
+
+
+async def _forward_chat_once_impl(body, protocol, original, state, *, auth_retried=False):
     """One account attempt; any returned stream has already passed HTTP preflight."""
     if isinstance(state, ProxyState) and state.managed_auth:
         await asyncio.to_thread(state.ensure_auth)
@@ -1989,6 +2024,34 @@ async def _forward_chat_once_impl(body, protocol, original, state):
     )
     await traffic.observe_request(upstream_body)
 
+    async def renew():
+        if (auth_retried or not isinstance(state, ProxyState) or not state.managed_auth
+                or not isinstance(state.client, CodeBuddyClient)):
+            return False
+        fields = {}
+        try:
+            changed = await asyncio.to_thread(state.client.refresh_rejected, headers.get("Authorization"))
+        except Exception as exc:
+            fields["error_type"] = type(exc).__name__
+            if isinstance(exc, CodeBuddyError):
+                reason = str(exc).lower()
+                fields.update(refresh_status=getattr(exc.__cause__, "code", None),
+                              invalid_grant="invalid_grant" in reason,
+                              refresh_revoked="revoked" in reason and "refresh token" in reason)
+                account = getattr(state, "traffic_account_id", None)
+                if account and (fields["invalid_grant"] or fields["refresh_revoked"]):
+                    from codebuddy_proxy.session_routing import SessionRouting
+                    routes = SessionRouting(state.client.session_file.parent)
+                    try:
+                        fields["login_required"] = await asyncio.to_thread(
+                            routes.require_login, state.client, account, headers.get("Authorization"))
+                    except Exception as failure:
+                        fields["persistence_error"] = type(failure).__name__
+            changed = False
+        state.write_log("workbuddy_auth_401", account_id=getattr(state, "traffic_account_id", None),
+                        model=upstream_body.get("model"), credential_changed=changed, **fields)
+        return changed
+
     # Keep the original diagnostics after gateway-specific header injection.
     if state.logger:
         ide_headers = {k: v for k, v in headers.items()
@@ -1999,6 +2062,7 @@ async def _forward_chat_once_impl(body, protocol, original, state):
         # 上游响应头必须在客户端 StreamingResponse 开始之前读取，否则 400 会被包装成 200。
         upstream_client = httpx.AsyncClient(timeout=upstream_timeout('workbuddy'))
         preflight_request_id = uuid.uuid4().hex
+        _observe_workbuddy_send(upstream_client, state, upstream_body.get("model"), preflight_request_id)
 
         async def open_preflight_response():
             # Build a fresh request for each connect attempt; a request that
@@ -2031,6 +2095,9 @@ async def _forward_chat_once_impl(body, protocol, original, state):
         if upstream_response.status_code != 200:
             try:
                 error_body = await upstream_response.aread()
+                if upstream_response.status_code == 401 and await renew():
+                    await upstream_client.aclose()
+                    return await _forward_chat_once_impl(body, protocol, original, state, auth_retried=True)
                 error_text = error_body.decode("utf-8", errors="replace")
                 diagnostic("upstream_error", protocol=protocol,
                            status=upstream_response.status_code, detail=error_text[:500])
@@ -2052,7 +2119,7 @@ async def _forward_chat_once_impl(body, protocol, original, state):
                     await upstream_client.aclose()
                     state.prompt_degrade_attempted = True
                     diagnostic("prompt_degraded", protocol=protocol)
-                    return await _forward_chat_once_impl(body, protocol, original, state)
+                    return await _forward_chat_once_impl(body, protocol, original, state, auth_retried=auth_retried)
                 error_info = {
                     "type": "upstream_error",
                     "message": str(error_message)[:1000],
@@ -2089,8 +2156,14 @@ async def _forward_chat_once_impl(body, protocol, original, state):
 
     # 非流式：聚合后返回
     try:
-        collected = await collect_upstream(url, headers, upstream_body, protocol)
+        pin = _request_state.set(state)
+        try:
+            collected = await collect_upstream(url, headers, upstream_body, protocol)
+        finally:
+            _request_state.reset(pin)
     except HTTPException as exc:
+        if exc.status_code == 401 and await renew():
+            return await _forward_chat_once_impl(body, protocol, original, state, auth_retried=True)
         rewriter = getattr(state, "prompt_rewriter", None)
         if (rewriter is not None and prepared.prompt_scope and rewriter.mode == "passthrough"
                 and not getattr(state, "prompt_degrade_attempted", False)
@@ -2098,7 +2171,7 @@ async def _forward_chat_once_impl(body, protocol, original, state):
                 and rewriter.trigger(prepared.prompt_scope)):
             diagnostic("prompt_degraded", protocol=protocol)
             state.prompt_degrade_attempted = True
-            return await _forward_chat_once_impl(body, protocol, original, state)
+            return await _forward_chat_once_impl(body, protocol, original, state, auth_retried=auth_retried)
         if exc.status_code != 429:
             raise
         response = JSONResponse(
@@ -2747,6 +2820,7 @@ async def collect_upstream(
         # Use the configured WorkBuddy upstream timeouts.
         timeout_config = upstream_timeout('workbuddy')
         async with httpx.AsyncClient(timeout=timeout_config) as client:
+            _observe_workbuddy_send(client, get_request_state(), body.get("model"), request_id)
             async with open_upstream_stream(client, url, headers, body, protocol, request_id) as resp:
                 if resp.status_code != 200:
                     error_body = await resp.aread()
@@ -3025,6 +3099,15 @@ def initialize_account_manager(args, resolved_backend):
 def _run_proxy(args: argparse.Namespace) -> int:
     global proxy_state
     try:
+        from importlib.metadata import version, PackageNotFoundError
+        try:
+            auth_version = version("buddy-agent-auth")
+        except PackageNotFoundError:
+            auth_version = "source"
+        missing = [name for name in ("authorization_status", "refresh_rejected")
+                   if not callable(getattr(CodeBuddyClient, name, None))]
+        if missing and args.mock_dir is None:
+            raise ValueError(f"buddy-agent-auth {auth_version} 缺少 {', '.join(missing)}，请更新认证包")
         resolved_backend = resolve_backend_from_args(args)
         prompt_rewriter = PromptRewriter(getattr(args, "prompt_mode", "passthrough"), getattr(args, "prompt_file", None))
         model_efforts = {}
@@ -3069,6 +3152,8 @@ def _run_proxy(args: argparse.Namespace) -> int:
     )
     proxy_state.write_log(
         "startup",
+        buddy_auth_version=auth_version,
+        buddy_auth_module=CodeBuddyClient.__module__,
         host=args.host,
         port=args.port,
         backend=client.profile.key,

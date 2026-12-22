@@ -45,6 +45,7 @@ async def model_cooldowns(manager, model, catalog):
         accounts = get_qoder_accounts(manager, region, create=False)
         if accounts is not None:
             add('qoder-' + region, (await accounts.snapshot())['accounts'])
+    relogin = await asyncio.to_thread(SessionRouting(root).login_required)
     session_rows, excluded = await asyncio.to_thread(SessionRouting(root).model_status,model)
     excluded = set(excluded)
     model_rows = failover_state.model_status(root,model)
@@ -86,7 +87,8 @@ async def model_cooldowns(manager, model, catalog):
         balance, balance_freshness = balance_cache.peek(root, *pair)
         empty = not zero_allowed and confirmed_empty(balance)
         quota_cooling = any(r['reason'] == 'quota' for r in active)
-        status = ('unavailable' if not registered else 'unconfirmed' if not confirmed else 'excluded' if auto_assign and is_excluded
+        status = ('login_required' if pair[0] == 'workbuddy' and pair[1] in relogin
+                  else 'unavailable' if not registered else 'unconfirmed' if not confirmed else 'excluded' if auto_assign and is_excluded
                   else 'quota_exhausted' if quota_cooling or (empty and balance_freshness == 'fresh')
                   else 'retrying' if probing else 'cooling' if cooling
                   else 'balance_stale' if empty and balance_freshness == 'expired' else 'ready')

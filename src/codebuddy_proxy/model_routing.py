@@ -399,6 +399,10 @@ async def list_candidates(app, manager, refresh=False, defaults=None, include_me
     if mappings is None:
         mappings = ModelMappings(manager.store.root).read()
     work = manager.store.list_accounts()
+    if work:
+        from codebuddy_proxy.session_routing import SessionRouting
+        relogin = await asyncio.to_thread(SessionRouting(manager.store.root).login_required)
+        work = [record for record in work if record['id'] not in relogin]
     trae = getattr(manager, 'trae_accounts', None)
     trae_records = trae.snapshot()['accounts'] if trae is not None else []
     loomy = get_loomy_accounts(manager)

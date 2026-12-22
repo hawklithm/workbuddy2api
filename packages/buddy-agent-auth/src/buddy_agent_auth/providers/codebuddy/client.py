@@ -9,6 +9,7 @@ uses only the Python standard library and stores the session locally with
 from __future__ import annotations
 
 import argparse
+import base64
 import copy
 import json
 import os
@@ -56,6 +57,21 @@ def _load_json_bytes(raw: bytes) -> Any:
             continue
     # latin-1 能解码任意字节，故 decode 不会失败；走到这里仅当 JSON 结构非法。
     return json.loads(raw.decode("latin-1"))
+
+
+def _expiry_ms(auth):
+    """JWT claims are scheduling hints only, never authentication evidence."""
+    try:
+        explicit = int(auth.get("expiresAt") or 0)
+        if explicit:
+            return explicit
+        part = auth["accessToken"].split(".")[1]
+        if len(part) <= 32768:
+            claims = json.loads(base64.urlsafe_b64decode(part + "==="))
+            return int(claims["exp"]) * 1000
+    except (KeyError, IndexError, ValueError, TypeError, AttributeError, OverflowError):
+        pass
+    return 0
 
 
 class CodeBuddyClient:
@@ -108,6 +124,7 @@ class CodeBuddyClient:
         self._refresh_lock = directory_lock(self.session_file.parent / ".workbuddy-refresh" / self.session_file.name)
         self._session_lock = threading.RLock()
         self._auth_lock = threading.RLock()
+        self._next_rejection_refresh = 0.0
         self._session_generation = 0
         self._persistence_enabled = True
         self.session: dict[str, Any] = self._load_session()
@@ -594,12 +611,37 @@ class CodeBuddyClient:
                 self._session_generation += 1
                 return True
 
+    def authorization_status(self, authorization):
+        with self._shared_lock:
+            auth = self._load_session().get("auth") or {}
+        token = auth.get("accessToken")
+        return dict(matches_disk=bool(token and authorization == f"Bearer {token}"),
+                    expires_at_ms=_expiry_ms(auth) or None)
+
+    def refresh_rejected(self, authorization):
+        """Coalesce concurrent 401s and bound refreshes on persistent rejection."""
+        with self._auth_lock, self._refresh_lock:
+            self._sync_session_from_disk()
+            auth = self._snapshot_session()[0].get("auth") or {}
+            if not authorization or not auth.get("accessToken"):
+                return False
+            if authorization != "Bearer " + auth["accessToken"]:
+                return True
+            now = time.monotonic()
+            if now < self._next_rejection_refresh or not auth.get("refreshToken"):
+                return False
+            self._next_rejection_refresh = now + 300
+            if not self._refresh_locked():
+                return False
+            updated = self._snapshot_session()[0]["auth"].get("accessToken")
+            return bool(updated and authorization != "Bearer " + updated)
+
     def refresh(self) -> bool:
         with self._auth_lock, self._refresh_lock:
             old_auth = self._snapshot_session()[0].get("auth") or {}
             if self._sync_session_from_disk():
                 current = self._snapshot_session()[0].get("auth") or {}
-                expiry = int(current.get("expiresAt") or 0)
+                expiry = _expiry_ms(current)
                 if (current.get("accessToken") and current.get("accessToken") != old_auth.get("accessToken")
                         and (not expiry or expiry > int(time.time() * 1000) + 60_000)):
                     return True
@@ -630,6 +672,8 @@ class CodeBuddyClient:
         )
         if not isinstance(payload, dict) or not payload.get("accessToken"):
             return False
+        if not _expiry_ms(payload) and str(payload.get("expiresIn", "")).isdigit():
+            payload = dict(payload, expiresAt=int(time.time() * 1000) + int(payload["expiresIn"]) * 1000)
         saved = self._save_session(
             {**session, "auth": payload}, expected_generation=generation
         )
@@ -637,7 +681,7 @@ class CodeBuddyClient:
             return True
         # A newer login or import completed while refresh was in flight.
         current_auth = self._snapshot_session()[0].get("auth") or {}
-        current_expiry = int(current_auth.get("expiresAt") or 0)
+        current_expiry = _expiry_ms(current_auth)
         return bool(
             current_auth.get("accessToken")
             and (not current_expiry or current_expiry > int(time.time() * 1000))
@@ -655,7 +699,7 @@ class CodeBuddyClient:
             # caller waited for the per-client authentication lock.
             auth = self._snapshot_session()[0].get("auth") or {}
             now_ms = int(time.time() * 1000)
-            expires_at = int(auth.get("expiresAt") or 0)
+            expires_at = _expiry_ms(auth)
             if auth.get("accessToken") and (
                 not expires_at or expires_at > now_ms + 60_000
             ):
