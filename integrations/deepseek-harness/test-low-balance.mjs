@@ -15,11 +15,14 @@ import { imageOffloadProjection } from '@deepseek-ai/dsh-compaction-image-offloa
 const plugin = await import(process.env.COMPACT_PLUGIN)
 const headerPlugin = await import(new URL('./workbuddy-session-header.mjs', process.env.COMPACT_PLUGIN))
 const endpoint = process.env.TEST_SERVER
+const assigned = process.env.TEST_ASSIGNED !== '0'
 const send = globalThis.fetch
 const receipts = []
+const claims = []
 globalThis.fetch = async (url, init) => {
   assert.ok(url.startsWith('http://127.0.0.1:8787/admin/api/dsh-compact/'))
   const response = await send(endpoint + new URL(url).pathname, init)
+  if (url.endsWith('/claim')) claims.push([JSON.parse(init.body).idle, await response.clone().json()])
   if (url.endsWith('/result')) receipts.push([JSON.parse(init.body).status, await response.clone().json()])
   return response
 }
@@ -51,6 +54,7 @@ for (const mode of ['running', 'idle', 'failed']) {
     const calls = []
     const results = []
     const prior = receipts.length
+    const before = claims.length
     class Adapter extends LlmAdapter {
       async resolveModel(provider, model) {
         return { provider, id: model, name: model, context: { contextWindow: 100000 } }
@@ -100,12 +104,17 @@ for (const mode of ['running', 'idle', 'failed']) {
     })
     agent.followup(createUserMessage({content:[{type:'text', text:'test history '.repeat(400)}],source:{kind:'user'}}))
     await agent.whenIdle()
+    if (mode === 'running') {
+      // Account B is also below threshold. The idle check must not claim a second summary.
+      for (let i=0; i<100 && claims.length < before + 2; i++) await new Promise(resolve => setTimeout(resolve, 20))
+      assert.deepEqual(claims[before + 1], [true, {}])
+    }
     for (let i=0; i<100 && receipts.length === prior; i++) await new Promise(resolve => setTimeout(resolve, 20))
     console.log(JSON.stringify({agentId, calls, results, receipt:receipts[prior]}))
     assert.deepEqual(results, [running ? [1, 'running'] : [null, 'idle']])
-    assert.deepEqual(receipts[prior], [mode === 'failed' ? 'failed' : 'success', {accepted:true, switch_pending:mode !== 'failed'}])
+    assert.deepEqual(receipts[prior], [mode === 'failed' ? 'failed' : 'success', {accepted:true, switch_pending:assigned && mode !== 'failed'}])
     const expected = [['main','a'], ['compaction','a']]
-    if (running) expected.push(['main',mode === 'failed' ? 'a' : 'b'])
+    if (running) expected.push(['main',assigned && mode !== 'failed' ? 'b' : 'a'])
     assert.deepEqual(calls, expected)
     assert.equal(agent.session.snapshotEvents().filter(e => e.type === 'compaction/summary').length, mode === 'failed' ? 0 : 1)
   } finally { await ctx.fiber.dispose() }

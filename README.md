@@ -460,10 +460,12 @@ The [Cordis plugin](integrations/deepseek-harness/workbuddy-low-balance.mjs) use
    python integrations/deepseek-harness/install-low-balance.py web acp
    ```
 
-3. Restart the proxy and the affected Harness processes. In the [admin page](http://127.0.0.1:8787/admin), enable **Assign by session** for the target model under **Model routing**.
+3. Restart the proxy and the affected Harness processes and open the [admin page](http://127.0.0.1:8787/admin). **Assign by session** is optional for compaction.
 4. On an account card, open **Low balance compaction**, enable it, and enter a threshold. With a threshold of `50`, a confirmed balance of `49` qualifies. A balance of `50`, zero, or an unknown balance does not. Summaries consume credits, so leave enough for a long request.
 
-Each account defaults to off. The optional switch after a successful summary applies to the next request for that session and model, independently of automatic switching on errors. If no other account is eligible, the proxy keeps the current account while it remains usable. A failed summary does not trigger a switch.
+Each account defaults to off. The proxy checks the account used for the main request, including any failover. For models assigned by session, the optional switch after a successful summary applies to the next request for that session and model, independently of automatic switching on errors. If no other account is eligible, the proxy keeps the current account while it remains usable. A failed summary does not trigger a switch.
+
+After a successful low balance summary, the session waits until the original account’s balance rises above its last valid reading, even if the session changes models or accounts. For example, with a threshold of `50` and a summary at `9` credits, readings of `5 → 5 → 6` allow another summary at `6`.
 
 For a custom `--accounts-dir`, set `WORKBUDDY_DSH_KEY_FILE` in Harness to the `dsh-compact.key` file in that directory. The proxy creates it when you first enable a rule. See the [setup and troubleshooting guide (Chinese)](docs/session-account-routing.md#deepseek-harness-低余额压缩) for diagnostics and removal.
 

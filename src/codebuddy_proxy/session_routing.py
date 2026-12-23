@@ -69,6 +69,8 @@ class SessionRouting:
         try:
             db.execute('BEGIN IMMEDIATE')
             db.execute('DELETE FROM bindings WHERE updated<?', (now - INACTIVE_BINDING_SECONDS,))
+            # A new session assignment supersedes the last model-level attempt.
+            db.execute('DELETE FROM compact_targets WHERE session=? AND model=?', (session, model))
             row = db.execute('SELECT provider,account FROM bindings WHERE session=? AND model=?', (session, model)).fetchone()
             blocked_details = {(p, a): (until, reason) for p, a, until, reason in db.execute(
                 'SELECT provider,account,blocked_until,reason FROM availability WHERE model=? AND blocked_until>?', (model, now))}
@@ -259,8 +261,11 @@ class SessionRouting:
     def clear_bindings(self, model):
         db = self.connect()
         try:
+            db.execute('BEGIN IMMEDIATE')
             db.execute('DELETE FROM switch_events WHERE model=?', (model,))
             db.execute('DELETE FROM bindings WHERE model=?', (model,))
+            db.execute('DELETE FROM compact_targets WHERE model=?', (model,))
+            db.commit()
         finally:
             db.close()
 
@@ -274,6 +279,7 @@ class SessionRouting:
                 for account in accounts:
                     db.execute('DELETE FROM switch_events WHERE model=? AND session IN (SELECT session FROM bindings WHERE model=? AND provider=? AND account=?)', (model, model, provider, account))
                     db.execute('DELETE FROM bindings WHERE model=? AND provider=? AND account=?', (model, provider, account))
+                    db.execute('DELETE FROM compact_targets WHERE model=? AND provider=? AND account=?', (model, provider, account))
                     db.execute('DELETE FROM availability WHERE model=? AND provider=? AND account=?', (model, provider, account))
             db.commit()
         finally:

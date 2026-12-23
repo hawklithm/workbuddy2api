@@ -1,7 +1,11 @@
 """Short-lived account balances shared by routing and manual queries."""
 import asyncio
+import logging
 import math
 import time
+from time import time_ns
+
+from codebuddy_proxy.dsh_compact import CompactStore, complete_balance
 
 
 class BalanceCache:
@@ -20,6 +24,13 @@ class BalanceCache:
 
     def invalidate(self, root, provider, account):
         self.entries.pop((asyncio.get_running_loop(), str(root), provider, account), None)
+
+    def observed_ns(self, root, provider, account, data):
+        """A cache hit must keep its original position in the balance history."""
+        entry = self.entries.get((asyncio.get_running_loop(), str(root), provider, account))
+        if entry and self.peek(root, provider, account)[0] is data:
+            return entry['observed_ns']
+        return None
 
     async def get(self, root, provider, account, fetch, *, refresh=False, max_age=60):
         key = (asyncio.get_running_loop(), str(root), provider, account)
@@ -40,9 +51,16 @@ class BalanceCache:
             if self.entries.get(key) is entry:
                 entry['completed'] = time.monotonic()
                 entry['expires'] = entry['completed'] + 60
+                remaining = complete_balance(value)
+                if remaining is not None:
+                    try:
+                        await asyncio.to_thread(CompactStore(root).observe, provider, account,
+                                                remaining, entry['observed_ns'])
+                    except Exception:
+                        logging.getLogger(__name__).warning('Failed to record compaction balance', exc_info=True)
             return value
 
-        entry = {'expires': 0, 'completed': 0}
+        entry = {'expires': 0, 'completed': 0, 'observed_ns': time_ns()}
         entry['task'] = asyncio.create_task(query())
         entry['task'].add_done_callback(lambda task: task.exception() if not task.cancelled() else None)
         self.entries[key] = entry

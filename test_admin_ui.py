@@ -2249,6 +2249,7 @@ async function verifyCompactSettings() {
   await open.dispatch('click');
   const form = walk(document.body).find(node => node.tagName === 'FORM');
   const [enabled, amount, rotate] = walk(form).filter(node => node.tagName === 'INPUT');
+  assert.ok(walk(form).some(node => node.textContent.includes('无需开启按会话自动分配')));
   assert.ok(!enabled.checked && amount.disabled && rotate.disabled);
   enabled.checked = true;
   await enabled.dispatch('change');

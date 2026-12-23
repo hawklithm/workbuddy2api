@@ -1,4 +1,4 @@
-"""Per-account Harness compaction policy and short, binding-scoped leases."""
+"""Per-account Harness compaction policy and short, route-scoped leases."""
 import asyncio
 import math
 import secrets
@@ -11,17 +11,32 @@ RETRY_SECONDS = 60
 
 
 def ensure_schema(db):
+    # Model-level routing has no binding. Remember its actual target for the
+    # plugin without adding a routing preference or contributing to load.
+    db.execute("""CREATE TABLE IF NOT EXISTS compact_targets (
+        session TEXT, model TEXT, provider TEXT NOT NULL, account TEXT NOT NULL,
+        updated REAL NOT NULL, PRIMARY KEY(session,model))""")
     db.execute("""CREATE TABLE IF NOT EXISTS compact_settings (
         provider TEXT, account TEXT, threshold REAL NOT NULL, switch_after INTEGER NOT NULL,
         PRIMARY KEY(provider, account))""")
     db.execute("""CREATE TABLE IF NOT EXISTS compact_events (
         session TEXT, model TEXT, provider TEXT, account TEXT, event_id TEXT UNIQUE,
         state TEXT NOT NULL, until REAL NOT NULL, PRIMARY KEY(session, model, provider, account))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS compact_balances (
+        provider TEXT, account TEXT, remaining REAL NOT NULL, observed_ns INTEGER NOT NULL,
+        PRIMARY KEY(provider, account))""")
+    # Seed existing successes once. A session hold outlives its model binding and switch receipt.
+    db.execute("""CREATE TABLE IF NOT EXISTS compact_holds AS
+        SELECT DISTINCT session,provider,account FROM compact_events WHERE state IN ('done','switch')""")
+    db.execute("CREATE UNIQUE INDEX IF NOT EXISTS compact_hold_session ON compact_holds(session,provider,account)")
+    db.execute("CREATE INDEX IF NOT EXISTS compact_hold_account ON compact_holds(provider,account)")
     db.execute("""CREATE INDEX IF NOT EXISTS compact_leases ON compact_events(provider, account, state, until)""")
     # Replacement, mapping reset, manual clear and expiry must invalidate outstanding receipts.
+    db.execute("""CREATE TRIGGER IF NOT EXISTS compact_forget_target AFTER DELETE ON compact_targets
+        BEGIN DELETE FROM compact_events WHERE session=OLD.session AND model=OLD.model; END""")
     db.execute("""CREATE TRIGGER IF NOT EXISTS compact_unbind AFTER DELETE ON bindings
         BEGIN DELETE FROM compact_events WHERE session=OLD.session AND model=OLD.model; END""")
-    # Keep successful low-balance episodes across a round trip A -> B -> A.
+    # Consume the switch request even if the session later returns to this account.
     db.execute("""CREATE TRIGGER IF NOT EXISTS compact_rebind AFTER UPDATE OF provider,account ON bindings
         WHEN OLD.provider != NEW.provider OR OLD.account != NEW.account
         BEGIN
@@ -82,71 +97,150 @@ class CompactStore:
                            (provider, account, threshold, int(switch_after)))
             db.execute('DELETE FROM compact_events WHERE provider=? AND account=?', (provider, account))
 
-    @staticmethod
-    def _policy(db, session, model):
-        return db.execute("""SELECT b.provider,b.account,s.threshold,s.switch_after FROM bindings b
-            JOIN compact_settings s USING(provider,account) WHERE b.session=? AND b.model=?""",
-                          (session, model)).fetchone()
-
-    def policy(self, session, model):
-        with closing(self.routes.connect()) as db:
-            return self._policy(db, session, model)
-
-    def claim(self, session, model, policy, remaining):
-        provider, account, threshold, _ = policy
+    def record_target(self, session, model, provider, account):
+        from codebuddy_proxy.session_routing import INACTIVE_BINDING_SECONDS
+        if not self.key_path.is_file():
+            return
         now = time.time()
         with closing(self.routes.connect()) as db, db:
             db.execute('BEGIN IMMEDIATE')
-            if self._policy(db, session, model) != policy:
-                return None
+            db.execute('DELETE FROM compact_targets WHERE updated<?', (now - INACTIVE_BINDING_SECONDS,))
+            previous = db.execute('SELECT provider,account FROM compact_targets WHERE session=? AND model=?',
+                                  (session, model)).fetchone()
+            if previous != (provider, account):
+                # A late receipt must stay invalid even after A -> B -> A.
+                db.execute("""DELETE FROM compact_events WHERE session=? AND model=?
+                              AND state IN ('running','switch')""", (session, model))
+            db.execute("""INSERT INTO compact_targets VALUES (?,?,?,?,?)
+                          ON CONFLICT(session,model) DO UPDATE SET provider=excluded.provider,
+                          account=excluded.account,updated=excluded.updated""", (session, model, provider, account, now))
+
+    @staticmethod
+    def _lookup(db, session, model):
+        # Choose the route before looking up settings. A disabled new target
+        # must never fall through to a previous session binding.
+        return db.execute("""SELECT t.provider,t.account,s.threshold,s.switch_after,t.scope FROM (
+            SELECT provider,account,'model' AS scope,0 AS priority FROM compact_targets WHERE session=?1 AND model=?2
+            UNION ALL
+            SELECT provider,account,'session',1 FROM bindings WHERE session=?1 AND model=?2
+            ORDER BY priority LIMIT 1
+        ) t LEFT JOIN compact_settings s USING(provider,account)""", (session, model)).fetchone()
+
+    def lookup(self, session, model):
+        with closing(self.routes.connect()) as db:
+            return self._lookup(db, session, model)
+
+    def policy(self, session, model):
+        row = self.lookup(session, model)
+        return row if row and row[2] is not None else None
+
+    @staticmethod
+    def _observe(db, provider, account, remaining, observed_ns):
+        previous = db.execute("""SELECT remaining,observed_ns FROM compact_balances
+                                 WHERE provider=? AND account=?""", (provider, account)).fetchone()
+        if previous and observed_ns <= previous[1]:
+            return remaining == previous[0]
+        if previous and remaining > previous[0]:
+            db.execute('DELETE FROM compact_holds WHERE provider=? AND account=?', (provider, account))
+        db.execute('INSERT OR REPLACE INTO compact_balances VALUES (?,?,?,?)',
+                   (provider, account, remaining, observed_ns))
+        return True
+
+    def observe(self, provider, account, remaining, observed_ns):
+        """Include fresh routing and manual queries, even after a session switched away."""
+        if not self.key_path.is_file() or not self.routes.path.is_file():
+            return
+        with closing(self.routes.connect()) as db, db:
+            if not db.execute("""SELECT 1 FROM compact_holds WHERE provider=? AND account=?
+                                 UNION ALL SELECT 1 FROM compact_settings WHERE provider=? AND account=?
+                                 LIMIT 1""", (provider, account, provider, account)).fetchone():
+                return
+            db.execute('BEGIN IMMEDIATE')
+            self._observe(db, provider, account, remaining, observed_ns)
+
+    def claim(self, session, model, policy, remaining, observed_ns=None):
+        return self.try_claim(session, model, policy, remaining, observed_ns)[0]
+
+    def try_claim(self, session, model, policy, remaining, observed_ns=None):
+        provider, account, threshold, _, _ = policy
+        now = time.time()
+        with closing(self.routes.connect()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            if self._lookup(db, session, model) != policy:
+                return None, 'route_or_rule_changed'
+            if not self._observe(db, provider, account, remaining, observed_ns or time.time_ns()):
+                return None, 'stale_balance'
+            if remaining <= 0:
+                return None, 'zero_balance'
             if remaining >= threshold:
-                db.execute("""DELETE FROM compact_events WHERE provider=? AND account=?
-                              AND (state!='running' OR until<=?)""", (provider, account, now))
-                return None
-            if not remaining:
-                return None
-            if db.execute("""SELECT 1 FROM compact_events WHERE
-                (session=? AND model=? AND provider=? AND account=? AND (state IN ('done','switch') OR until>?))
+                return None, 'at_or_above_threshold'
+            if db.execute('SELECT 1 FROM compact_holds WHERE session=?', (session,)).fetchone():
+                return None, 'awaiting_balance_increase'
+            conflict = db.execute("""SELECT state,session FROM compact_events WHERE
+                (session=? AND ((state='running' AND until>?)
+                    OR (model=? AND provider=? AND account=? AND state='retry' AND until>?)))
                 OR (provider=? AND account=? AND state='running' AND until>?)""",
-                          (session, model, provider, account, now, provider, account, now)).fetchone():
-                return None
+                          (session, now, model, provider, account, now, provider, account, now)).fetchone()
+            if conflict:
+                if conflict[0] == 'retry':
+                    return None, 'retry_cooldown'
+                return None, 'session_busy' if conflict[1] == session else 'account_busy'
             event = secrets.token_hex(24)
             db.execute("INSERT OR REPLACE INTO compact_events VALUES (?,?,?,?,?,'running',?)",
                        (session, model, provider, account, event, now + LEASE_SECONDS))
-            return event
+            return event, None
 
     def finish(self, session, model, event, status):
         now = time.time()
         with closing(self.routes.connect()) as db, db:
             db.execute('BEGIN IMMEDIATE')
-            policy = self._policy(db, session, model)
-            if not policy:
+            policy = self._lookup(db, session, model)
+            if not policy or policy[2] is None:
                 return None
-            provider, account, _, switch = policy
-            state = ('switch' if switch else 'done') if status == 'success' else 'retry'
+            provider, account, _, switch, scope = policy
+            state = ('switch' if switch and scope == 'session' else 'done') if status == 'success' else 'retry'
             until = now + (2 if status == 'busy' else RETRY_SECONDS)
             count = db.execute("""UPDATE compact_events SET state=?,until=? WHERE session=? AND model=?
                 AND provider=? AND account=? AND event_id=? AND state='running' AND until>?""",
                                (state, until, session, model, provider, account, event, now)).rowcount
+            if count and status == 'success':
+                db.execute('INSERT OR IGNORE INTO compact_holds VALUES (?,?,?)', (session, provider, account))
             return state if count else None
 
 
-async def claim_compaction(manager, store, session, model, *, idle=False):
-    from codebuddy_proxy.model_routing import ModelRouting
+async def claim_compaction(manager, store, session, model, *, idle=False, trace=None):
+    from codebuddy_proxy.balance_cache import balance_cache
     from codebuddy_proxy.provider_policies import fetch_balance
-    policy = await asyncio.to_thread(store.policy, session, model)
-    if not policy or not ModelRouting(manager.store.root).read_auto_assign().get(model):
-        return None
-    provider, account, threshold, _ = policy
+    fields = {'idle': idle}
+
+    def skip(reason):
+        if trace is not None:
+            trace.emit('dsh_compact_skipped', reason=reason, **fields)
+
+    policy = await asyncio.to_thread(store.lookup, session, model)
+    if not policy:
+        return skip('no_route')
+    provider, account, threshold, _, scope = policy
+    fields.update(provider=provider, account_id=account, scope=scope)
+    if threshold is None:
+        return skip('account_disabled')
+    fields['threshold'] = threshold
+    requested_ns = time.time_ns()
     try:
         data = await asyncio.wait_for(fetch_balance(manager, {'provider': provider, 'account_id': account},
                                                     max_age=0 if idle else 10), timeout=2)
+    except (asyncio.TimeoutError, TimeoutError):
+        return skip('balance_timeout')
     except Exception:
-        return None
+        return skip('balance_error')
     remaining = complete_balance(data)
     if remaining is None:
-        return None
-    event = await asyncio.to_thread(store.claim, session, model, policy, remaining)
-    if event:
-        return dict(event_id=event, remaining=remaining, threshold=threshold)
-    return None
+        return skip('partial_balance' if isinstance(data, dict) and data.get('partial') else 'balance_unavailable')
+    fields['remaining'] = remaining
+    observed_ns = balance_cache.observed_ns(manager.store.root, provider, account, data)
+    event, reason = await asyncio.to_thread(store.try_claim, session, model, policy, remaining, observed_ns or requested_ns)
+    if not event:
+        return skip(reason)
+    if trace is not None:
+        trace.emit('dsh_compact_requested', **fields)
+    return dict(event_id=event, remaining=remaining, threshold=threshold)

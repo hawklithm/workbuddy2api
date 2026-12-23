@@ -359,6 +359,7 @@ async def pin_account_at_request_entry(request: Request, call_next):
     if proxy_state is None or not request.url.path.startswith("/v1/"):
         return await call_next(request)
     state = proxy_state.for_request() if isinstance(proxy_state, ProxyState) else copy.copy(proxy_state)
+    state.dsh_purpose = request.headers.get('x-deepseek-harness-purpose')
     state.inbound_headers = {key: value for key, value in request.headers.items()
                              if key.lower() in SESSION_ID_HEADERS or key.lower() in ('x-run-id', 'x-loomy-turn-id')}
     token = _request_state.set(state)
@@ -1561,6 +1562,12 @@ async def _route_model_chat(body, protocol, original=None):
                                        for item in (switch_priority if auto_assign and switch_priority is not None else options)[:100]],
                selection_reason='session_binding' if auto_assign else 'retained_failover_target' if target != initial else 'configured_or_default',
                **(failover_state.describe(root, name) if auto_switch and not auto_assign else {}))
+    # Keep the public model and Harness identity across aliases and failover.
+    # A summary request must not replace the main request's compaction target.
+    compact_session = None
+    headers = getattr(state, 'inbound_headers', {})
+    if not auto_assign and not getattr(state, 'dsh_purpose', None) and headers.get('x-deepseek-harness-session-id'):
+        compact_session = session_hash({}, {'x-deepseek-harness-session-id': headers['x-deepseek-harness-session-id']})
     while True:
         account_id = target['account_id']
         pair = (target['provider'], account_id)
@@ -1577,6 +1584,13 @@ async def _route_model_chat(body, protocol, original=None):
         attempt_trace = trace.bind(provider=target['provider'], account_id=account_id,
                                    upstream_model=upstream_model, attempt=len(attempted))
         attempt_trace.emit('model_route_attempt')
+        if compact_session:
+            from codebuddy_proxy.dsh_compact import CompactStore
+            try:
+                await asyncio.to_thread(CompactStore(root).record_target, compact_session, name, *pair)
+            except Exception as exc:
+                attempt_trace.emit('dsh_compact_skipped', reason='target_record_error', error_type=type(exc).__name__)
+
         def record_outcome(outcome, cooldown=None):
             if outcome == 'policy_handled':
                 return

@@ -445,15 +445,17 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
         trace = RouteTrace(event_logger, session_hash=session, public_model=model)
         if (action == 'claim' and not set(data) - {'session_hash', 'model', 'idle'}
                 and type(data.get('idle', False)) is bool):
-            result = await claim_compaction(manager, store, session, model, idle=data.get('idle', False))
-            if result:
-                trace.emit('dsh_compact_requested', threshold=result['threshold'], remaining=result['remaining'])
+            result = await claim_compaction(manager, store, session, model, idle=data.get('idle', False), trace=trace)
             return result or {}
         if (action == 'result' and set(data) == {'session_hash', 'model', 'event_id', 'status'}
                 and isinstance(data['event_id'], str) and re.fullmatch('[a-f0-9]{48}', data['event_id'])
                 and data['status'] in ('success', 'failed', 'busy', 'skipped')):
             state = await asyncio.to_thread(store.finish, session, model, data['event_id'], data['status'])
             trace.emit('dsh_compact_result', status=data['status'], state=state or 'stale')
+            if state is None or data['status'] in ('skipped', 'busy'):
+                reason = 'stale_receipt' if state is None else (
+                    'harness_busy' if data['status'] == 'busy' else 'no_summary')
+                trace.emit('dsh_compact_skipped', reason=reason)
             return {'accepted': state is not None, 'switch_pending': state == 'switch'}
         raise HTTPException(400, '请求参数无效')
 
