@@ -36,6 +36,7 @@ class LoomyDeviceEvidence:
         self.refresh_tasks = {}
         self.retry_at = {}
         self.last_used = {}
+        self._missing_session_logged = set()
         self.closed = False
         self._sandbox = None
 
@@ -190,18 +191,24 @@ class LoomyDeviceEvidence:
         finally:
             await job['client'].aclose()
 
-    async def cancel(self, account_id):
+    async def cancel(self, account_id, *, expected=None):
         async with self.lock:
             job = self.jobs.get(account_id)
-            if job:
+            if job and (expected is None or expected is job):
                 await self._cancel(account_id, job)
         return {'ok': True}
 
     def note(self, account, *, touch=True):
         """Schedule one consented renewal; never block model execution."""
         ident = account['id']
-        if self.closed or not account.get('website_cookie'):
+        if self.closed:
             return
+        if not account.get('website_cookie'):
+            if ident not in self._missing_session_logged:
+                self._missing_session_logged.add(ident)
+                self._log(ident, 'silent_refresh', 'skipped', code='WEBSITE_SESSION_MISSING')
+            return
+        self._missing_session_logged.discard(ident)
         if touch:
             self.last_used[ident] = time.monotonic()
         current = self.headers(account)

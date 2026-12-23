@@ -20,6 +20,19 @@ from codebuddy_proxy import loomy_protocol as protocol
 from codebuddy_proxy import loomy_sandbox_browser as sandbox_browser
 
 
+def _website_cookie(client, previous=None):
+    """Read the final cookie jar after model-session, scoped to the Website."""
+    request = client.build_request('POST', protocol.WORKSPACE_URL + '/api/workspace/auth/model-session')
+    values = {part.strip().partition('=')[2] for part in request.headers.get('cookie', '').split(';')
+              if part.strip().startswith('loomy_web_session=')}
+    # A server-scoped replacement may coexist with the locally seeded cookie.
+    if len(values) > 1 and previous:
+        values.discard(previous)
+    if len(values) != 1 or not next(iter(values), ''):
+        raise ValueError('missing or ambiguous Website session')
+    return values.pop()
+
+
 class LoomyAccounts:
     def __init__(self, root):
         self.root = Path(root)
@@ -177,6 +190,8 @@ class LoomyAccounts:
         async with self.lock:
             state = self._runtime()
             return {'accounts': [{'id': a['id'], 'uid': a['uid'], 'phone': a['phone'][:3] + '****' + a['phone'][-4:], 'checkin': state['accounts'].get(a['id']),
+                                  'website_session_present': bool(a.get('website_cookie')),
+                                  'model_session_expires_at': a.get('expires_at'),
                                   'device_evidence': 'ready' if self.device_evidence.headers(a) else 'empty'} for a in self._load()],
                     'settings': dict(state['settings'])}
 
@@ -334,8 +349,8 @@ class LoomyAccounts:
                 client = job['client']
                 if client:
                     user = await protocol.workspace(client, 'auth/login', {'phone': job['phone'], 'code': code, 'messageId': job['msgid']})
-                    cookie = client.cookies.get('loomy_web_session')
                     credential = await protocol.workspace(client, 'auth/model-session', {})
+                    cookie = _website_cookie(client)
                     if (not isinstance(user, dict) or not isinstance(user.get('userId'), str) or not user['userId']
                         or not isinstance(credential, dict) or not cookie or credential.get('userId') != user['userId']
                         or not isinstance(credential.get('session'), str) or not credential['session']
@@ -352,11 +367,18 @@ class LoomyAccounts:
                     account['id'] = existing['id'] if existing else hashlib.sha256(account['uid'].encode()).hexdigest()
                     self._save([a for a in data if a['id'] != account['id']] + [account])
                     self.model_cache.pop(account['id'], None)
+                    # Only invalidate prior state after the new login is durably saved.
+                    self.device_evidence.cache.pop(account['id'], None)
+                    prior_authorization = self.device_evidence.jobs.get(account['id'])
+                    self.reward_challenges.pop(account['id'], None)
                     self.jobs.pop(job_id, None)
+                    obsolete = [self.jobs.pop(key) for key, pending in list(self.jobs.items())
+                                if pending.get('target') == account['id']]
                     await self._close_verification(job)
                     await client.aclose()
                     self._sms_log('login', 'success', job_id=job_id)
-                    return {'account_id': account['id'], 'initialized': False}
+                else:
+                    raise AccountManagerError('登录任务已失效，请重新登录', status_code=400)
             except protocol.LoomyError as exc:
                 self._sms_log('login', 'failed', job_id=job_id, status=exc.status_code, code=exc.code, error=exc)
                 await self._close_verification(job)
@@ -366,6 +388,14 @@ class LoomyAccounts:
                 await self._close_verification(job)
                 raise AccountManagerError('登录失败，请检查网络或验证码', status_code=502) from None
 
+        # Polling takes the evidence lock before reading accounts. Never invert that order.
+        if prior_authorization is not None:
+            await self.device_evidence.cancel(account['id'], expected=prior_authorization)
+        for pending in obsolete:
+            await self._close_verification(pending)
+            await pending['client'].aclose()
+        return {'account_id': account['id'], 'initialized': False}
+
     async def get(self, account_id):
         async with self.lock:
             accounts = self._load()
@@ -374,9 +404,11 @@ class LoomyAccounts:
                 raise AccountManagerError('请选择 Loomy 账号', status_code=404)
             if account.get('website_cookie') and (not isinstance(account.get('expires_at'), (int, float)) or account['expires_at'] <= (time.time() + 30) * 1000):
                 try:
-                    async with httpx.AsyncClient(timeout=30, follow_redirects=False, cookies={'loomy_web_session': account['website_cookie']}) as client:
+                    cookies = httpx.Cookies()
+                    cookies.set('loomy_web_session', account['website_cookie'], domain=urlsplit(protocol.WORKSPACE_URL).hostname)
+                    async with httpx.AsyncClient(timeout=30, follow_redirects=False, cookies=cookies) as client:
                         credential = await protocol.workspace(client, 'auth/model-session', {})
-                        refreshed_cookie = client.cookies.get('loomy_web_session')
+                        refreshed_cookie = _website_cookie(client, account['website_cookie'])
                     if (not isinstance(credential, dict) or credential.get('userId') != account['uid'] or not isinstance(credential.get('session'), str)
                         or not credential['session'] or not isinstance(credential.get('expiresAt'), (int, float)) or credential['expiresAt'] <= (time.time() + 30) * 1000
                         or credential.get('baseUrl', '').rstrip('/') != protocol.API_URL):
