@@ -1,9 +1,7 @@
 """Launch the Loomy evidence browser inside a fingerprint sandbox.
 
-Prefers a fingerprint-chromium build (144.x) and falls back to the host browser
-when none is configured. The fallback keeps consent working on machines without
-the sandbox build, but it exposes the real device; callers that must not leak
-should check :func:`available` first.
+Missing sandbox configuration blocks browser operations. Never use a host
+browser as a substitute.
 
 Only the 144 line is accepted: 150 deadlocks on the first canvas read, which is
 exactly what the TDID SDK does during device collection.
@@ -37,8 +35,32 @@ def _default_binaries():
     return candidates
 
 
+def _isolated_path(path: Path) -> Path | None:
+    """Reject ambiguous paths and aliases of standard desktop browser installs."""
+    if not path.is_absolute() or not path.is_file():
+        return None
+    resolved = path.resolve(strict=True)
+    for key in ('PROGRAMFILES', 'PROGRAMFILES(X86)', 'LOCALAPPDATA'):
+        root = os.environ.get(key)
+        if not root:
+            continue
+        for name in ('Google/Chrome/Application/chrome.exe', 'Microsoft/Edge/Application/msedge.exe',
+                     'BraveSoftware/Brave-Browser/Application/brave.exe'):
+            host = Path(root) / name
+            if host.is_file() and resolved.samefile(host):
+                return None
+    return resolved
+
+
 def sandbox_path() -> Path | None:
-    """The configured fingerprint-chromium binary, if it is a usable build."""
+    """A configuration check, not attestation of the executable."""
+    try:
+        return _configured_path()
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def _configured_path() -> Path | None:
     value = os.environ.get('LOOMY_SANDBOX_BROWSER')
     if value:
         path = Path(value)
@@ -47,11 +69,11 @@ def sandbox_path() -> Path | None:
         version = os.environ.get('LOOMY_SANDBOX_VERSION', '')
         if version and not _ACCEPTED.match(version):
             return None
-        return path
+        return _isolated_path(path)
     # No explicit setting: use a standard install if one is present.
     for candidate in _default_binaries():
         if candidate.is_file():
-            return candidate
+            return _isolated_path(candidate)
     return None
 
 

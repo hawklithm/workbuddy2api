@@ -17,8 +17,26 @@ class Accounts:
         return dict(self.items[account_id])
 
 
-def test_authorized_material_is_account_bound_ephemeral_and_completed(monkeypatch):
+@pytest.mark.parametrize('manual', [False, True])
+def test_authorized_material_is_account_bound_ephemeral_and_completed(monkeypatch, tmp_path, manual):
     accounts=Accounts(); evidence=LoomyDeviceEvidence(accounts); calls=[]
+    accounts.root = tmp_path
+    windows = []
+
+    class Browser:
+        sandboxed = True
+
+        async def open(self, url, *, sandbox, profile_dir, headless, restrict):
+            assert url.endswith('#launch_ticket=' + ticket)
+            assert not headless
+            assert profile_dir == evidence.sandbox.browser_profile('a')
+            windows.append('opened')
+
+        async def close(self):
+            windows.append('closed')
+
+    monkeypatch.setattr('codebuddy_proxy.loomy_sandbox_browser.available', lambda: True)
+    monkeypatch.setattr('codebuddy_proxy.loomy_evidence_browser.EvidenceBrowser', Browser)
     rid='r'*43; ticket='t'*43; completion='c'*43
     async def workspace(client,path,body=None,*,token=None):
         calls.append((path,body))
@@ -31,15 +49,65 @@ def test_authorized_material_is_account_bound_ephemeral_and_completed(monkeypatc
         raise AssertionError(path)
     monkeypatch.setattr(protocol,'workspace',workspace)
     async def run():
-        started=await evidence.start('a'); assert started['status']=='pending'
+        started = await (evidence.start_manual('a') if manual else evidence.start('a'))
+        assert started['status']=='pending'
+        if manual:
+            assert started == {'status': 'pending', 'sandboxed': True, 'expires_in': 299}
+            assert windows == ['opened']
         assert 'private-device-token' not in str(started)
         assert await evidence.poll('a')=={'status':'ready'}
+        assert windows == (['opened', 'closed'] if manual else [])
         assert evidence.headers(accounts.items['a'])['X-Loomy-Device-Token']=='private-device-token'
         assert evidence.headers(accounts.items['b'])=={}
         assert calls[-1][0]=='device-evidence/complete'
         accounts.items['a']['website_cookie']='new-cookie'
         assert evidence.headers(accounts.items['a'])=={}
         await evidence.close()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('failure', ['cancel', 'unconfirmed', 'interrupted'])
+def test_manual_consent_closes_browser_and_cancels_job(monkeypatch, tmp_path, failure):
+    from buddy_agent_auth.providers.codebuddy.login_jobs import AccountManagerError
+    accounts = Accounts()
+    accounts.root = tmp_path
+    evidence = LoomyDeviceEvidence(accounts)
+    events = []
+    rid = 'r' * 43
+
+    async def workspace(client, path, body=None, **kwargs):
+        if path == 'device-evidence/requests':
+            url = f'https://loomy.xunfei.cn/auth/desktop/device-evidence?request_id={rid}#launch_ticket={"t"*43}'
+            return {'requestId': rid, 'openUrl': url, 'expiresIn': 120}
+        assert path == 'device-evidence/cancel'
+        events.append('cancelled')
+        return {}
+
+    class Browser:
+        sandboxed = failure != 'unconfirmed'
+
+        async def open(self, *args, **kwargs):
+            events.append('opened')
+            if failure == 'interrupted':
+                raise asyncio.CancelledError()
+
+        async def close(self):
+            events.append('closed')
+
+    monkeypatch.setattr('codebuddy_proxy.loomy_sandbox_browser.available', lambda: True)
+    monkeypatch.setattr('codebuddy_proxy.loomy_evidence_browser.EvidenceBrowser', Browser)
+    monkeypatch.setattr(protocol, 'workspace', workspace)
+
+    async def run():
+        if failure == 'cancel':
+            await evidence.start_manual('a')
+            await evidence.cancel('a')
+        else:
+            with pytest.raises(asyncio.CancelledError if failure == 'interrupted' else AccountManagerError):
+                await evidence.start_manual('a')
+        assert events == ['opened', 'closed', 'cancelled']
+        assert not evidence.jobs
+
     asyncio.run(run())
 
 
@@ -167,12 +235,16 @@ def test_reused_expired_device_token_does_not_gain_new_lifetime(monkeypatch):
     asyncio.run(run())
 
 
-def test_silent_refresh_reuses_account_consent_and_singleflight(monkeypatch):
+def test_silent_refresh_reuses_account_consent_and_singleflight(monkeypatch, tmp_path):
     from codebuddy_proxy import loomy_evidence_browser
     accounts=Accounts(); evidence=LoomyDeviceEvidence(accounts); rid='r'*43; calls=[]
+    monkeypatch.setattr(loomy_evidence_browser.sandbox_browser, 'available', lambda: True)
+    accounts.root = tmp_path
     class Browser:
-        sandboxed = False
-        async def open(self,url,*,sandbox=None): calls.append(('browser_open',sandbox))
+        sandboxed = True
+        async def open(self,url,*,sandbox=None,profile_dir=None):
+            assert profile_dir == evidence.sandbox.browser_profile('a')
+            calls.append(('browser_open',sandbox))
         async def close(self): calls.append('browser_close')
     monkeypatch.setattr(loomy_evidence_browser,'EvidenceBrowser',Browser)
     async def workspace(client,path,body=None,*,token=None):
@@ -196,6 +268,7 @@ def test_silent_refresh_reuses_account_consent_and_singleflight(monkeypatch):
 
 def test_silent_consent_denial_backs_off_and_never_opens_browser(monkeypatch):
     from codebuddy_proxy import loomy_evidence_browser
+    monkeypatch.setattr(loomy_evidence_browser.sandbox_browser, 'available', lambda: True)
     accounts=Accounts(); evidence=LoomyDeviceEvidence(accounts); opened=[]
     class Browser:
         async def open(self,url): opened.append(True)
@@ -210,6 +283,28 @@ def test_silent_consent_denial_backs_off_and_never_opens_browser(monkeypatch):
         evidence.note(account); assert 'a' not in evidence.refresh_tasks
         await evidence.close()
     asyncio.run(run())
+
+
+@pytest.mark.parametrize('missing', ['binary', 'identity'])
+def test_background_refresh_denies_host_fallback(monkeypatch, missing):
+    from codebuddy_proxy import loomy_evidence_browser as browsers
+    evidence = LoomyDeviceEvidence(Accounts())
+    calls = []
+    monkeypatch.setattr(browsers.sandbox_browser, 'available', lambda: missing != 'binary')
+    async def start(*args, **kwargs):
+        calls.append('start')
+        return {'open_url':'https://example.invalid'}
+    def failed_binding(_):
+        raise OSError('store unavailable')
+    evidence._sandbox = SimpleNamespace(bind=failed_binding)
+    monkeypatch.setattr(evidence, 'start', start)
+    async def unexpected(*args, **kwargs):
+        pytest.fail('must not open browser')
+    monkeypatch.setattr(browsers.EvidenceBrowser, 'open', unexpected)
+    asyncio.run(evidence._refresh('a'))
+    assert calls == ([] if missing == 'binary' else ['start'])
+    assert evidence.retry_at['a'] > time.monotonic()
+    assert not evidence.cache
 
 
 def test_silent_browser_url_allowlist():

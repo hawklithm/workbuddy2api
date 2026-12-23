@@ -1839,7 +1839,7 @@ async function verifyLoomyLoginDialog() {
     return jsonResponse({});
   }
   fetch.loomy = async (url, options = {}) => {
-    if (url.endsWith('/loomy/accounts')) return jsonResponse({accounts:[{id:'linked',uid:'u1',phone:'138****0000'}]});
+    if (url.endsWith('/loomy/accounts')) return jsonResponse({sandbox_available:true,accounts:[{id:'linked',uid:'u1',phone:'138****0000'}]});
     requests.push({url, body: options.body ? JSON.parse(options.body) : null});
     if (options.method === 'DELETE') return jsonResponse({ok:true});
     if (url.endsWith('/sms')) return await new Promise(resolve => { resolveSms = resolve; });
@@ -1857,8 +1857,8 @@ async function verifyLoomyLoginDialog() {
   await flush();
   assert.equal(elements['loomy-send'].disabled, true);
   assert.equal(elements['loomy-send'].textContent, '发送中…');
-  resolveSms(jsonResponse({job_id:'job-1',verification_url:'https://loomy.xunfei.cn/api/workspace/auth/sms-verification#challengeId=c&pageToken=p'})); await sending;
-  assert.equal(elements['loomy-verification'].hidden, false);
+  resolveSms(jsonResponse({job_id:'job-1',sandboxed:true})); await sending;
+  assert.ok(!elements['loomy-verification'].href);
   assert.equal(elements['loomy-send'].disabled, true);
   assert.ok(elements['loomy-status'].textContent.includes('自动发送短信'));
   const poll = [...timers.timeouts.values()].find(item => item.delay === 750);
@@ -1889,11 +1889,18 @@ async function verifyLoomyLoginDialog() {
   await elements['loomy-add'].dispatch('click');
   elements['loomy-phone'].value = '13800138000';
   const cancelPending = elements['loomy-send'].dispatch('click'); await flush();
-  resolveSms(jsonResponse({job_id:'cancel-me',verification_url:'https://loomy.xunfei.cn/api/workspace/auth/sms-verification#challengeId=c&pageToken=p'})); await cancelPending;
+  resolveSms(jsonResponse({job_id:'cancel-me',sandboxed:true})); await cancelPending;
   assert.ok([...timers.timeouts.values()].some(item => item.delay === 750));
   await elements['loomy-close'].dispatch('click'); await flush();
   assert.ok(requests.some(item => item.url.endsWith('/sms/cancel-me')));
   assert.equal([...timers.timeouts.values()].filter(item => item.delay === 750).length, 0);
+  await elements['loomy-add'].dispatch('click');
+  elements['loomy-phone'].value = '13800138000';
+  const legacy = elements['loomy-send'].dispatch('click'); await flush();
+  resolveSms(jsonResponse({job_id:'unsafe',verification_url:'https://example.invalid/secret'})); await legacy;
+  assert.ok(requests.some(item => item.url.endsWith('/sms/unsafe')));
+  assert.ok(elements['loomy-status'].textContent.includes('已阻止'));
+  assert.ok(!elements['loomy-verification'].href);
 }
 
 async function verifyDumateDesktopImport() {
@@ -2048,10 +2055,9 @@ async function verifyLoomyStatusFeedback() {
   let loomyAuto = false;
   const modelCalls = [];
   fetch.loomy = async (url, options = {}) => {
-    if (url.endsWith('/loomy/accounts')) return jsonResponse({settings:{auto_checkin_enabled:loomyAuto},accounts:[{id:'one',uid:'u1',phone:'138****0000'}, {id:'two',uid:'u2',phone:'139****0000'}]});
+    if (url.endsWith('/loomy/accounts')) return jsonResponse({settings:{auto_checkin_enabled:loomyAuto},accounts:[{id:'one',uid:'u1',device_evidence:'ready',phone:'138****0000'}, {id:'two',uid:'u2',phone:'139****0000'}]});
     if (url.endsWith('/loomy/settings')) { assert.equal(options.headers.get('X-Account-Manager'), '1'); loomyAuto = JSON.parse(options.body).auto_checkin_enabled; return jsonResponse({auto_checkin_enabled:loomyAuto}); }
-    if (url.endsWith('/one/device-evidence')) return jsonResponse({status:'pending',open_url:'https://loomy.xunfei.cn/auth/desktop/device-evidence?request_id=test#launch_ticket=test'});
-    if (url.endsWith('/one/device-evidence/poll')) return jsonResponse({status:'ready'});
+    if (url.includes('/one/device-evidence')) throw new Error('unexpected external authorization');
     if (url.endsWith('/loomy/v1/models')) {
       const accountId = options.headers.get('X-Loomy-Account-Id');
       modelCalls.push(accountId);
@@ -2070,7 +2076,9 @@ async function verifyLoomyStatusFeedback() {
   assert.equal(loomyAuto, true);
   const first = () => walk(elements['loomy-list'].children[1]);
   const second = () => walk(elements['loomy-list'].children[2]);
-  await first().find(node => node.textContent === '更新设备资料').dispatch('click'); await flushMany();
+  const device = first().find(node => node.textContent === '更新设备资料');
+  assert.equal(device.disabled, true);
+  await device.dispatch('click'); await flushMany();
   assert.ok(first().some(node => node.textContent === '设备资料已获取'));
   const button = first().find(node => node.textContent === '查询每日积分状态');
   assert.ok(button && first().some(node => node.textContent === '每日积分状态尚未查询'));

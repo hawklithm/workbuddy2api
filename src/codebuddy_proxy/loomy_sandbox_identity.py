@@ -10,6 +10,7 @@ platform name, which are both derived from the account, not from the host.
 import hashlib
 import os
 import sys
+from pathlib import Path
 
 from codebuddy_proxy.device_identity import DeviceIdentityStore
 
@@ -143,6 +144,20 @@ class SandboxIdentity:
         screen = derive_screen(seed, platform)
         return {'seed': seed, 'platform': platform, 'screen': screen,
                 'timezone': timezone_for(platform), 'locale': locale_for(platform)}
+
+    def browser_profile(self, account_id: str) -> Path:
+        """Create and reuse a private persistent profile scoped to one account."""
+        if not isinstance(account_id, str) or not account_id:
+            raise ValueError('invalid account id')
+        parent = self.store.path.parent.resolve() / '.loomy-browser'
+        parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if parent.is_symlink() or parent.resolve() != parent:
+            raise ValueError('invalid Loomy browser profile root')
+        profile = parent / ('profile-' + hashlib.sha256(account_id.encode()).hexdigest())
+        profile.mkdir(mode=0o700, exist_ok=True)
+        if profile.is_symlink() or profile.resolve() != profile:
+            raise ValueError('invalid Loomy browser profile path')
+        return profile
 
     def forget(self, account_id: str) -> None:
         self.store.remove('loomy-sandbox', account_id)

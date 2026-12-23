@@ -10,6 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 from buddy_agent_auth.providers.codebuddy.login_jobs import AccountManagerError
 from codebuddy_proxy import loomy_protocol as protocol
+from codebuddy_proxy import loomy_sandbox_browser as sandbox_browser
 
 _ID = re.compile(r'^[A-Za-z0-9_-]{43}$')
 _TOKEN = re.compile(r'^[\x21-\x7e]{1,16384}$')
@@ -119,6 +120,44 @@ class LoomyDeviceEvidence:
                 self._log(account_id, 'request', 'failed', error=exc)
                 raise AccountManagerError('无法启动 Loomy 设备资料授权，请检查登录状态', status_code=502) from None
 
+    async def start_manual(self, account_id):
+        """Open consent in the account's persistent, bound sandbox profile."""
+        if not sandbox_browser.available():
+            self._log(account_id, 'manual_open', 'blocked', code='SANDBOX_UNAVAILABLE')
+            raise AccountManagerError('Loomy 沙箱不可用，已阻止设备授权', status_code=503)
+        started = await self.start(account_id)
+        job = self.jobs.get(account_id)
+        if not job:
+            raise AccountManagerError('设备授权状态已失效，请重新开始', status_code=409)
+        from codebuddy_proxy.loomy_evidence_browser import EvidenceBrowser
+        browser = EvidenceBrowser()
+        try:
+            sandbox = self.sandbox.bind(account_id)
+            profile_dir = self.sandbox.browser_profile(account_id)
+            await asyncio.wait_for(browser.open(
+                started['open_url'], sandbox=sandbox, profile_dir=profile_dir,
+                headless=False, restrict=False), 20)
+            if not browser.sandboxed:
+                raise RuntimeError('沙箱启动状态无法确认')
+            async with self.lock:
+                if self.jobs.get(account_id) is not job:
+                    raise RuntimeError('设备授权状态已改变')
+                job['browser'] = browser
+            self._log(account_id, 'manual_open', 'sandboxed')
+            return {'status': 'pending', 'sandboxed': True, 'expires_in': started['expires_in']}
+        except (Exception, asyncio.CancelledError) as exc:
+            try:
+                await browser.close()
+            except Exception:
+                pass
+            async with self.lock:
+                if self.jobs.get(account_id) is job:
+                    await self._cancel(account_id, job)
+            if isinstance(exc, asyncio.CancelledError):
+                raise
+            self._log(account_id, 'manual_open', 'failed', error=exc)
+            raise AccountManagerError('隔离浏览器启动失败，设备授权已停止', status_code=503) from None
+
     async def poll(self, account_id):
         account = await self.accounts.get(account_id)
         async with self.lock:
@@ -171,6 +210,7 @@ class LoomyDeviceEvidence:
                 except (protocol.LoomyError, httpx.HTTPError):
                     pass
                 self.jobs.pop(account_id, None)
+                await self._close_browser(account_id, job)
                 await job['client'].aclose()
                 self._log(account_id, 'result', 'ready')
                 return {'status': 'ready'}
@@ -182,8 +222,17 @@ class LoomyDeviceEvidence:
                 self._log(account_id, 'result', 'failed', error=exc)
                 raise AccountManagerError('获取 Loomy 设备资料失败，请重新授权', status_code=502) from None
 
+    async def _close_browser(self, account_id, job):
+        browser = job.pop('browser', None)
+        if browser:
+            try:
+                await browser.close()
+            except Exception:
+                self._log(account_id, 'manual_cleanup', 'failed')
+
     async def _cancel(self, account_id, job):
         self.jobs.pop(account_id, None)
+        await self._close_browser(account_id, job)
         try:
             await asyncio.wait_for(protocol.workspace(job['client'], 'device-evidence/cancel', {'requestId': job['id'], 'codeVerifier': job['verifier']}, token=job['token']), 3)
         except (protocol.LoomyError, httpx.HTTPError, asyncio.TimeoutError):
@@ -250,24 +299,25 @@ class LoomyDeviceEvidence:
         browser = EvidenceBrowser()
         active_job = None
         try:
+            if not sandbox_browser.available():
+                self._log(account_id, 'silent_refresh', 'blocked', code='SANDBOX_UNAVAILABLE')
+                self.retry_at[account_id] = time.monotonic() + 300
+                return
             job = await self.start(account_id, silent=True)
             active_job = self.jobs.get(account_id)
-            # Use the account's bound sandbox identity so the same account keeps
-            # one device; falls back to the host browser when no build is set.
-            sandbox = None
             try:
                 sandbox = self.sandbox.bind(account_id)
             except (ValueError, AttributeError, OSError) as exc:
                 self._log(account_id, 'sandbox_identity', 'failed', error=exc)
-            await asyncio.wait_for(browser.open(job['open_url'], sandbox=sandbox), 15)
-            self._log(account_id, 'silent_refresh',
-                      'sandboxed' if browser.sandboxed else 'host_browser')
-            if browser.sandboxed:
-                # Screen and DPR come from CDP, not the build; a silent failure
-                # would leave the host resolution exposed.
-                self._log(account_id, 'sandbox_emulation',
-                          'failed' if browser.emulated_failed else 'ready',
-                          error=browser.emulated_failed and RuntimeError(browser.emulated_failed))
+                raise
+            if not sandbox:
+                raise RuntimeError('Loomy 沙箱不可用')
+            profile_dir = self.sandbox.browser_profile(account_id)
+            await asyncio.wait_for(browser.open(job['open_url'], sandbox=sandbox,
+                                                profile_dir=profile_dir), 15)
+            if not browser.sandboxed:
+                raise RuntimeError('未确认沙箱状态')
+            self._log(account_id, 'silent_refresh', 'sandboxed')
             deadline = time.monotonic() + 30
             while time.monotonic() < deadline:
                 result = await self.poll(account_id)

@@ -4,13 +4,10 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
-import tempfile
 import time
 from urllib.parse import urlsplit
 
-from codebuddy_proxy.dumate_browser_login import _browser_executable
 from codebuddy_proxy import loomy_sandbox_browser as sandbox_browser
 
 _ALLOWED = {'loomy.xunfei.cn', 'browsertdidticket.m.qq.com', 'gatherer.m.qq.com'}
@@ -77,53 +74,46 @@ class EvidenceBrowser:
                 if not future.done():
                     future.set_exception(RuntimeError('设备采集浏览器已关闭'))
 
-    async def open(self, url, *, sandbox=None, headless=True, restrict=True):
-        """Open a Loomy page; ``sandbox`` is an optional (seed, platform) pair.
-
-        Without a sandbox identity the host browser is used, which exposes the
-        real device. Callers that must not leak pass the account's bound identity.
-
-        ``headless=False`` shows the window so a person can solve a challenge on
-        the virtual device. ``restrict=False`` stops blocking sub-resources,
-        which a verification page needs to load its own scripts.
-        """
+    async def open(self, url, *, sandbox=None, profile_dir=None, headless=True, restrict=True):
+        """Only navigate after the configured sandbox has initialized."""
+        self.sandboxed = False
         if not _allowed(url, 'Document'):
             raise ValueError('设备采集地址无效')
         sandbox_bin = sandbox_browser.sandbox_path() if sandbox else None
-        executable = str(sandbox_bin) if sandbox_bin else _browser_executable()
-        if not executable:
-            raise RuntimeError('未找到可用的 Chromium 浏览器')
+        if not sandbox_bin:
+            raise RuntimeError('Loomy 沙箱不可用，已阻止打开页面')
+        if profile_dir is None:
+            raise RuntimeError('Loomy 隔离配置缺失，已阻止打开页面')
         import websockets
-        root = Path(tempfile.gettempdir()).resolve()
-        directory = Path(tempfile.mkdtemp(prefix='loomy-evidence-')).resolve()
-        if directory.parent != root or not directory.name.startswith('loomy-evidence-'):
-            raise RuntimeError('设备采集临时目录无效')
+        directory = Path(profile_dir)
+        if directory.is_symlink() or not directory.is_dir() or directory.resolve() != directory:
+            raise RuntimeError('Loomy 隔离配置不可用，已阻止打开页面')
         self.directory = directory
         flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
-        if sandbox_bin:
-            seed, platform = sandbox
-            command = sandbox_browser.launch_args(sandbox_bin, seed, platform, directory, headless=headless)
-            # fingerprint-chromium does not spoof screen size or DPR; apply them
-            # over CDP so they match the identity the seed already implies.
-            self.emulation = sandbox_browser.emulation_for(seed, platform, headed=not headless)
-            self.screen_script = sandbox_browser.screen_script(seed, platform)
-        else:
-            command = [executable, *([] if not headless else ['--headless=new']), '--remote-debugging-address=127.0.0.1',
-                '--remote-debugging-port=0', f'--user-data-dir={directory}', '--no-first-run', '--no-default-browser-check',
-                '--deny-permission-prompts', '--disable-background-networking', '--disable-sync', '--mute-audio']
-            self.emulation = None
-            self.screen_script = None
-        self.sandboxed = bool(sandbox_bin)
+        seed, platform = sandbox
+        command = sandbox_browser.launch_args(sandbox_bin, seed, platform, directory, headless=headless)
+        self.emulation = sandbox_browser.emulation_for(seed, platform, headed=not headless)
+        self.screen_script = sandbox_browser.screen_script(seed, platform)
+        if not self.emulation or not self.screen_script:
+            raise RuntimeError('Loomy 沙箱初始化不完整，已阻止打开页面')
         self.headless = headless
+        # A persistent profile may have a port file from an earlier process.
+        port_file = directory / 'DevToolsActivePort'
+        previous = port_file.stat().st_mtime_ns if port_file.is_file() else None
         self.process = subprocess.Popen([*command, 'about:blank'],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
-        port_file = directory / 'DevToolsActivePort'
         deadline = time.monotonic() + 10
-        while not port_file.is_file():
+        while True:
             if self.process.poll() is not None or time.monotonic() >= deadline:
                 raise RuntimeError('设备采集浏览器启动失败')
+            try:
+                if port_file.stat().st_mtime_ns != previous:
+                    parts = port_file.read_text(encoding='utf-8').splitlines()
+                    if len(parts) >= 2:
+                        break
+            except FileNotFoundError:
+                pass
             await asyncio.sleep(.1)
-        parts = port_file.read_text(encoding='utf-8').splitlines()
         if len(parts) < 2 or not parts[0].isdigit() or not 0 < int(parts[0]) < 65536 or not re.fullmatch(r'/devtools/browser/[A-Za-z0-9-]+', parts[1]):
             raise RuntimeError('设备采集浏览器通道无效')
         self.socket = await websockets.connect(f'ws://127.0.0.1:{parts[0]}{parts[1]}', open_timeout=5, max_size=2**20)
@@ -134,21 +124,19 @@ class EvidenceBrowser:
         if restrict:
             await self.command('Fetch.enable', {'patterns': [{'urlPattern': '*'}]}, session)
         await self.command('Page.enable', session=session)
-        if self.emulation:
-            await self._apply_emulation(session)
-            await self.command('Page.addScriptToEvaluateOnNewDocument',
-                               {'source': self.screen_script}, session)
+        await self._apply_emulation(session)
+        await self.command('Page.addScriptToEvaluateOnNewDocument',
+                           {'source': self.screen_script}, session)
         if restrict:
             # Only the consent page is denied popups; a login page may need them.
             await self.command('Page.addScriptToEvaluateOnNewDocument', {'source': 'window.open = () => null;'}, session)
-        await self.command('Page.navigate', {'url': url}, session)
+        result = await self.command('Page.navigate', {'url': url}, session)
+        if result.get('errorText'):
+            raise RuntimeError('Loomy 沙箱页面加载失败')
+        self.sandboxed = True
 
     async def _apply_emulation(self, session):
-        """Override what fingerprint-chromium leaves alone, before first paint.
-
-        A failure here is not fatal: the page still collects, just with the host
-        screen. Callers see it through ``self.emulated``.
-        """
+        """Abort before navigation on any initialization failure."""
         self.emulated = []
         for method, params in self.emulation:
             try:
@@ -156,8 +144,10 @@ class EvidenceBrowser:
                 self.emulated.append(method)
             except Exception:
                 self.emulated_failed = method
+                raise RuntimeError('Loomy 沙箱初始化失败，已阻止打开页面') from None
 
     async def close(self):
+        self.sandboxed = False
         if self.socket:
             try:
                 await self.socket.close()
@@ -173,8 +163,3 @@ class EvidenceBrowser:
             except subprocess.TimeoutExpired:
                 self.process.kill()
                 await asyncio.to_thread(self.process.wait)
-        if self.directory:
-            root = Path(tempfile.gettempdir()).resolve()
-            path = self.directory.resolve()
-            if path.parent == root and path.name.startswith('loomy-evidence-'):
-                await asyncio.to_thread(shutil.rmtree, path, True)

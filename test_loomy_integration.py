@@ -12,6 +12,12 @@ from codebuddy_proxy.loomy_accounts import LoomyAccounts
 from codebuddy_proxy.admin_api import create_admin_router
 
 
+def _stub_login_window(monkeypatch):
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr('codebuddy_proxy.loomy_accounts.sandbox_browser.available', lambda: True)
+    monkeypatch.setattr(LoomyAccounts, '_open_verification', AsyncMock(return_value=True))
+
+
 def test_signature_matches_desktop():
     body, headers = p.signed_request('/login/phone/checkCode', {'base': {}, 'param': {'phone': '13800138000'}},
         {'ACCESS_KEY_ID': 'test-id', 'ACCESS_KEY_SECRET': 'test-secret'}, date='Thu, 26 Nov 2026 00:00:00 GMT',
@@ -40,6 +46,7 @@ def test_sms_protocol_and_auth_headers(monkeypatch):
 
 
 def test_v2_login_verification_and_credential_isolation(tmp_path, monkeypatch):
+    _stub_login_window(monkeypatch)
     import time
     async def workspace(client, path, body=None, *, token=None):
         if path == 'auth/team-identity': return {'currentTeamId':'','isInternal':False,'teams':[]}
@@ -67,12 +74,21 @@ def test_v2_login_verification_and_credential_isolation(tmp_path, monkeypatch):
     asyncio.run(run())
 
 
-def test_admin_write_guards(tmp_path):
+def test_admin_write_guards(tmp_path, monkeypatch):
+    monkeypatch.setattr('codebuddy_proxy.loomy_sandbox_browser.available', lambda: False)
     manager = SimpleNamespace(store=SimpleNamespace(root=tmp_path), _lock=RLock())
     app = FastAPI()
     app.include_router(create_admin_router(lambda: manager))
     with TestClient(app, client=('127.0.0.1', 12345), base_url='http://localhost') as client:
-        assert client.get('/admin/api/loomy/accounts').json() == {'accounts': [], 'settings': {'auto_checkin_enabled': False}}
+        snapshot = client.get('/admin/api/loomy/accounts').json()
+        assert snapshot.pop('sandbox_available') is False
+        assert snapshot == {'accounts': [], 'settings': {'auto_checkin_enabled': False}}
+        blocked = client.post('/admin/api/loomy/accounts/a/device-evidence', headers={'X-Account-Manager': '1'})
+        assert blocked.status_code == 503
+        assert 'open_url' not in blocked.text and 'https://' not in blocked.text
+        monkeypatch.setattr('codebuddy_proxy.loomy_sandbox_browser.available', lambda: True)
+        missing = client.post('/admin/api/loomy/accounts/a/device-evidence', headers={'X-Account-Manager': '1'})
+        assert missing.status_code == 404
         assert client.post('/admin/api/loomy/sms', json={'phone': '13800138000'}).status_code == 403
         assert client.post('/admin/api/loomy/login', headers={'X-Account-Manager': '1'}, json={'code':'1'}).status_code == 400
 
@@ -278,6 +294,7 @@ def test_v2_refresh_is_single_flight_and_device_is_per_account(tmp_path, monkeyp
 
 
 def test_v2_captcha_pending_and_reward_verification(tmp_path, monkeypatch):
+    _stub_login_window(monkeypatch)
     import time, pytest
     from buddy_agent_auth.providers.codebuddy.account_store import _atomic_json
     from buddy_agent_auth.providers.codebuddy.login_jobs import AccountManagerError
@@ -382,6 +399,7 @@ def test_loomy_auto_settings_requires_write_guard(tmp_path):
 
 
 def test_sms_poll_sends_once_and_logs_without_secrets(tmp_path, monkeypatch):
+    _stub_login_window(monkeypatch)
     import time
     store=LoomyAccounts(tmp_path); events=[]; calls=[]
     store.configure_logging(lambda event,**fields: events.append((event,fields)))
@@ -408,6 +426,7 @@ def test_sms_poll_sends_once_and_logs_without_secrets(tmp_path, monkeypatch):
 
 
 def test_sms_cancel_expiry_and_ambiguous_send_never_retries(tmp_path, monkeypatch):
+    _stub_login_window(monkeypatch)
     import time, pytest
     from buddy_agent_auth.providers.codebuddy.login_jobs import AccountManagerError
     store=LoomyAccounts(tmp_path); events=[]; calls=[]

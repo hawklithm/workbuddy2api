@@ -76,7 +76,19 @@ def test_only_the_144_line_is_accepted(monkeypatch, tmp_path):
     assert sandbox.sandbox_path() == binary
 
 
-def test_missing_binary_falls_back(monkeypatch, tmp_path):
+def test_host_browser_cannot_be_selected_by_path_or_hardlink(monkeypatch, tmp_path):
+    host = tmp_path / 'Google/Chrome/Application/chrome.exe'
+    host.parent.mkdir(parents=True)
+    host.write_bytes(b'host')
+    alias = tmp_path / 'alias.exe'
+    alias.hardlink_to(host)
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path))
+    for path in (host, alias):
+        monkeypatch.setenv('LOOMY_SANDBOX_BROWSER', str(path))
+        assert sandbox.sandbox_path() is None
+
+
+def test_missing_binary_disables_sandbox(monkeypatch, tmp_path):
     monkeypatch.setenv('LOOMY_SANDBOX_BROWSER', str(tmp_path / 'absent.exe'))
     assert sandbox.sandbox_path() is None
     monkeypatch.delenv('LOOMY_SANDBOX_BROWSER')
@@ -130,23 +142,29 @@ def test_evidence_browser_uses_sandbox_when_bound(monkeypatch, tmp_path):
     monkeypatch.setenv('LOOMY_SANDBOX_BROWSER', str(binary))
     monkeypatch.setenv('LOOMY_SANDBOX_VERSION', '144.0.7559.132')
     monkeypatch.setattr(browser_module.subprocess, 'Popen', spawn)
-    monkeypatch.setattr(browser_module.tempfile, 'mkdtemp', lambda **k: str(tmp_path / 'loomy-evidence-test'))
-    monkeypatch.setattr(browser_module.tempfile, 'gettempdir', lambda: str(tmp_path))
-    (tmp_path / 'loomy-evidence-test').mkdir()
+    profile = SandboxIdentity(tmp_path).browser_profile('account-a')
+    assert profile == SandboxIdentity(tmp_path).browser_profile('account-a')
+    assert profile != SandboxIdentity(tmp_path).browser_profile('account-b')
+    assert profile.parent == tmp_path.resolve() / '.loomy-browser'
 
     async def run():
         page = browser_module.EvidenceBrowser()
         # The stub process exits immediately, so open() is expected to fail;
         # what matters is which binary the launch command named.
         with pytest.raises(RuntimeError):
-            await page.open('https://loomy.xunfei.cn/auth/desktop/device-evidence', sandbox=(777, 'windows'))
+            await page.open('https://loomy.xunfei.cn/auth/desktop/device-evidence',
+                            sandbox=(777, 'windows'), profile_dir=profile)
         assert captured and str(binary) in captured[0]
+        assert f'--user-data-dir={profile}' in captured[0]
+        await page.close()
+        assert profile.is_dir()
         assert '--fingerprint=777' in captured[0]
 
     asyncio.run(run())
 
 
-def test_evidence_browser_falls_back_to_host(monkeypatch, tmp_path):
+@pytest.mark.parametrize('identity', [None, (777, 'windows')])
+def test_evidence_browser_never_launches_host(monkeypatch, tmp_path, identity):
     from codebuddy_proxy import loomy_evidence_browser as browser_module
 
     captured = []
@@ -162,17 +180,14 @@ def test_evidence_browser_falls_back_to_host(monkeypatch, tmp_path):
 
     monkeypatch.delenv('LOOMY_SANDBOX_BROWSER', raising=False)
     monkeypatch.setattr(browser_module.subprocess, 'Popen', spawn)
-    monkeypatch.setattr(browser_module, '_browser_executable', lambda: 'host-chrome')
-    monkeypatch.setattr(browser_module.tempfile, 'mkdtemp', lambda **k: str(tmp_path / 'loomy-evidence-test'))
-    monkeypatch.setattr(browser_module.tempfile, 'gettempdir', lambda: str(tmp_path))
-    (tmp_path / 'loomy-evidence-test').mkdir()
+    monkeypatch.setattr(sandbox, 'sandbox_path', lambda: None)
 
     async def run():
         page = browser_module.EvidenceBrowser()
         with pytest.raises(RuntimeError):
-            await page.open('https://loomy.xunfei.cn/auth/desktop/device-evidence')
-        assert captured and captured[0][0] == 'host-chrome'
-        assert not any(a.startswith('--fingerprint') for a in captured[0])
+            await page.open('https://loomy.xunfei.cn/auth/desktop/device-evidence',
+                            sandbox=identity, profile_dir=tmp_path.resolve())
+        assert not captured
         assert page.sandboxed is False
 
     asyncio.run(run())
@@ -262,21 +277,18 @@ def test_evidence_browser_applies_emulation_for_sandbox(monkeypatch, tmp_path):
     monkeypatch.setenv('LOOMY_SANDBOX_VERSION', '144.0.7559.132')
     (tmp_path / 'chrome.exe').write_bytes(b'')
     monkeypatch.setattr(browser_module.subprocess, 'Popen', lambda a, **k: Process())
-    monkeypatch.setattr(browser_module.tempfile, 'mkdtemp', lambda **k: str(tmp_path / 'loomy-evidence-test'))
-    monkeypatch.setattr(browser_module.tempfile, 'gettempdir', lambda: str(tmp_path))
-    (tmp_path / 'loomy-evidence-test').mkdir()
 
     async def run():
         page = browser_module.EvidenceBrowser()
         with pytest.raises(RuntimeError):
             await page.open('https://loomy.xunfei.cn/auth/desktop/device-evidence',
-                            sandbox=(488925398, 'windows'))
+                            sandbox=(488925398, 'windows'), profile_dir=tmp_path.resolve())
         seen['emulation'] = page.emulation
         seen['script'] = page.screen_script
         seen['sandboxed'] = page.sandboxed
 
     asyncio.run(run())
-    assert seen['sandboxed'] is True
+    assert seen['sandboxed'] is False  # The stub process exited before initialization.
     assert seen['emulation'] and seen['emulation'][0][0] == 'Emulation.setDeviceMetricsOverride'
     assert seen['script'] and 'availHeight' in seen['script']
 
@@ -309,9 +321,11 @@ def test_send_sms_opens_headed_sandbox_and_closes_it(monkeypatch, tmp_path):
     opened = []
 
     class Browser:
+        sandboxed = True
         def __init__(self): self.closed = False
-        async def open(self, url, *, sandbox=None, headless=True, restrict=True):
-            opened.append({'url': url, 'sandbox': sandbox, 'headless': headless, 'restrict': restrict})
+        async def open(self, url, *, sandbox=None, profile_dir=None, headless=True, restrict=True):
+            opened.append({'url': url, 'sandbox': sandbox, 'profile': profile_dir,
+                           'headless': headless, 'restrict': restrict})
         async def close(self): self.closed = True
 
     monkeypatch.setattr('codebuddy_proxy.loomy_evidence_browser.EvidenceBrowser', Browser)
@@ -333,17 +347,17 @@ def test_send_sms_opens_headed_sandbox_and_closes_it(monkeypatch, tmp_path):
     monkeypatch.setattr(accounts_module.protocol, 'workspace', workspace)
 
     store = accounts_module.LoomyAccounts(tmp_path)
-    store.device_evidence = SimpleNamespace(
-        sandbox=SimpleNamespace(bind=lambda key: (777, 'windows')),
-        close=lambda: None)
+    monkeypatch.setattr(store.device_evidence.sandbox, 'bind', lambda key: (777, 'windows'))
 
     async def run():
         result = await store.send_sms('13800138000')
         assert result.get('sandboxed') is True
+        assert 'verification_url' not in result
         assert opened and opened[0]['headless'] is False, '验证页未用有头模式打开'
         assert opened[0]['restrict'] is False, '验证页不应被资源白名单拦截'
         assert opened[0]['sandbox'] == (777, 'windows'), '未使用账号绑定身份'
         assert 'sms-verification' in opened[0]['url']
+        assert opened[0]['profile'].parent == tmp_path.resolve() / '.loomy-browser'
 
         # 验证通过后应关闭窗口
         await store.verify_sms(result['job_id'])
@@ -354,7 +368,7 @@ def test_send_sms_opens_headed_sandbox_and_closes_it(monkeypatch, tmp_path):
     asyncio.run(run())
 
 
-def test_send_sms_falls_back_when_sandbox_missing(monkeypatch, tmp_path):
+def test_send_sms_blocks_when_sandbox_missing(monkeypatch, tmp_path):
     from codebuddy_proxy import loomy_accounts as accounts_module
 
     monkeypatch.delenv('LOOMY_SANDBOX_BROWSER', raising=False)
@@ -383,11 +397,55 @@ def test_send_sms_falls_back_when_sandbox_missing(monkeypatch, tmp_path):
     store.device_evidence = SimpleNamespace(sandbox=SimpleNamespace(bind=lambda k: (1, 'windows')), close=lambda: None)
 
     async def run():
-        result = await store.send_sms('13800138000')
-        assert not result.get('sandboxed'), '沙盒缺失时不应声称已沙盒打开'
-        assert not opened, '沙盒缺失时不应启动浏览器'
-        # 仍然返回链接，前端可以自己打开
-        assert 'sms-verification' in result['verification_url']
-        await store.cancel_sms(result['job_id'])
+        with pytest.raises(accounts_module.AccountManagerError) as exc:
+            await store.send_sms('13800138000')
+        assert exc.value.status_code == 503
+        assert not opened and not store.jobs
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize('target', [None, 'existing'])
+def test_login_window_failure_cancels_without_returning_url(tmp_path, monkeypatch, target):
+    from codebuddy_proxy import loomy_accounts as accounts
+    from codebuddy_proxy import loomy_evidence_browser as browsers
+    calls = []
+
+    async def workspace(client, path, *args, **kwargs):
+        calls.append(path)
+        if path.endswith('/cancel'):
+            return {}
+        return {'challengeId': 'c', 'claimToken': 'test', 'expiresAt': (time.time()+60)*1000,
+                'verificationUrl': 'https://loomy.xunfei.cn/api/workspace/auth/sms-verification#challengeId=c&pageToken=private'}
+
+    class Unconfirmed:
+        sandboxed = False
+        async def open(self, *args, **kwargs):
+            calls.append('open')
+        async def close(self):
+            calls.append('closed')
+
+    monkeypatch.setattr(sandbox, 'available', lambda: True)
+    monkeypatch.setattr(browsers, 'EvidenceBrowser', Unconfirmed)
+    monkeypatch.setattr(accounts.protocol, 'workspace', workspace)
+    store = accounts.LoomyAccounts(tmp_path)
+    monkeypatch.setattr(store, '_load', lambda: [{'id':'existing'}])
+    with pytest.raises(accounts.AccountManagerError) as error:
+        asyncio.run(store.send_sms('13800138000', target))
+    assert error.value.status_code == 503 and 'private' not in error.value.message
+    assert calls == ['auth/sms-challenges', 'open', 'closed', 'auth/sms-challenges/c/cancel']
+    assert not store.jobs
+
+
+def test_incomplete_initialization_stops_before_navigation(monkeypatch):
+    from codebuddy_proxy.loomy_evidence_browser import EvidenceBrowser
+    calls = []
+    page = EvidenceBrowser()
+    page.emulation = [('init', {}), ('must-not-run', {})]
+    async def reject(method, *args):
+        calls.append(method)
+        raise RuntimeError('test')
+    monkeypatch.setattr(page, 'command', reject)
+    with pytest.raises(RuntimeError):
+        asyncio.run(page._apply_emulation('test'))
+    assert calls == ['init'] and not page.sandboxed

@@ -1554,8 +1554,9 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
     @router.post('/admin/api/loomy/accounts/{account_id}/device-evidence')
     async def loomy_device_evidence_start(account_id: str, request: Request):
         _require_write_header(request)
+        # A browser link cannot enforce isolation, even if a sandbox is installed.
         try:
-            return await loomy_manager().device_evidence.start(account_id)
+            return await loomy_manager().device_evidence.start_manual(account_id)
         except Exception as exc:
             _raise_manager_error(exc)
 

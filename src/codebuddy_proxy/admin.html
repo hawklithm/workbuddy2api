@@ -622,7 +622,6 @@
           <label class="loomy-field" for="loomy-phone"><span data-i18n="loomy.phone">手机号</span><input id="loomy-phone" type="tel" inputmode="numeric" autocomplete="tel" maxlength="11" placeholder="请输入手机号" data-i18n-placeholder="loomy.phonePlaceholder"></label>
           <div class="loomy-field"><label for="loomy-code" data-i18n="loomy.code">短信验证码</label><div class="loomy-code-row"><input id="loomy-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="请输入验证码" data-i18n-placeholder="loomy.codePlaceholder"><button id="loomy-send" class="button" type="button" data-i18n="loomy.send">获取验证码</button></div></div>
           <p id="loomy-status" class="loomy-status" role="status" aria-live="polite"></p>
-          <a id="loomy-verification" target="_blank" rel="noopener noreferrer" hidden>打开 Loomy 人机验证</a>
           <button id="loomy-submit" class="button primary loomy-submit" type="button" data-i18n="loomy.submit">登录并关联</button>
         </div>
       </div>
@@ -872,7 +871,7 @@
           "loomy.submitting": "登录中…",
           "loomy.invalidPhone": "请输入有效的 11 位手机号。",
           "loomy.sent": "验证码已发送，请查收短信。",
-          "loomy.verifyPending": "请打开人机验证链接完成验证，验证通过后将自动发送短信。",
+          "loomy.sandboxBlocked": "无法确认沙箱状态，已阻止打开验证链接。",
           "loomy.verifyInSandbox": "已在隔离浏览器窗口中打开人机验证，请在该窗口完成验证；验证通过后将自动发送短信。",
           "loomy.getCodeFirst": "请先获取验证码。",
           "loomy.invalidCode": "请输入短信验证码。",
@@ -1357,7 +1356,7 @@
           "loomy.submitting": "Signing in…",
           "loomy.invalidPhone": "Enter a valid 11-digit phone number.",
           "loomy.sent": "Verification code sent. Check your messages.",
-          "loomy.verifyPending": "Open the verification link. The code will be sent automatically after verification.",
+          "loomy.sandboxBlocked": "Browser isolation could not be confirmed. Verification blocked.",
           "loomy.verifyInSandbox": "The verification page opened in an isolated browser window. Complete it there; the code will be sent automatically.",
           "loomy.getCodeFirst": "Request a verification code first.",
           "loomy.invalidCode": "Enter your verification code.",
@@ -3801,17 +3800,17 @@
       const loomySend = document.getElementById('loomy-send');
       const loomySubmit = document.getElementById('loomy-submit');
       const loomyClose = document.getElementById('loomy-close');
-      const loomyVerification = document.getElementById('loomy-verification');
       const loomyRewardDialog = document.getElementById('loomy-reward-dialog');
       const loomyRewardFrame = document.getElementById('loomy-reward-frame');
       const loomyRewardStatus = document.getElementById('loomy-reward-status');
       const loomyRewardClose = document.getElementById('loomy-reward-close');
       let loomyReward = null;
-      let loomyJob = null, loomyTarget = null, loomyGeneration = 0, loomyReturnFocus = null, loomyPollTimer = null, loomySmsReady = false, loomySandboxed = false;
+      let loomyJob = null, loomyTarget = null, loomyGeneration = 0, loomyReturnFocus = null, loomyPollTimer = null, loomySmsReady = false;
       let loomyAccounts = [];
       let loomySettings = {auto_checkin_enabled:false}, loomySettingsBusy = false;
       const loomyCheckins = new Map();
       const loomyEvidence = new Map();
+      let loomySandboxAvailable = null;
       function closeLoomyReward(cancel = true) {
         const current = loomyReward; loomyReward = null;
         loomyRewardDialog.hidden = true; loomyRewardFrame.srcdoc = '';
@@ -3847,33 +3846,6 @@
           creditViews.delete(`loomy:${current.account.id}`); closeLoomyReward(false); renderLoomy();
         } catch (error) { if (loomyReward === current) { current.submitting = false; loomyRewardStatus.textContent = error.message; } }
       });
-      async function startLoomyEvidence(account) {
-        const current = loomyEvidence.get(account.id);
-        if (current?.pending) return;
-        const state = {pending:true, message:'正在准备设备资料授权…', url:'', timer:null};
-        loomyEvidence.set(account.id, state); renderLoomy();
-        const base = '/loomy/accounts/' + encodeURIComponent(account.id) + '/device-evidence';
-        try {
-          const started = await request(base, {method:'POST', write:true});
-          if (loomyEvidence.get(account.id) !== state) return;
-          state.url = started.open_url; state.message = '请打开授权页面完成设备资料采集。'; renderLoomy();
-          async function poll() {
-            if (loomyEvidence.get(account.id) !== state || !state.pending) return;
-            try {
-              const result = await request(base + '/poll', {method:'POST', write:true});
-              if (loomyEvidence.get(account.id) !== state || !state.pending) return;
-              if (result.status === 'pending') { state.timer = window.setTimeout(poll, 2000); return; }
-              state.pending = false; state.url = ''; state.status = result.status;
-              state.message = result.status === 'ready' ? '设备资料已获取' : '设备资料未获取，请重新授权'; renderLoomy();
-            } catch (error) {
-              if (loomyEvidence.get(account.id) !== state) return;
-              state.pending = false; state.url = ''; state.message = error.message; renderLoomy();
-              void request(base, {method:'DELETE', write:true}).catch(() => {});
-            }
-          }
-          void poll();
-        } catch (error) { state.pending = false; state.message = error.message; renderLoomy(); }
-      }
       function loomyMessage(message, error = false) {
         loomyStatus.textContent = message;
         loomyStatus.className = error ? 'loomy-status error' : 'loomy-status';
@@ -3887,7 +3859,6 @@
       function openLoomyLogin(target = null, returnFocus = addButton) {
         loomyGeneration += 1; loomyTarget = target; loomyJob = null; loomySmsReady = false; loomyReturnFocus = returnFocus;
         loomyPhone.value = ''; loomyCode.value = ''; loomyMessage(''); loomyBusy(false);
-        loomyVerification.hidden = true; loomyVerification.removeAttribute('href');
         loomyLogin.hidden = false;
         if (loomyPhone.focus) loomyPhone.focus();
       }
@@ -3897,17 +3868,16 @@
         if (job) void request(`/loomy/sms/${encodeURIComponent(job)}`, {method:'DELETE', write:true}).catch(() => {});
         loomyGeneration += 1; loomyLogin.hidden = true; loomyTarget = null;
         loomyPhone.value = ''; loomyCode.value = ''; loomyMessage(''); loomyBusy(false);
-        loomyVerification.hidden = true; loomyVerification.removeAttribute('href');
         if (loomyReturnFocus && loomyReturnFocus.focus) loomyReturnFocus.focus();
       }
       async function refreshLoomy() {
         try {
           const result = await request('/loomy/accounts');
           loomyAccounts = result.accounts || [];
+          loomySandboxAvailable = result.sandbox_available;
           loomySettings = result.settings || {auto_checkin_enabled:false};
           for (const account of loomyAccounts) {
             if (account.checkin && !loomyCheckins.get(account.id)?.busy) loomyCheckins.set(account.id, {busy:false, status:account.checkin.status, message:account.checkin.message || '签到状态未知'});
-            if (loomyEvidence.get(account.id)?.status === 'ready' && account.device_evidence === 'empty') loomyEvidence.delete(account.id);
           }
           renderLoomy();
         } catch (error) { showErrorNotice(error); }
@@ -3939,20 +3909,27 @@
             statusLine.setAttribute('role', 'status');
             statusLine.setAttribute('aria-live', 'polite');
             info.append(statusLine);
+            if (loomySandboxAvailable !== true) info.append(makeText('div', 'account-meta', loomySandboxAvailable === false
+              ? '沙箱不可用，已阻止登录验证和后台设备资料更新。'
+              : '代理未报告沙箱状态，后台保护尚未确认。请重启代理并刷新本页。'));
+            if (account.website_session_present === false) {
+              info.append(makeText('div', 'account-meta', '缺少网站会话，请重新登录此账号。设备资料无法自动更新。'));
+            } else if (account.website_session_present === true) {
+              const expiry = account.model_session_expires_at;
+              const modelState = !Number.isFinite(expiry) ? '模型会话到期时间未知'
+                : expiry <= Date.now() ? '模型会话待续期' : '模型会话到期时间 ' + new Date(expiry).toLocaleString();
+              info.append(makeText('div', 'account-meta', '已保存网站会话 · ' + modelState));
+            }
+            info.append(makeText('div', 'account-meta', account.device_evidence === 'ready' ? '设备资料已获取' : '暂无有效设备资料。授权将在此账号的隔离浏览器中打开。'));
             const evidence = loomyEvidence.get(account.id);
-            if (!evidence && account.device_evidence === 'ready') info.append(makeText('div', 'account-meta', '设备资料已获取'));
             if (evidence) {
               info.append(makeText('div', 'account-meta', evidence.message));
-              if (evidence.url) {
-                const link = document.createElement('a'); link.href = evidence.url; link.target = '_blank'; link.rel = 'noopener noreferrer';
-                link.textContent = '打开 Loomy 设备资料授权'; info.append(link);
-                const cancel = makeButton('取消设备资料授权', 'button small', async () => {
-                  window.clearTimeout(evidence.timer); evidence.pending = false; evidence.url = ''; evidence.message = '已取消设备资料授权'; renderLoomy();
-                  try { await request('/loomy/accounts/' + encodeURIComponent(account.id) + '/device-evidence', {method:'DELETE', write:true}); }
-                  catch (error) { evidence.message = error.message; renderLoomy(); }
-                });
-                info.append(cancel);
-              }
+              if (evidence.pending) info.append(makeButton('取消设备授权', 'button small', async () => {
+                evidence.pending = false; window.clearTimeout(evidence.timer);
+                try { await request('/loomy/accounts/' + encodeURIComponent(account.id) + '/device-evidence', {method:'DELETE', write:true}); }
+                catch (error) { evidence.message = error.message; }
+                loomyEvidence.delete(account.id); renderLoomy();
+              }));
             }
             info.append(renderProviderCredits('loomy', account));
             info.append(renderProviderModels('loomy', account));
@@ -3975,13 +3952,39 @@
             const checkinButton = makeButton('签到', 'button small primary', () => operation(true));
             queryButton.disabled = checkinButton.disabled = checkin.busy;
             const reloginButton = makeButton('重新登录', 'button small', () => openLoomyLogin(account.id, reloginButton));
-            const deviceButton = makeButton('更新设备资料', 'button small', () => startLoomyEvidence(account));
-            deviceButton.disabled = evidence?.pending === true;
+            const deviceButton = makeButton(evidence?.pending ? '设备授权进行中' : '更新设备资料', 'button small', () => startLoomyEvidence(account));
+            deviceButton.disabled = evidence?.pending === true || loomySandboxAvailable !== true;
             actions.append(queryButton, checkinButton, reloginButton, deviceButton,
             makeButton('删除', 'button small', async () => { if (!window.confirm('确定删除该 Loomy 账号？')) return; try { await request(base, {method:'DELETE', write:true}); loomyCheckins.delete(account.id); creditViews.delete(`loomy:${account.id}`); modelViews.delete(`loomy:${account.id}`); await refreshLoomy(); } catch (error) { showErrorNotice(error); } }));
             if (checkin.status === 'verification_required') actions.append(makeButton('完成安全验证', 'button small', () => openLoomyReward(account)));
             card.append(info, actions); loomyList.append(card);
           }
+      }
+      async function startLoomyEvidence(account) {
+        if (loomySandboxAvailable !== true || loomyEvidence.get(account.id)?.pending) return;
+        const state = {pending:true, message:'正在账号隔离浏览器中打开授权页…', timer:null};
+        loomyEvidence.set(account.id, state); renderLoomy();
+        const base = '/loomy/accounts/' + encodeURIComponent(account.id) + '/device-evidence';
+        try {
+          const started = await request(base, {method:'POST', write:true});
+          if (loomyEvidence.get(account.id) !== state) return;
+          if (started.sandboxed !== true) throw new Error(t('loomy.sandboxBlocked'));
+          state.message = '请在该账号绑定的隔离浏览器窗口中完成授权。'; renderLoomy();
+          async function poll() {
+            if (!state.pending || loomyEvidence.get(account.id) !== state) return;
+            try {
+              const result = await request(base + '/poll', {method:'POST', write:true});
+              if (result.status === 'pending') { state.timer = window.setTimeout(poll, 1500); return; }
+              state.pending = false;
+              state.message = result.status === 'ready' ? '设备资料已获取' : '设备授权未完成，请重试';
+              renderLoomy();
+              if (result.status === 'ready') { loomyEvidence.delete(account.id); await refreshLoomy(); }
+            } catch (error) { state.pending = false; state.message = error.message; renderLoomy(); }
+          }
+          await poll();
+        } catch (error) {
+          state.pending = false; state.message = error.message || '设备授权启动失败'; renderLoomy();
+        }
       }
       document.getElementById('loomy-add').addEventListener('click', () => { closeAddDialog(); openLoomyLogin(); });
       loomyClose.addEventListener('click', closeLoomyLogin);
@@ -3990,7 +3993,7 @@
         if (loomyLogin.hidden) return;
         if (event.key === 'Escape') { closeLoomyLogin(); return; }
         if (event.key !== 'Tab') return;
-        const choices = [loomyClose, loomyPhone, loomyCode, loomySend, loomyVerification, loomySubmit].filter(el => !el.disabled && !el.hidden);
+        const choices = [loomyClose, loomyPhone, loomyCode, loomySend, loomySubmit].filter(el => !el.disabled && !el.hidden);
         const first = choices[0], last = choices[choices.length - 1];
         if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
         else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
@@ -3999,7 +4002,7 @@
         const job = loomyJob; loomyGeneration += 1; loomyJob = null; loomySmsReady = false;
         window.clearTimeout(loomyPollTimer); loomyPollTimer = null;
         if (job) void request(`/loomy/sms/${encodeURIComponent(job)}`, {method:'DELETE', write:true}).catch(() => {});
-        loomyCode.value = ''; loomyVerification.hidden = true; loomyVerification.removeAttribute('href'); loomyMessage(''); loomyBusy(false);
+        loomyCode.value = ''; loomyMessage(''); loomyBusy(false);
       });
       loomySend.addEventListener('click', async () => {
         const phone = loomyPhone.value.trim();
@@ -4008,32 +4011,34 @@
         loomyMessage(''); loomyBusy(true, 'send');
         try {
           if (loomyJob) return;
+          if (loomySandboxAvailable !== true) throw new Error(t('loomy.sandboxBlocked'));
           const result = await request('/loomy/sms', {method:'POST', write:true, body:{phone, ...(loomyTarget ? {account_id:loomyTarget} : {})}});
           if (generation !== loomyGeneration) {
             if (result?.job_id) void request(`/loomy/sms/${encodeURIComponent(result.job_id)}`, {method:'DELETE', write:true}).catch(() => {});
             return;
           }
           const job = result.job_id;
-          loomyJob = job; loomyVerification.href = result.verification_url;
-          // The sandbox window is already on screen; keep the link only as a fallback.
-          loomySandboxed = Boolean(result.sandboxed);
+          if (result.sandboxed !== true) {
+            if (job) void request(`/loomy/sms/${encodeURIComponent(job)}`, {method:'DELETE', write:true}).catch(() => {});
+            throw new Error(t('loomy.sandboxBlocked'));
+          }
+          loomyJob = job;
           async function poll() {
             if (generation !== loomyGeneration || loomyJob !== job) return;
             try {
               const result = await request('/loomy/sms/verify', {method:'POST', write:true, body:{job_id:job}});
               if (generation !== loomyGeneration || loomyJob !== job) return;
               if (result.status === 'pending') {
-                loomyVerification.hidden = false;
-                loomyMessage(loomySandboxed ? t('loomy.verifyInSandbox') : t('loomy.verifyPending'));
+                loomyMessage(t('loomy.verifyInSandbox'));
                 loomySend.disabled = true; loomySubmit.disabled = true;
                 loomyPollTimer = window.setTimeout(poll, 750); return;
               }
               if (result.status !== 'sent') throw new Error('人机验证状态无效，请重新获取验证码');
-              loomySmsReady = true; loomyVerification.hidden = true; loomyMessage(t('loomy.sent'));
+              loomySmsReady = true; loomyMessage(t('loomy.sent'));
               loomySend.disabled = false; loomySubmit.disabled = false; if (loomyCode.focus) loomyCode.focus();
             } catch (error) {
               if (generation !== loomyGeneration || loomyJob !== job) return;
-              loomyJob = null; loomySmsReady = false; loomyVerification.hidden = true;
+              loomyJob = null; loomySmsReady = false;
               void request(`/loomy/sms/${encodeURIComponent(job)}`, {method:'DELETE', write:true}).catch(() => {});
               loomySend.disabled = false; loomySubmit.disabled = false; loomyMessage(error.message, true);
             }
@@ -4050,6 +4055,7 @@
         loomyMessage(''); loomyBusy(true, 'login');
         try {
           const result = await request('/loomy/login', {method:'POST', write:true, body:{job_id:loomyJob, code}});
+          loomyCheckins.delete(result.account_id);
           if (generation === loomyGeneration) { closeLoomyLogin(); showNotice(result.initialized ? 'loomy.success' : 'loomy.initUnconfirmed', result.initialized ? 'success' : 'info'); }
           await refreshLoomy();
         } catch (error) { if (generation === loomyGeneration) loomyMessage(error.message, true); }
@@ -4864,7 +4870,7 @@
       els.travelAuto.addEventListener("change", saveTravelSetting);
       document.addEventListener("visibilitychange", handleVisibilityChange);
       window.setInterval(updateCooldownLabels, 1000);
-      window.setInterval(() => { if (loomySettings.auto_checkin_enabled || [...loomyEvidence.values()].some(item => item.status === 'ready')) void refreshLoomy(); }, 60000);
+      window.setInterval(() => { if (loomySettings.auto_checkin_enabled || loomyAccounts.some(item => item.device_evidence === 'ready')) void refreshLoomy(); }, 60000);
       applyLanguage();
       void refreshAccountNotes();
       void loadCompactPolicies().catch(() => {});

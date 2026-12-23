@@ -189,7 +189,8 @@ class LoomyAccounts:
     async def snapshot(self):
         async with self.lock:
             state = self._runtime()
-            return {'accounts': [{'id': a['id'], 'uid': a['uid'], 'phone': a['phone'][:3] + '****' + a['phone'][-4:], 'checkin': state['accounts'].get(a['id']),
+            return {'sandbox_available': sandbox_browser.available(),
+                    'accounts': [{'id': a['id'], 'uid': a['uid'], 'phone': a['phone'][:3] + '****' + a['phone'][-4:], 'checkin': state['accounts'].get(a['id']),
                                   'website_session_present': bool(a.get('website_cookie')),
                                   'model_session_expires_at': a.get('expires_at'),
                                   'device_evidence': 'ready' if self.device_evidence.headers(a) else 'empty'} for a in self._load()],
@@ -201,9 +202,14 @@ class LoomyAccounts:
         async with self.lock:
             if target and not any(a['id'] == target for a in self._load()):
                 raise AccountManagerError('未找到该账号', status_code=404)
+            if not sandbox_browser.available():
+                self._sms_log('sandbox_open', 'blocked')
+                raise AccountManagerError('Loomy 沙箱不可用，已阻止发起登录验证', status_code=503)
             expired = [k for k, v in self.jobs.items() if v['expires'] <= time.time()]
             for key in expired:
-                await self.jobs.pop(key)['client'].aclose()
+                expired_job = self.jobs.pop(key)
+                await self._close_verification(expired_job)
+                await expired_job['client'].aclose()
             if len(self.jobs) >= 8:
                 raise AccountManagerError('登录任务过多', status_code=429)
             client = httpx.AsyncClient(timeout=30, follow_redirects=False)
@@ -233,40 +239,49 @@ class LoomyAccounts:
             job_id = uuid.uuid4().hex
             self.jobs[job_id] = {'phone': phone, 'target': target, 'expires': min(time.time() + 180, challenge['expiresAt'] / 1000), 'client': client, 'challenge': cid, 'claim': claim}
             self._sms_log('challenge_create', 'success', job_id=job_id)
-            result = {'job_id': job_id, 'verification_url': url,
-                      'expires_in': max(0, int(self.jobs[job_id]['expires'] - time.time()))}
-            # Open the challenge on the account's virtual device so the person can
-            # solve it without exposing the host. Falls back to the link below.
-            if await self._open_verification(job_id, url):
-                result['sandboxed'] = True
-            return result
+            try:
+                if not await self._open_verification(job_id, url):
+                    raise AccountManagerError('Loomy 沙箱打开失败，已停止验证，不会使用本机浏览器', status_code=503)
+                return {'job_id': job_id, 'sandboxed': True,
+                        'expires_in': max(0, int(self.jobs[job_id]['expires'] - time.time()))}
+            except BaseException:
+                failed = self.jobs.pop(job_id, None)
+                if failed:
+                    await self._cancel_sms_job(job_id, failed)
+                raise
 
     async def _open_verification(self, job_id, url):
-        """Show the challenge in a headed sandbox window; False to fall back."""
+        """Show the challenge in a sandbox or reject it without sharing the URL."""
         from codebuddy_proxy.loomy_evidence_browser import EvidenceBrowser
         job = self.jobs.get(job_id)
         if job is None:
             self._sms_log('sandbox_open', 'skipped_no_job', job_id=job_id)
             return False
         if not sandbox_browser.available():
-            # Recorded so a missing build is visible instead of a silent fallback.
             self._sms_log('sandbox_open', 'skipped_unconfigured', job_id=job_id)
             return False
         try:
-            identity = self.device_evidence.sandbox.bind(job_id)
+            identity_key = job.get('target') or ('login-' + hashlib.sha256(job['phone'].encode()).hexdigest())
+            identity = self.device_evidence.sandbox.bind(identity_key)
+            profile_dir = self.device_evidence.sandbox.browser_profile(identity_key)
         except (ValueError, AttributeError, OSError) as exc:
             self._sms_log('sandbox_identity', 'failed', job_id=job_id, error=exc)
             return False
         browser = EvidenceBrowser()
         try:
             await asyncio.wait_for(
-                browser.open(url, sandbox=identity, headless=False, restrict=False), 20)
-        except Exception as exc:
+                browser.open(url, sandbox=identity, profile_dir=profile_dir,
+                             headless=False, restrict=False), 20)
+            if not browser.sandboxed:
+                raise RuntimeError('未确认沙箱状态')
+        except (Exception, asyncio.CancelledError) as exc:
             self._sms_log('sandbox_open', 'failed', job_id=job_id, error=exc)
             try:
                 await browser.close()
             except Exception:
                 pass
+            if isinstance(exc, asyncio.CancelledError):
+                raise
             return False
         job['browser'] = browser
         self._sms_log('sandbox_open', 'shown', job_id=job_id)
@@ -285,6 +300,9 @@ class LoomyAccounts:
         async with self.lock:
             job = self.jobs.get(job_id)
             if not job or job['expires'] <= time.time():
+                if job:
+                    self.jobs.pop(job_id)
+                    await self._cancel_sms_job(job_id, job)
                 self._sms_log('challenge_status', 'expired', job_id=job_id)
                 raise AccountManagerError('登录任务已过期，请重新获取验证码', status_code=400)
             if job.get('msgid'):
@@ -325,6 +343,9 @@ class LoomyAccounts:
             job = self.jobs.pop(job_id, None)
         if job is None:
             return {'ok': True}
+        return await self._cancel_sms_job(job_id, job)
+
+    async def _cancel_sms_job(self, job_id, job):
         try:
             await self._close_verification(job)
             if not job.get('send_attempted'):

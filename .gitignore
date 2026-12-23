@@ -24,6 +24,9 @@ logs/
 # Mock data (may contain sensitive info)
 fixtures/
 
+# Persistent Loomy browser profiles may contain signed-in sessions.
+.loomy-browser/
+
 # IDE
 .vscode/
 .idea/
