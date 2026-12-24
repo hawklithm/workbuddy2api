@@ -392,7 +392,7 @@ def provider_defaults(manager, pinned_client=None):
 
 
 async def list_candidates(app, manager, refresh=False, defaults=None, include_metadata=False, mappings=None,
-                          *, failed_accounts=None):
+                          *, failed_accounts=None, workbuddy_only=False):
     """List non-static catalogs, optionally collecting (provider, account_id) failures."""
     from codebuddy_proxy.trae_models import models_for_account
     from codebuddy_proxy.model_mappings import ModelMappings, MappingError, provider_scope
@@ -403,14 +403,17 @@ async def list_candidates(app, manager, refresh=False, defaults=None, include_me
         from codebuddy_proxy.session_routing import SessionRouting
         relogin = await asyncio.to_thread(SessionRouting(manager.store.root).login_required)
         work = [record for record in work if record['id'] not in relogin]
-    trae = getattr(manager, 'trae_accounts', None)
-    trae_records = trae.snapshot()['accounts'] if trae is not None else []
-    loomy = get_loomy_accounts(manager)
-    loomy_records = (await loomy.snapshot())['accounts'] if loomy is not None else []
-    dumate = get_dumate_accounts(manager)
-    dumate_records = (await dumate.snapshot())['accounts'] if dumate is not None else []
-    codearts = get_codearts_accounts(manager)
-    codearts_records = (await codearts.snapshot())['accounts'] if codearts is not None else []
+    # 1. A WorkBuddy-only retry must not read or refresh unrelated providers.
+    trae_records, loomy_records, dumate_records, codearts_records = [], [], [], []
+    if not workbuddy_only:
+        trae = getattr(manager, 'trae_accounts', None)
+        trae_records = trae.snapshot()['accounts'] if trae is not None else []
+        loomy = get_loomy_accounts(manager)
+        loomy_records = (await loomy.snapshot())['accounts'] if loomy is not None else []
+        dumate = get_dumate_accounts(manager)
+        dumate_records = (await dumate.snapshot())['accounts'] if dumate is not None else []
+        codearts = get_codearts_accounts(manager)
+        codearts_records = (await codearts.snapshot())['accounts'] if codearts is not None else []
     if defaults is not None:
         work = [record for record in work if record['id'] == defaults.get('workbuddy')]
         trae_records = [record for record in trae_records if record['id'] == defaults.get('trae')]
@@ -440,12 +443,12 @@ async def list_candidates(app, manager, refresh=False, defaults=None, include_me
         from codebuddy_proxy.codearts_gateway import models_for_account
         result = await models_for_account(codearts, record['id'], refresh)
         return result.get('data'), 'live'
-    # Keep each account paired with its fetcher even when the request raises.
+    # 2. Keep each account paired with its fetcher even when the request raises.
     sources = [(provider, record, fetch) for provider, records, fetch in (
         ('workbuddy', work, wb), ('trae', trae_records, tr), ('loomy', loomy_records, lm),
         ('dumate', dumate_records, dm), ('codearts', codearts_records, ca),
     ) for record in records]
-    for region in ('cn', 'global'):
+    for region in (() if workbuddy_only else ('cn', 'global')):
         accounts = get_qoder_accounts(manager, region, create=False)
         if accounts is None:
             continue
@@ -458,7 +461,7 @@ async def list_candidates(app, manager, refresh=False, defaults=None, include_me
         sources.extend((provider, r, qd) for r in records if defaults is None or r['id'] == defaults.get(provider))
     results = await asyncio.gather(*(fetch(record) for _, record, fetch in sources), return_exceptions=True)
     models, failed = {}, 0
-    for (provider, record, _), result in zip(sources, results):
+    for (provider, record, _), result in zip(sources, results, strict=True):
         if isinstance(result, BaseException) or result is None or not isinstance(result[0], list):
             failed += 1
             if failed_accounts is not None:

@@ -29,33 +29,33 @@ from dataclasses import dataclass
 @dataclass
 class ToolMarkupTag:
     """工具标记标签"""
-    start: int
-    end: int
-    name_start: int
-    name_end: int
-    name: str
-    closing: bool
-    self_closing: bool
-    dsml_like: bool
-    canonical: bool
-    attributes: str = ""
+    start: int  # 标签左尖括号位置
+    end: int  # 右尖括号位置（含）
+    name_start: int  # 标签名起点，包含可选前缀
+    name_end: int  # 标签名结束位置（不含）
+    name: str  # 规范化后的标签名
+    closing: bool  # 是否为结束标签
+    self_closing: bool  # 是否以 /> 自闭合
+    dsml_like: bool  # 是否带 DSML 前缀
+    canonical: bool  # 是否使用普通 XML 形式
+    attributes: str = ""  # 未解析的属性文本
 
 
 @dataclass
 class XMLElementBlock:
     """XML 元素块"""
-    start: int
-    end: int
-    attrs: str
-    body: str
+    start: int  # 起始标签位置
+    end: int  # 结束标签之后的位置，可直接用于切片
+    attrs: str  # 起始标签的属性原文
+    body: str  # 配对标签之间的文本
 
 
 @dataclass
 class ParsedToolCall:
     """解析后的工具调用"""
-    id: str
-    type: str
-    function: Dict[str, Any]
+    id: str  # 客户端关联工具结果的调用 ID
+    type: str  # OpenAI 工具类型，当前为 function
+    function: Dict[str, Any]  # 包含函数名和 JSON 参数字符串
 
 
 # ============================================================================
@@ -587,68 +587,29 @@ def parse_single_xml_tool_call(block: XMLElementBlock) -> Tuple[Optional[ParsedT
 
 # ============================================================================
 # 工具调用解析
-def find_invoke_blocks(text: str) -> List[XMLElementBlock]:
-    """查找所有 <invoke> 块（跳过忽略区域）"""
-    blocks = []
-    i = 0
-    
-    while i < len(text):
-        # 使用新的忽略区域检测
-        tag, found = find_tool_markup_tag_outside_ignored(text, i)
-        
-        if not found:
-            break
-        
-        if tag.name == "invoke" and not tag.closing:
-            close_tag, found_close = find_matching_tool_markup_close(text, tag)
-            
-            if found_close:
-                blocks.append(XMLElementBlock(
-                    start=tag.start,
-                    end=close_tag.end + 1,
-                    tag_name=tag.name,
-                    attrs=tag.attributes,
-                    body=text[tag.end + 1:close_tag.start]
-                ))
-                i = close_tag.end + 1
-                continue
-        
-    return OpenAIToolCall(
-        id=f"call_{tool_name}_{id(params)}",
-        type="function",
-        function={
-            "name": tool_name,
-            "arguments": json.dumps(params, ensure_ascii=False)
-        }
-    )
-    return tool_call, True
-
+# ============================================================================
 
 def find_invoke_blocks(text: str) -> List[XMLElementBlock]:
-    """查找所有 <invoke> 块"""
+    """提取完整的 invoke 块，忽略代码、注释和不完整标签。"""
     blocks = []
     i = 0
-    
     while i < len(text):
+        # 1. 每次至少越过当前标签，避免残缺调用阻塞后续扫描。
         tag, found = find_tool_markup_tag_outside_ignored(text, i)
         if not found:
             break
-        
-        if tag.name == "invoke" and not tag.closing:
-            close_tag, found_close = find_matching_tool_markup_close(text, tag)
-            if found_close:
-                blocks.append(XMLElementBlock(
-                    start=tag.start,
-                    end=close_tag.end + 1,
-                    attrs=tag.attributes,
-                    body=text[tag.end + 1:close_tag.start]
-                ))
-                i = close_tag.end + 1
-            else:
-                i = tag.end + 1
-        else:
-            i = tag.end + 1
-    
+        i = tag.end + 1
+        if tag.name != "invoke" or tag.closing or tag.self_closing:
+            continue
+
+        # 2. 仅消费配对成功的块，保留原文中的半开区间。
+        close_tag, matched = find_matching_tool_markup_close(text, tag)
+        if matched:
+            blocks.append(XMLElementBlock(
+                start=tag.start, end=close_tag.end + 1,
+                attrs=tag.attributes, body=text[i:close_tag.start],
+            ))
+            i = close_tag.end + 1
     return blocks
 
 

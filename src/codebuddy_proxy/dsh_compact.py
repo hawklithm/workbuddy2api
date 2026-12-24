@@ -6,6 +6,9 @@ import time
 from contextlib import closing
 from pathlib import Path
 
+from buddy_agent_auth.providers.codebuddy.account_store import _restore_file
+from buddy_agent_auth.providers.codebuddy.session_security import secure_session_file
+
 LEASE_SECONDS = 300
 RETRY_SECONDS = 60
 
@@ -55,11 +58,17 @@ def valid_threshold(value):
 
 
 def complete_balance(data):
+    """Only accept complete balances representable by SQLite REAL values."""
     if (not isinstance(data, dict) or data.get('partial') or
             data.get('status') in ('error', 'partial', 'unknown', 'unavailable')):
         return None
     n = data.get('remaining')
-    return n if type(n) in (float, int) and n >= 0 and math.isfinite(n) else None
+    if type(n) not in (float, int) or n < 0:
+        return None
+    try:
+        return n if math.isfinite(n) else None
+    except OverflowError:
+        return None
 
 
 class CompactStore:
@@ -69,7 +78,7 @@ class CompactStore:
         self.key_path = Path(root) / 'dsh-compact.key'
 
     def authorized(self, key):
-        if not key or not key.isascii() or len(key) != 64:
+        if not key or not key.isascii() or len(key) != 64 or self.key_path.is_symlink():
             return False
         try:
             return secrets.compare_digest(self.key_path.read_text(encoding='ascii').strip(), key)
@@ -83,16 +92,26 @@ class CompactStore:
             return [dict(provider=p, account_id=a, threshold=t, switch_after=bool(s))
                     for p, a, t, s in db.execute('SELECT provider,account,threshold,switch_after FROM compact_settings')]
 
+    def _ensure_key(self):
+        """Create the plugin key atomically under the settings write lock."""
+        # 1. Harden existing installations without changing the shared key.
+        if self.key_path.is_symlink():
+            raise ValueError('Invalid compaction key path')
+        if self.key_path.exists():
+            secure_session_file(self.key_path)
+            if self.key_path.stat().st_size:
+                return
+        # 2. Use the credential store's protected byte writer, including Windows ACLs.
+        _restore_file(self.key_path, secrets.token_hex(32).encode('ascii'))
+
     def configure(self, provider, account, threshold, switch_after):
+        """Invalidate in-flight receipts on a policy change, preserving completed holds."""
         with closing(self.routes.connect()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             if threshold is None:
                 db.execute('DELETE FROM compact_settings WHERE provider=? AND account=?', (provider, account))
             else:
-                if not self.key_path.exists():
-                    with self.key_path.open('x', encoding='ascii') as fp:
-                        self.key_path.chmod(0o600)
-                        fp.write(secrets.token_hex(32))
+                self._ensure_key()
                 db.execute('INSERT OR REPLACE INTO compact_settings VALUES (?,?,?,?)',
                            (provider, account, threshold, int(switch_after)))
             db.execute('DELETE FROM compact_events WHERE provider=? AND account=?', (provider, account))
@@ -162,10 +181,12 @@ class CompactStore:
         return self.try_claim(session, model, policy, remaining, observed_ns)[0]
 
     def try_claim(self, session, model, policy, remaining, observed_ns=None):
+        """Atomically revalidate the route and lease one compaction per session and account."""
         provider, account, threshold, _, _ = policy
         now = time.time()
         with closing(self.routes.connect()) as db, db:
             db.execute('BEGIN IMMEDIATE')
+            # 1. A balance query can race with rule edits and account changes.
             if self._lookup(db, session, model) != policy:
                 return None, 'route_or_rule_changed'
             if not self._observe(db, provider, account, remaining, observed_ns or time.time_ns()):
@@ -176,6 +197,7 @@ class CompactStore:
                 return None, 'at_or_above_threshold'
             if db.execute('SELECT 1 FROM compact_holds WHERE session=?', (session,)).fetchone():
                 return None, 'awaiting_balance_increase'
+            # 2. Check both lease scopes before issuing the single-use receipt.
             conflict = db.execute("""SELECT state,session FROM compact_events WHERE
                 (session=? AND ((state='running' AND until>?)
                     OR (model=? AND provider=? AND account=? AND state='retry' AND until>?)))
@@ -191,6 +213,7 @@ class CompactStore:
             return event, None
 
     def finish(self, session, model, event, status):
+        """Accept only an unexpired receipt for the still-active route."""
         now = time.time()
         with closing(self.routes.connect()) as db, db:
             db.execute('BEGIN IMMEDIATE')
@@ -231,7 +254,8 @@ async def claim_compaction(manager, store, session, model, *, idle=False, trace=
                                                     max_age=0 if idle else 10), timeout=2)
     except (asyncio.TimeoutError, TimeoutError):
         return skip('balance_timeout')
-    except Exception:
+    except Exception as exc:
+        fields['error_type'] = type(exc).__name__
         return skip('balance_error')
     remaining = complete_balance(data)
     if remaining is None:

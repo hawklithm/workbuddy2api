@@ -6,20 +6,23 @@ import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'src'))
 
 from codebuddy_proxy.codebuddy_client_demo import CodeBuddyClient
-import json
+from codebuddy_proxy.routing_diagnostics import safe_headers
 
 def main():
+    """仅展示会话字段名和经过筛选的请求头。"""
+    # 1. 不序列化本地登录凭据。
     client = CodeBuddyClient()
     
     print("=" * 60)
     print("当前Session信息")
     print("=" * 60)
-    print(json.dumps(client.session, indent=2, ensure_ascii=False))
+    print("字段", sorted(client.session))
     
     print("\n" + "=" * 60)
     print("auth_headers() 输出")
     print("=" * 60)
-    headers = client.auth_headers()
+    # 2. 调试和录制工具使用相同的请求头白名单。
+    headers = safe_headers(client.auth_headers())
     for k, v in headers.items():
         print(f"{k}: {v}")
     

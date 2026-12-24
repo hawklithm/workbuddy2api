@@ -396,16 +396,16 @@ def _drift_mac(value: str) -> str:
 
 @dataclass(frozen=True)
 class Hardware:
-    pc_uuid: str = field(repr=False)
-    pc_serial: str = field(repr=False)
-    model: str
-    brand: str
-    cpu: str
-    os_name: str
-    os_version: str
-    os_release: str
-    mac: str = field(default="", repr=False)
-    local_device_id: str | None = field(default=None, repr=False)
+    pc_uuid: str = field(repr=False)  # 主机 UUID
+    pc_serial: str = field(repr=False)  # 主机序列号
+    model: str  # 设备型号
+    brand: str  # 设备品牌
+    cpu: str  # 处理器名称
+    os_name: str  # 系统名称
+    os_version: str  # 系统版本
+    os_release: str  # 系统发行版
+    mac: str = field(default="", repr=False)  # 网卡地址
+    local_device_id: str | None = field(default=None, repr=False)  # 本地设备标识
 
     @classmethod
     def allocate(cls) -> "Hardware":

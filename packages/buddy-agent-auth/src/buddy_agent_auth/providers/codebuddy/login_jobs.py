@@ -10,7 +10,7 @@ import uuid
 from typing import Any
 from urllib.parse import urlsplit
 from .backend_profile import profile_for_key, resolve_backend
-from .client import CodeBuddyClient, CodeBuddyError
+from .client import CodeBuddyClient, CodeBuddyError, _expiry_ms
 
 class AccountManagerError(CodeBuddyError):
     """Expected account error safe for a local management interface."""
@@ -24,19 +24,19 @@ _PUBLIC_JOB_FIELDS = ("id", "backend", "status", "auth_url", "error", "account_i
 
 @dataclass(slots=True)
 class _LoginJob:
-    id: str
-    backend: str
-    created_at: float
-    target_account_id: str | None = None
-    target_endpoint: str | None = None
-    status: str = "pending"
-    auth_url: str | None = None
-    error: str | None = None
-    account_id: str | None = None
-    updated_at: float = field(default_factory=time.monotonic)
-    cancel_event: threading.Event = field(default_factory=threading.Event)
-    lock: threading.RLock = field(default_factory=threading.RLock)
-    future: Future[Any] | None = None
+    id: str  # 用于查询和取消的任务标识
+    backend: str  # 目标区域键
+    created_at: float  # 创建时的单调时钟读数（秒）
+    target_account_id: str | None = None  # 重新登录时必须匹配的账号
+    target_endpoint: str | None = None  # 重新登录时锁定的服务地址
+    status: str = "pending"  # 任务当前阶段或终态
+    auth_url: str | None = None  # 等待用户授权的临时链接，禁止写入日志
+    error: str | None = None  # 供管理界面展示的错误摘要
+    account_id: str | None = None  # 成功导入后返回的账号标识
+    updated_at: float = field(default_factory=time.monotonic)  # 最近一次状态变化的单调时钟读数（秒）
+    cancel_event: threading.Event = field(default_factory=threading.Event)  # 通知后台任务结束轮询
+    lock: threading.RLock = field(default_factory=threading.RLock)  # 保护状态和登录结果的互斥锁
+    future: Future[Any] | None = None  # 执行器中的登录任务句柄
 
 
 class WorkBuddyLoginJobs:
@@ -391,11 +391,7 @@ def _client_has_usable_auth(client: Any) -> bool:
         return False
     access_token = auth.get("accessToken")
     if isinstance(access_token, str) and access_token.strip():
-        expires_at = auth.get("expiresAt")
-        try:
-            expires_ms = int(expires_at or 0)
-        except (TypeError, ValueError, OverflowError):
-            expires_ms = 1
+        expires_ms = _expiry_ms(auth)
         if not expires_ms or expires_ms > int(time.time() * 1000) + 60_000:
             return True
     refresh_token = auth.get("refreshToken")

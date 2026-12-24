@@ -384,3 +384,60 @@ def test_loomy_400_emits_safe_shape_without_changing_error(monkeypatch):
     assert any(item['event']=='loomy_request_shape' for item in events)
     assert any(item['event']=='loomy_upstream_error' and item['upstream_code']=='400' for item in events)
     assert 'SECRET_PROMPT' not in str(events) and 'SECRET_SESSION' not in str(events)
+
+
+def test_log_sinks_redact_credentials_and_verbose_payloads(monkeypatch):
+    import codebuddy_proxy.__main__ as proxy
+
+    records = []
+    logger = SimpleNamespace(info=records.append)
+    state = proxy.ProxyState(None, None, None, verbose_llm=True, logger=logger, json_logger=logger)
+    monkeypatch.setattr(proxy, "proxy_state", state)
+    headers = {"Authorization": "Bearer PRIVATE_ACCESS", "X-IDE-Token": "PRIVATE_IDE",
+               "Cookie": "a=PRIVATE_COOKIE", "X-Machine-Id": "PRIVATE_MACHINE"}
+    proxy.diagnostic("upstream_ide_headers", **headers)
+    state.write_log("test", headers=headers, request_id="req1", invalid_token=True,
+                    error='Basic PRIVATE_BASIC password="PRIVATE PASSWORD" api_key=PRIVATE_KEY')
+    state.write_body_log("raw", b"PRIVATE_SSE")
+    body = {"model": "m", "messages": [{"role": "user", "content": "PRIVATE_PROMPT"}]}
+    proxy.log_client_request("POST", "/v1/chat/completions", body)
+    proxy.log_upstream_request("openai", body)
+    proxy.log_upstream_response("openai", "PRIVATE_RESPONSE")
+    assert headers["Authorization"] == "Bearer PRIVATE_ACCESS"
+    assert "PRIVATE" not in str(records)
+    assert len(records) >= 7
+    assert json.loads(records[1])["request_id"] == "req1"
+    assert json.loads(records[1])["invalid_token"] is True
+    assert "content_length" in str(records)
+
+
+def test_safe_debug_headers_deny_unknown_values():
+    from codebuddy_proxy.routing_diagnostics import safe_headers
+    result = safe_headers({"AUTHORIZATION": "short", "X-IDE-Token": "short", "X-Custom": "short",
+                           "Set-Cookie": "short", "X-IDE-Version": "1.2.3"})
+    assert "short" not in str(result)
+    assert result["X-IDE-Version"] == "1.2.3"
+
+
+def test_debug_scripts_never_print_secrets(monkeypatch, capsys):
+    import debug_headers
+    import intercept_headers
+
+    headers = {"X-Product-Code": "codebuddy", "Authorization": "short-secret",
+               "X-Machine-Id": "machine-secret", "X-Other": "other-secret"}
+    client = SimpleNamespace(session={"auth": {"accessToken": "session-secret"}}, auth_headers=lambda: headers)
+    monkeypatch.setattr(debug_headers, "CodeBuddyClient", lambda: client)
+    debug_headers.main()
+
+    async def run():
+        transport = httpx.MockTransport(lambda request: httpx.Response(200, text="ok"))
+        async with httpx.AsyncClient(transport=transport) as http:
+            async with http.stream("POST", "https://example.test/?key=query-secret", headers=headers) as response:
+                assert await response.aread() == b"ok"
+
+    original = httpx.AsyncClient.send
+    monkeypatch.setattr(intercept_headers, "main", lambda: asyncio.run(run()))
+    intercept_headers.run()
+    assert httpx.AsyncClient.send is original
+    output = capsys.readouterr().out
+    assert "CodeBuddy POST" in output and "secret" not in output

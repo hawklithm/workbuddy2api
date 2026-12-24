@@ -417,6 +417,7 @@ def test_disable_while_post_waits_for_concurrency_slot_blocks_requester():
     async def scenario():
         manager = FakeManager(enabled=True)
         service = None
+        holder = None
         hold_started = asyncio.Event()
         release_hold = asyncio.Event()
         post_calls = []
@@ -430,6 +431,7 @@ def test_disable_while_post_waits_for_concurrency_slot_blocks_requester():
                 service._semaphore.release()
 
         async def requester(client, method, path):
+            nonlocal holder
             if path == STATUS_PATH:
                 holder = asyncio.create_task(hold_slot_after_status())
                 await asyncio.sleep(0)  # Queue the holder ahead of the next request.
@@ -453,7 +455,7 @@ def test_disable_while_post_waits_for_concurrency_slot_blocks_requester():
         manager.settings["auto_checkin_enabled"] = False
         service._apply_settings_change(True)  # Stale enable callback reads persisted off.
         release_hold.set()
-        await task
+        await asyncio.gather(holder, task)
         assert post_calls == []
         assert ("acct-a", "2026-10-24") not in service._post_started
         assert service.snapshot("acct-a")["status"] == "unchecked"
@@ -772,7 +774,6 @@ def test_random_followup_rechecks_account_and_target_date(invalidate):
 
 def test_default_billing_requester_is_bound_to_target_and_records_429_without_switch(monkeypatch):
     manager = FakeManager(("acct-a", "acct-b"), active="acct-a")
-    target = manager.store.clients["acct-b"]
     auth_options = []
 
     class BillingClient(FakeClient):
@@ -788,7 +789,6 @@ def test_default_billing_requester_is_bound_to_target_and_records_429_without_sw
             return {"Authorization": f"Bearer {self.account_id}"}
 
     manager.store.clients["acct-b"] = BillingClient("acct-b")
-    client = manager.store.clients["acct-b"]
     real_async_client = httpx.AsyncClient
     requests = []
 

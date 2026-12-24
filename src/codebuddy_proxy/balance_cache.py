@@ -1,7 +1,6 @@
 """Short-lived account balances shared by routing and manual queries."""
 import asyncio
 import logging
-import math
 import time
 from time import time_ns
 
@@ -56,8 +55,10 @@ class BalanceCache:
                     try:
                         await asyncio.to_thread(CompactStore(root).observe, provider, account,
                                                 remaining, entry['observed_ns'])
-                    except Exception:
-                        logging.getLogger(__name__).warning('Failed to record compaction balance', exc_info=True)
+                    except Exception as exc:
+                        logging.getLogger(__name__).warning(
+                            'Failed to record compaction balance provider=%s error_type=%s',
+                            provider, type(exc).__name__)
             return value
 
         entry = {'expires': 0, 'completed': 0, 'observed_ns': time_ns()}
@@ -71,10 +72,8 @@ class BalanceCache:
 
 
 def confirmed_empty(data):
-    if not isinstance(data, dict) or data.get('partial') is True or data.get('status') in ('partial', 'error', 'unknown', 'unavailable'):
-        return False
-    remaining = data.get('remaining')
-    return type(remaining) in (int, float) and math.isfinite(remaining) and remaining == 0
+    """A partial or invalid balance must never exclude a routing candidate."""
+    return complete_balance(data) == 0
 
 
 balance_cache = BalanceCache()

@@ -68,7 +68,7 @@ def test_unknown_nonclaimable_or_invalid_campaign_never_posts(tmp_path, monkeypa
         for value in (row('unknown'), row('checked'), row('unchecked', claimable=False),
                       row('unchecked', campaign=None, claimable=True), row('unchecked', campaign=True, claimable=True),
                       {**row('unchecked', claimable=True), 'checked_at': module.time.time() - 86400}):
-            async def status(*args): return value
+            async def status(*args, value=value): return value
             monkeypatch.setattr(gateway, 'checkin_status_for_account', status)
             await a.checkin('a')
         assert sent == []

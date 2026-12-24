@@ -39,3 +39,7 @@ codebuddy_proxy = ["models_config.*.json", "admin.html", "default_prompt.md", "t
 dev = [
     "pytest>=7.4.0",
 ]
+
+[tool.pytest.ini_options]
+# Keep local backups out of collection without hiding tests in the source tree.
+norecursedirs = [".*", "archive", "build", "dist", "node_modules", "*.egg", "venv", "__pycache__"]

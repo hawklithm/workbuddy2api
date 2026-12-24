@@ -13,7 +13,6 @@ from pathlib import Path
 from email.utils import formatdate
 from urllib.parse import quote
 
-import httpx
 
 ACCOUNT_URL = 'https://account.xfinfr.com'
 API_URL = 'https://loomyad.xunfei.cn/api/v1'

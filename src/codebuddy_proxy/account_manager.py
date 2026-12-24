@@ -209,6 +209,7 @@ class AccountManager(WorkBuddyLoginJobs):
         model: str | None = None,
         excluded_account_ids: set[str] | None = None,
         allow_switch: bool = True,
+        eligible_account_ids: set[str] | None = None,
     ) -> Any | None:
         """Record a model-scoped 429 and optionally switch within the same region."""
 
@@ -276,6 +277,7 @@ class AccountManager(WorkBuddyLoginJobs):
                     if (
                         not isinstance(candidate_id, str)
                         or candidate_id in excluded
+                        or (eligible_account_ids is not None and candidate_id not in eligible_account_ids)
                         or candidate.get("backend") != backend
                         or candidate.get("endpoint") != endpoint
                     ):

@@ -22,9 +22,9 @@ ACTIVE_URL = "https://log.snssdk.com/service/2/app_alert_check/"
 
 @dataclass(frozen=True)
 class Registration:
-    device_id: str = field(repr=False)
-    install_id: str = field(repr=False)
-    region: str
+    device_id: str = field(repr=False)  # 已注册的设备标识
+    install_id: str = field(repr=False)  # 安装实例标识
+    region: str  # 关联的服务区域
 
 
 def registration_request(hardware: Hardware, version: str, now: float | None = None, *,

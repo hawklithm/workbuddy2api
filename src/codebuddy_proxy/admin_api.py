@@ -430,18 +430,21 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
 
     @router.post('/admin/api/dsh-compact/{action}')
     async def compact_control(action: str, request: Request):
+        """Validate local plugin claims and receipts without logging the control key."""
         from codebuddy_proxy.dsh_compact import CompactStore, claim_compaction
         from codebuddy_proxy.routing_diagnostics import RouteTrace
         _require_write_header(request)
         manager = get_manager()
         store = CompactStore(manager.store.root)
-        if not store.authorized(_one_header(request, 'x-dsh-compact-key')):
+        # 1. Authenticate before parsing the request or reading session state.
+        if not await asyncio.to_thread(store.authorized, _one_header(request, 'x-dsh-compact-key')):
             raise HTTPException(403, '插件未授权')
         data = await _read_json_object(request, _MAX_SETTINGS_BODY)
         session, model = data.get('session_hash'), data.get('model')
         if (not isinstance(session, str) or not re.fullmatch('[a-f0-9]{64}', session)
                 or not isinstance(model, str) or not 0 < len(model) <= 256 or not model.isprintable()):
             raise HTTPException(400, '会话或模型无效')
+        # 2. Correlate by hash and model, never by the opaque receipt.
         trace = RouteTrace(event_logger, session_hash=session, public_model=model)
         if (action == 'claim' and not set(data) - {'session_hash', 'model', 'idle'}
                 and type(data.get('idle', False)) is bool):

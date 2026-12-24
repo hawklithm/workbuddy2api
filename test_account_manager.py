@@ -427,7 +427,6 @@ def test_retry_after_zero_and_http_date_are_supported_and_expire_without_poll_wr
     manager = AccountManager(store)
     try:
         fixed_now = time.time()
-        zero_deadline = fixed_now
         date_deadline = fixed_now + 75
         date_value = format_datetime(
             datetime.fromtimestamp(date_deadline, timezone.utc), usegmt=True

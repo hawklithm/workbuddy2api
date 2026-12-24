@@ -8,7 +8,6 @@ import time
 import uuid
 from urllib.parse import urlencode
 
-import httpx
 
 WEBSITE = 'https://qoder.com.cn'
 OPENAPI = 'https://openapi.qoder.com.cn'

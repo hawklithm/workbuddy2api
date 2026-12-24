@@ -1864,6 +1864,10 @@ async function verifyLoomyLoginDialog() {
   const poll = [...timers.timeouts.values()].find(item => item.delay === 750);
   assert.ok(poll); await poll.fn();
   assert.equal(elements['loomy-status'].textContent, '验证码已发送，请查收短信。');
+  elements['loomy-code'].value = '12345';
+  await elements['loomy-submit'].dispatch('click');
+  assert.equal(requests.some(item => item.url.endsWith('/login')), false);
+  assert.match(elements['loomy-status'].textContent, /6/);
   elements['loomy-code'].value = '123456';
   await elements['loomy-submit'].dispatch('click');
   assert.equal(elements['loomy-login'].hidden, true);

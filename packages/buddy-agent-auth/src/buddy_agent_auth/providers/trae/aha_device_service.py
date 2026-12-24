@@ -24,12 +24,12 @@ from .login_identity import IdentityStore, LoginIdentity, new_key
 
 @dataclass(frozen=True)
 class DeviceIdResult:
-    identity: LoginIdentity = field(repr=False)
-    hardware: Hardware = field(repr=False)
-    source: Literal["local", "cache", "registration", "timeout", "native"]
-    main_device_id: str | None = field(default=None, repr=False)
-    sdk_device_id: str | None = field(default=None, repr=False)
-    sdk_install_id: str | None = field(default=None, repr=False)
+    identity: LoginIdentity = field(repr=False)  # 当前账号的设备信息
+    hardware: Hardware = field(repr=False)  # 硬件信息快照
+    source: Literal["local", "cache", "registration", "timeout", "native"]  # 设备记录来源
+    main_device_id: str | None = field(default=None, repr=False)  # 主设备标识
+    sdk_device_id: str | None = field(default=None, repr=False)  # SDK 返回的设备标识
+    sdk_install_id: str | None = field(default=None, repr=False)  # SDK 返回的安装标识
 
     @property
     def device_id(self) -> str:

@@ -497,3 +497,30 @@ def test_harness_real_loop_and_proxy(tmp_path, monkeypatch, assigned):
     else:
         assert not changes and not store.routes.binding_counts()
         assert any(k == 'dsh_compact_requested' and e['scope'] == 'model' for k, e in events)
+
+
+def test_key_creation_is_atomic_and_existing_keys_are_reused(tmp_path, monkeypatch):
+    from buddy_agent_auth.providers.codebuddy import account_store
+
+    def deny(path):
+        assert path.read_bytes() == b""
+        raise OSError("ACL denied")
+
+    store = CompactStore(tmp_path)
+    with monkeypatch.context() as patch:
+        patch.setattr(account_store, "secure_session_file", deny)
+        with pytest.raises(account_store.CodeBuddyError):
+            store.configure("workbuddy", "a", 10, False)
+    assert not store.key_path.exists()
+    assert not store.settings()
+    store.configure("workbuddy", "a", 10, False)
+    key = store.key_path.read_text()
+    store.configure("workbuddy", "b", 5, True)
+    assert store.authorized(key)
+
+
+def test_unrepresentable_balance_does_not_break_routing():
+    from codebuddy_proxy.balance_cache import confirmed_empty
+    data = {"remaining": 10 ** 500}
+    assert complete_balance(data) is None
+    assert not confirmed_empty(data)

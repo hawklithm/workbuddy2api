@@ -98,3 +98,23 @@ def test_cookie_rotation_during_model_renewal(tmp_path, monkeypatch):
         await store.get('a')
         assert LoomyAccounts(tmp_path)._load()[0]['website_cookie'] == 'second'
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("abandoned", [False, True])
+def test_expired_login_closes_browser_and_http_client(tmp_path, abandoned):
+    from unittest.mock import AsyncMock
+
+    async def run():
+        accounts = LoomyAccounts(tmp_path)
+        browser, client = AsyncMock(), AsyncMock()
+        accounts.jobs["expired"] = dict(expires=0, browser=browser, client=client, send_attempted=True)
+        if abandoned:
+            await accounts._expire_sms_jobs()
+        else:
+            with pytest.raises(AccountManagerError):
+                await accounts.login("expired", "000000")
+        assert not accounts.jobs
+        browser.close.assert_awaited_once()
+        client.aclose.assert_awaited_once()
+
+    asyncio.run(run())

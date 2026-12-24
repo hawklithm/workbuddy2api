@@ -46,18 +46,18 @@ DEFAULT_STORAGE = Path(os.environ.get("APPDATA", "")) / "Trae CN" / "User" / "gl
 class DeviceInfo:
     """Defaults mirror the real Trae client fingerprint on this machine
     (observed in %APPDATA%/Trae CN/logs/.../completion.log)."""
-    device_id: str = ""
-    machine_id: str = ""
-    platform_code: str = "IDE_PC"
-    device_type: str = "PC"
-    device_name: str = "trae2api"
-    device_model: str = "MS-7B89"
-    client_version: str = field(default_factory=client_version)
-    device_public_key: str = ""
-    device_brand: str = "MS-7B89"
-    device_cpu: str = "AMD"
-    os_info: str = "Windows"
-    os_version: str = "Windows 10 Education"
+    device_id: str = ""  # 设备标识
+    machine_id: str = ""  # 机器标识
+    platform_code: str = "IDE_PC"  # 客户端平台类别
+    device_type: str = "PC"  # 设备类型
+    device_name: str = "trae2api"  # 设备显示名称
+    device_model: str = "MS-7B89"  # 设备型号
+    client_version: str = field(default_factory=client_version)  # 客户端版本
+    device_public_key: str = ""  # 设备公钥
+    device_brand: str = "MS-7B89"  # 硬件品牌
+    device_cpu: str = "AMD"  # 处理器信息
+    os_info: str = "Windows"  # 操作系统名称
+    os_version: str = "Windows 10 Education"  # 操作系统版本
 
     def to_payload(self) -> dict:
         return {
@@ -78,26 +78,26 @@ class DeviceInfo:
 
 @dataclass
 class TraeCredentials:
-    token: str = ""
-    refresh_token: str = ""
-    expired_at: str = ""
-    refresh_expired_at: str = ""
-    token_release_at: str = ""
-    user_id: str = ""
-    tenant_id: str = ""
-    host: str = "https://api.trae.cn"
-    region: str = "CN"
-    username: str = ""
-    jwt: str = ""
-    jwt_exp: float = 0.0
-    extra: dict = field(default_factory=dict)
+    token: str = ""  # 访问令牌，禁止记录
+    refresh_token: str = ""  # 续期令牌，禁止记录
+    expired_at: str = ""  # 访问令牌到期时间
+    refresh_expired_at: str = ""  # 续期令牌到期时间
+    token_release_at: str = ""  # 令牌签发时间
+    user_id: str = ""  # 用户标识
+    tenant_id: str = ""  # 租户标识
+    host: str = "https://api.trae.cn"  # 服务地址
+    region: str = "CN"  # 服务区域
+    username: str = ""  # 用户显示名称
+    jwt: str = ""  # 会话令牌，禁止记录
+    jwt_exp: float = 0.0  # 会话到期时间（Unix 秒）
+    extra: dict = field(default_factory=dict)  # 供应商附加字段，可能含凭据
 
 
 def _parse_iso(ts: str) -> float:
     if not ts:
         return 0.0
     try:
-        from datetime import datetime, timezone
+        from datetime import datetime
         return datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
     except Exception:
         return 0.0

@@ -4,7 +4,6 @@ import math
 import time
 from datetime import datetime, timedelta, timezone
 
-import httpx
 from daily_checkin import qoder
 from codebuddy_proxy.routing_diagnostics import safe_text, error_fields
 

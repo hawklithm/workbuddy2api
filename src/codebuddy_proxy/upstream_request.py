@@ -27,12 +27,12 @@ Diagnostic = Callable[..., None]
 class PreparedChatRequest:
     """Prepared immutable envelope; body and header dictionaries remain mutable."""
 
-    url: str
-    headers: dict[str, str]
-    body: dict[str, Any]
-    stream: bool
-    sanitized: bool = False
-    prompt_scope: str = ""
+    url: str  # 上游聊天端点
+    headers: dict[str, str]  # 含认证信息的请求头，禁止直接记录
+    body: dict[str, Any]  # 应用协议和模型策略后的请求体
+    stream: bool  # 客户端是否需要流式响应
+    sanitized: bool = False  # 是否已清理提示词
+    prompt_scope: str = ""  # 提示词降级策略的作用域
 
 
 class MessagePolicy(Protocol):

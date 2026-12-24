@@ -8,13 +8,11 @@ uses only the Python standard library and stores the session locally with
 
 from __future__ import annotations
 
-import argparse
 import base64
 import copy
 import json
 import os
 import pathlib
-import sys
 import tempfile
 import threading
 import time
@@ -22,7 +20,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
-from typing import Any, Iterator
+from typing import Any
 
 from buddy_agent_auth.locking import directory_lock
 from .session_security import secure_session_file
@@ -31,7 +29,6 @@ from .backend_profile import (
     ResolvedBackend,
     normalize_endpoint,
     resolve_backend,
-    resolve_backend_from_args,
 )
 
 
@@ -59,19 +56,32 @@ def _load_json_bytes(raw: bytes) -> Any:
     return json.loads(raw.decode("latin-1"))
 
 
-def _expiry_ms(auth):
-    """JWT claims are scheduling hints only, never authentication evidence."""
+def _expiry_ms(auth: dict[str, Any]) -> int:
+    """Return milliseconds for scheduling only. JWT claims never authorize requests."""
+    # 1. Prefer explicit timestamps. Malformed timestamps fail closed.
     try:
         explicit = int(auth.get("expiresAt") or 0)
-        if explicit:
-            return explicit
-        part = auth["accessToken"].split(".")[1]
+    except (ValueError, TypeError, OverflowError):
+        return 1
+    if explicit:
+        return explicit
+    # 2. Bound untrusted claim data for tokens without a timestamp.
+    try:
+        part = auth["accessToken"].split(".", 2)[1]
         if len(part) <= 32768:
             claims = json.loads(base64.urlsafe_b64decode(part + "==="))
             return int(claims["exp"]) * 1000
-    except (KeyError, IndexError, ValueError, TypeError, AttributeError, OverflowError):
+    except (KeyError, IndexError, ValueError, TypeError, AttributeError, OverflowError, RecursionError):
         pass
-    return 0
+    return explicit
+
+
+def _with_expiry(token: dict[str, Any]) -> dict[str, Any]:
+    """Convert relative seconds exactly once, when a login or refresh succeeds."""
+    lifetime = str(token.get("expiresIn", ""))
+    if not _expiry_ms(token) and lifetime.isascii() and lifetime.isdecimal() and len(lifetime) <= 10:
+        return dict(token, expiresAt=int(time.time() * 1000) + int(lifetime) * 1000)
+    return token
 
 
 class CodeBuddyClient:
@@ -565,7 +575,7 @@ class CodeBuddyClient:
                         raise CodeBuddyError("登录超时：未能获取包含 uid 的账户信息")
                     session, _ = self._snapshot_session()
                     if not self._save_session(
-                        {**session, "auth": token, "account": account},
+                        {**session, "auth": _with_expiry(token), "account": account},
                         expected_generation=initial_generation,
                     ):
                         raise CodeBuddyError("登录期间账号凭据已变化，请重新登录")
@@ -612,6 +622,7 @@ class CodeBuddyClient:
                 return True
 
     def authorization_status(self, authorization):
+        """Return diagnostic facts only, never the token being compared."""
         with self._shared_lock:
             auth = self._load_session().get("auth") or {}
         token = auth.get("accessToken")
@@ -672,10 +683,11 @@ class CodeBuddyClient:
         )
         if not isinstance(payload, dict) or not payload.get("accessToken"):
             return False
-        if not _expiry_ms(payload) and str(payload.get("expiresIn", "")).isdigit():
-            payload = dict(payload, expiresAt=int(time.time() * 1000) + int(payload["expiresIn"]) * 1000)
+        # Providers can omit the unchanged refresh token on rotation.
+        if "refreshToken" not in payload:
+            payload = dict(payload, refreshToken=refresh_token)
         saved = self._save_session(
-            {**session, "auth": payload}, expected_generation=generation
+            {**session, "auth": _with_expiry(payload)}, expected_generation=generation
         )
         if saved:
             return True

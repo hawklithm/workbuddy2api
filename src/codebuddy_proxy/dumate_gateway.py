@@ -176,7 +176,8 @@ async def _send(body, accounts, account_id):
             raise
 
         if upstream.get('stream'):
-            async def stream():
+            async def stream(response=response, client=client):
+                """Close the exact response and client that own this stream."""
                 try:
                     async for chunk in response.aiter_bytes():
                         yield chunk

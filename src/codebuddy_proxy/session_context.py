@@ -23,6 +23,19 @@ def derive(salt: str, key: str) -> str:
     return hashlib.sha256(f"{salt}|{key}".encode()).hexdigest()[:32]
 
 
+def explicit_session(body: dict, headers: Mapping[str, str]) -> str:
+    """Select the client-supplied identity from normalized headers and body fields."""
+    # 1. Explicit metadata takes precedence over gateway-injected headers.
+    metadata = body.get("metadata")
+    metadata = metadata if isinstance(metadata, dict) else {}
+    session = (text(metadata.get("conversation_id")) or text(metadata.get("conversationId"))
+               or text(body.get("session_id")) or text(metadata.get("session_id"))
+               or text(metadata.get("sessionId")))
+    # 2. Never use a content-derived fallback for a persistent account binding.
+    return (session or next((headers[key] for key in SESSION_HEADERS if headers.get(key)), "")
+            or text(body.get("conversation_id")) or text(body.get("prompt_cache_key")))
+
+
 def content_identity(body: dict) -> str:
     digest = hashlib.sha256(b"chat-content-session-v2|")
     found = False
@@ -45,24 +58,17 @@ def content_identity(body: dict) -> str:
 
 @dataclass(frozen=True)
 class SessionContext:
-    conversation_id: str
-    request_id: str
-    trace_id: str = ""
+    conversation_id: str  # 跨轮次复用的会话标识
+    request_id: str  # 同一逻辑请求重试时保持不变
+    trace_id: str = ""  # 可选的入站链路标识
 
     @classmethod
     def from_request(cls, original: dict, headers: Mapping[str, str] | None = None,
                      chat_body: dict | None = None) -> SessionContext:
         headers = {key.lower(): text(value) for key, value in (headers or {}).items()}
-        metadata = original.get("metadata")
-        metadata = metadata if isinstance(metadata, dict) else {}
-        session = (text(metadata.get("conversation_id"))
-                   or text(metadata.get("conversationId"))
-                   or text(original.get("session_id"))
-                   or text(metadata.get("session_id")) or text(metadata.get("sessionId")))
-        session = session or next((headers[key] for key in SESSION_HEADERS if headers.get(key)), "")
-        session = (session or text(original.get("conversation_id"))
-                   or text(original.get("prompt_cache_key"))
-                   or content_identity(chat_body if chat_body is not None else original))
+        session = explicit_session(original, headers)
+        if not session:
+            session = content_identity(chat_body if chat_body is not None else original)
         conversation = session or uuid.uuid4().hex
         request = headers.get("x-conversation-request-id") or (derive("session", session) if session else uuid.uuid4().hex)
         return cls(conversation, request, headers.get("x-trace-id", ""))

@@ -20,21 +20,11 @@ import pathlib
 import time
 import urllib.error
 import urllib.request
-import uuid
 from typing import Any
 
 from codebuddy_proxy.backend_profile import resolve_backend_from_args
 from codebuddy_proxy.codebuddy_client_demo import CodeBuddyClient, CodeBuddyError
-
-
-def safe_headers(headers: Any) -> dict[str, str]:
-    result = {}
-    for key, value in headers.items():
-        if key.lower() in {"authorization", "x-refresh-token", "cookie", "set-cookie"}:
-            result[key] = "<redacted>"
-        else:
-            result[key] = str(value)
-    return result
+from codebuddy_proxy.routing_diagnostics import safe_headers
 
 
 def write_fixture(path: pathlib.Path, *, request: dict[str, Any], status: int,

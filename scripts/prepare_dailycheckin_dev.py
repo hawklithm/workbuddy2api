@@ -161,7 +161,7 @@ def update_workbuddy_sources(project: Path, daily_wheel: Path, daily_version: st
          f'    "buddy-agent-auth>={auth_version},<{upper_bound(auth_version)}",'),
     ]
     for pattern, replacement in replacements:
-        text, count = re.subn(pattern, lambda _: replacement, text)
+        text, count = re.subn(pattern, lambda _, value=replacement: value, text)
         if count != 1:
             raise PreparationError(f"expected exactly one matching entry in {path}: {pattern}")
     result = text.replace('\n', newline).encode('utf-8')

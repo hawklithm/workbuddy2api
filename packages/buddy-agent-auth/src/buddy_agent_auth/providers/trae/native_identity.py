@@ -28,13 +28,13 @@ def native_user_data() -> Path:
 
 @dataclass(frozen=True)
 class NativeIdentity:
-    user_data: Path
-    user_id: str = field(repr=False)
-    token: str = field(repr=False)
-    device_id: str = field(repr=False)
-    session: str
-    user_region: str
-    device_id_source: DeviceIdSource = "get-device-id"
+    user_data: Path  # 用户数据目录
+    user_id: str = field(repr=False)  # 用户标识
+    token: str = field(repr=False)  # 访问凭据，禁止记录
+    device_id: str = field(repr=False)  # 设备标识
+    session: str  # 登录会话，禁止记录
+    user_region: str  # 用户所在区域
+    device_id_source: DeviceIdSource = "get-device-id"  # 设备标识来源
 
     @classmethod
     def load(cls, directory: Path | None = None, *,

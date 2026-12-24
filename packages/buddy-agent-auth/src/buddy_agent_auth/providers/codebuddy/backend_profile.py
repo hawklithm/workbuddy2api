@@ -35,14 +35,14 @@ def normalize_endpoint(endpoint: str) -> str:
 class BackendProfile:
     """Immutable region-specific CodeBuddy configuration."""
 
-    key: str
-    display_name: str
-    default_endpoint: str
-    auth_prefix: str
-    default_session_filename: str
-    models_resource: str
-    chat_path: str
-    enterprise_models_path: str
+    key: str  # 配置索引使用的区域键
+    display_name: str  # 管理界面的区域名称
+    default_endpoint: str  # 未覆盖时使用的服务地址
+    auth_prefix: str  # 认证接口路径前缀
+    default_session_filename: str  # 默认会话文件名，不含目录
+    models_resource: str  # 随包分发的模型配置资源名
+    chat_path: str  # 对话请求的相对路径
+    enterprise_models_path: str  # 企业模型目录的相对路径
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "default_endpoint", normalize_endpoint(self.default_endpoint))
@@ -58,9 +58,9 @@ class BackendProfile:
 class ResolvedBackend:
     """A profile after endpoint and session-file precedence is resolved."""
 
-    profile: BackendProfile
-    endpoint: str
-    session_file: pathlib.Path
+    profile: BackendProfile  # 选中的区域配置
+    endpoint: str  # 应用显式参数和环境变量后的服务地址
+    session_file: pathlib.Path  # 该后端独立的凭据文件路径
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "endpoint", normalize_endpoint(self.endpoint))

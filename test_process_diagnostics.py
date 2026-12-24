@@ -315,12 +315,13 @@ raise SystemExit(ProcessDiagnostics(Path(__import__('sys').argv[1])).run(boom))
     assert "RuntimeError: child error" in log
 
 
-def test_api_version_is_207():
+def test_api_version_matches_diagnostics():
     import codebuddy_proxy.__main__ as proxy
-    assert proxy.app.version == '2.0.7'
+    assert proxy.app.version == proxy.get_runtime_info()["app_version"]
 
 
-def test_project_version_is_207_in_pyproject():
+def test_api_version_matches_project_release():
+    import codebuddy_proxy.__main__ as proxy
     pyproject = Path(__file__).resolve().parent / "pyproject.toml"
-    content = pyproject.read_text(encoding="utf-8")
-    assert 'version = "2.0.7"' in content
+    project = pyproject.read_text(encoding="utf-8").split("[project.optional-dependencies]")[0]
+    assert f'version = "{proxy.app.version}"' in project.splitlines()

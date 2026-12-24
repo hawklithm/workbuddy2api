@@ -620,7 +620,7 @@
         </div>
         <div class="loomy-form">
           <label class="loomy-field" for="loomy-phone"><span data-i18n="loomy.phone">手机号</span><input id="loomy-phone" type="tel" inputmode="numeric" autocomplete="tel" maxlength="11" placeholder="请输入手机号" data-i18n-placeholder="loomy.phonePlaceholder"></label>
-          <div class="loomy-field"><label for="loomy-code" data-i18n="loomy.code">短信验证码</label><div class="loomy-code-row"><input id="loomy-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="请输入验证码" data-i18n-placeholder="loomy.codePlaceholder"><button id="loomy-send" class="button" type="button" data-i18n="loomy.send">获取验证码</button></div></div>
+          <div class="loomy-field"><label for="loomy-code" data-i18n="loomy.code">短信验证码</label><div class="loomy-code-row"><input id="loomy-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="请输入验证码" data-i18n-placeholder="loomy.codePlaceholder"><button id="loomy-send" class="button" type="button" data-i18n="loomy.send">获取验证码</button></div></div>
           <p id="loomy-status" class="loomy-status" role="status" aria-live="polite"></p>
           <button id="loomy-submit" class="button primary loomy-submit" type="button" data-i18n="loomy.submit">登录并关联</button>
         </div>
@@ -874,7 +874,7 @@
           "loomy.sandboxBlocked": "无法确认沙箱状态，已阻止打开验证链接。",
           "loomy.verifyInSandbox": "已在隔离浏览器窗口中打开人机验证，请在该窗口完成验证；验证通过后将自动发送短信。",
           "loomy.getCodeFirst": "请先获取验证码。",
-          "loomy.invalidCode": "请输入短信验证码。",
+          "loomy.invalidCode": "请输入 6 位短信验证码。",
           "loomy.success": "Loomy 账号关联成功。",
           "loomy.initUnconfirmed": "Loomy 账号已关联，积分初始化未确认。",
           "workbuddy.heading": "WorkBuddy 账号",
@@ -1359,7 +1359,7 @@
           "loomy.sandboxBlocked": "Browser isolation could not be confirmed. Verification blocked.",
           "loomy.verifyInSandbox": "The verification page opened in an isolated browser window. Complete it there; the code will be sent automatically.",
           "loomy.getCodeFirst": "Request a verification code first.",
-          "loomy.invalidCode": "Enter your verification code.",
+          "loomy.invalidCode": "Enter the six-digit verification code.",
           "loomy.success": "Loomy account linked.",
           "loomy.initUnconfirmed": "Loomy account linked; points initialization was not confirmed.",
           "workbuddy.heading": "WorkBuddy accounts",
@@ -3925,10 +3925,19 @@
             if (evidence) {
               info.append(makeText('div', 'account-meta', evidence.message));
               if (evidence.pending) info.append(makeButton('取消设备授权', 'button small', async () => {
-                evidence.pending = false; window.clearTimeout(evidence.timer);
-                try { await request('/loomy/accounts/' + encodeURIComponent(account.id) + '/device-evidence', {method:'DELETE', write:true}); }
-                catch (error) { evidence.message = error.message; }
-                loomyEvidence.delete(account.id); renderLoomy();
+                // 1. Stop polling before cancellation so late responses cannot restart it.
+                if (evidence.cancelling) return;
+                evidence.cancelling = true;
+                window.clearTimeout(evidence.timer);
+                try {
+                  await request('/loomy/accounts/' + encodeURIComponent(account.id) + '/device-evidence', {method:'DELETE', write:true});
+                  if (loomyEvidence.get(account.id) === evidence) loomyEvidence.delete(account.id);
+                } catch (error) {
+                  // 2. Keep the error and cancel button visible for a retry.
+                  evidence.cancelling = false;
+                  evidence.message = error.message;
+                }
+                renderLoomy();
               }));
             }
             info.append(renderProviderCredits('loomy', account));
@@ -3965,24 +3974,29 @@
         const state = {pending:true, message:'正在账号隔离浏览器中打开授权页…', timer:null};
         loomyEvidence.set(account.id, state); renderLoomy();
         const base = '/loomy/accounts/' + encodeURIComponent(account.id) + '/device-evidence';
+        const isCurrent = () => state.pending && !state.cancelling && loomyEvidence.get(account.id) === state;
         try {
           const started = await request(base, {method:'POST', write:true});
-          if (loomyEvidence.get(account.id) !== state) return;
+          if (!isCurrent()) return;
           if (started.sandboxed !== true) throw new Error(t('loomy.sandboxBlocked'));
           state.message = '请在该账号绑定的隔离浏览器窗口中完成授权。'; renderLoomy();
           async function poll() {
-            if (!state.pending || loomyEvidence.get(account.id) !== state) return;
+            if (!isCurrent()) return;
             try {
               const result = await request(base + '/poll', {method:'POST', write:true});
+              if (!isCurrent()) return;
               if (result.status === 'pending') { state.timer = window.setTimeout(poll, 1500); return; }
               state.pending = false;
               state.message = result.status === 'ready' ? '设备资料已获取' : '设备授权未完成，请重试';
               renderLoomy();
               if (result.status === 'ready') { loomyEvidence.delete(account.id); await refreshLoomy(); }
-            } catch (error) { state.pending = false; state.message = error.message; renderLoomy(); }
+            } catch (error) {
+              if (isCurrent()) { state.pending = false; state.message = error.message; renderLoomy(); }
+            }
           }
           await poll();
         } catch (error) {
+          if (!isCurrent()) return;
           state.pending = false; state.message = error.message || '设备授权启动失败'; renderLoomy();
         }
       }
@@ -4050,7 +4064,7 @@
       loomySubmit.addEventListener('click', async () => {
         if (!loomyJob || !loomySmsReady) { loomyMessage(t('loomy.getCodeFirst'), true); return; }
         const code = loomyCode.value.trim();
-        if (!/^\d{4,10}$/.test(code)) { loomyMessage(t('loomy.invalidCode'), true); return; }
+        if (!/^\d{6}$/.test(code)) { loomyMessage(t('loomy.invalidCode'), true); return; }
         const generation = loomyGeneration;
         loomyMessage(''); loomyBusy(true, 'login');
         try {

@@ -19,6 +19,7 @@ for (const [provider, baseURL, sessionId, expected] of [
   ['workbuddy','http://localhost:8787/v1','session-a','session-a'],
   ['workbuddy','http://127.0.0.1:8787/v1','session-b','session-b'],
   ['other','http://localhost:8787/v1','session-c',null],
+  ['workbuddy','ftp://localhost:8787/v1','session-ftp',null],
   ['workbuddy','https://example.com/v1','session-d',null],
   ['workbuddy','http://localhost:8787/v1',undefined,null],
 ]) {

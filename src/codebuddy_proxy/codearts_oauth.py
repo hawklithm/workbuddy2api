@@ -8,7 +8,7 @@ import asyncio
 import base64
 import ctypes
 from ctypes import wintypes
-from datetime import datetime, timezone
+from datetime import datetime
 import hashlib
 import json
 import os

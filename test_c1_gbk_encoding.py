@@ -99,3 +99,11 @@ def test_load_json_bytes_invalid_raises_jsondecode():
     """无法解析为 JSON 时抛 json.JSONDecodeError（调用方已有处理）。"""
     with pytest.raises(json.JSONDecodeError):
         _load_json_bytes(b"not json at all")
+
+
+@pytest.mark.parametrize("payload", [None, [], "string", 42, {"model": []}, {"messages": 1}, {"tools": {}}])
+def test_invalid_json_shape_returns_client_error(payload):
+    with pytest.raises(HTTPException) as caught:
+        _parse(json.dumps(payload).encode())
+    assert caught.value.status_code == 400
+    assert caught.value.detail["error"]["type"] == "invalid_request_body"

@@ -2,8 +2,8 @@
 """模拟完整的登录流程以验证所有 headers"""
 
 import json
-from unittest.mock import patch, Mock, MagicMock
-from src.codebuddy_proxy.codebuddy_client_demo import CodeBuddyClient
+from unittest.mock import patch, Mock
+from codebuddy_proxy.codebuddy_client_demo import CodeBuddyClient
 
 def test_full_login_flow(tmp_path):
     """模拟完整登录流程，验证每个请求的 headers"""
@@ -67,92 +67,24 @@ def test_full_login_flow(tmp_path):
         
         return response
     
-    with patch('urllib.request.urlopen', side_effect=mock_urlopen):
-        with patch('webbrowser.open'):  # 禁用浏览器打开
-            with patch('time.sleep'):  # 跳过等待
-                try:
-                    client.login(open_browser=False)
-                except Exception as e:
-                    print(f"登录过程出错: {e}")
+    # 1. Mock only external I/O. Let login and persistence failures fail pytest.
+    with patch("urllib.request.urlopen", side_effect=mock_urlopen), patch("webbrowser.open"):
+        client.login(open_browser=False, timeout=5)
 
-    saved_session = json.loads((tmp_path / "login-session.json").read_text(encoding="utf-8"))
-    assert saved_session["backend"] == "domestic"
-    assert saved_session["endpoint"] == "https://copilot.tencent.com"
-    
-    print(f"\n捕获到 {len(requests_made)} 个 HTTP 请求\n")
-    
-    # 验证每个请求
-    for i, req in enumerate(requests_made, 1):
-        print(f"请求 {i}: {req['method']} {req['url']}")
-        print("  Headers:")
-        
-        # 高亮关键 headers
-        key_headers = [
-            'User-agent', 'X-product-code', 'X-domain', 
-            'Authorization', 'X-no-user-id', 'X-no-enterprise-id'
-        ]
-        
-        for key in key_headers:
-            value = req['headers'].get(key)
-            if value:
-                marker = "✓" if value else "✗"
-                print(f"    {marker} {key}: {value}")
-        
-        print()
-    
-    # 验证关键请求
-    login_account_req = [r for r in requests_made if '/login/account' in r['url']]
-    
-    if login_account_req:
-        req = login_account_req[0]
-        headers = req['headers']
-        
-        print("=" * 70)
-        print("关键验证：/login/account 请求")
-        print("=" * 70)
-        
-        checks = [
-            ("X-product-code", "codebuddy"),
-            ("X-domain", "copilot.tencent.com"),
-            ("Authorization", "Bearer test_access_token_xyz"),
-            ("X-no-user-id", "true"),
-            ("X-no-enterprise-id", "true"),
-        ]
-        
-        all_passed = True
-        for header_name, expected_value in checks:
-            actual = headers.get(header_name)
-            matches = actual == expected_value
-            symbol = "✓" if matches else "✗"
-            
-            if matches:
-                print(f"{symbol} {header_name}: {actual}")
-            else:
-                print(f"{symbol} {header_name}: 期望 '{expected_value}', 实际 '{actual}'")
-                all_passed = False
-        
-        print("=" * 70)
-        
-        if all_passed:
-            print("\n🎉 所有 headers 验证通过！")
-            print("修复已完整生效：")
-            print("  1. _enterprise_headers() 正确提取 X-Domain")
-            print("  2. _request() 正确合并传入的 headers")
-            print("  3. /login/account 请求包含所有必需的认证头")
-            return True
-        else:
-            print("\n❌ 部分 headers 验证失败")
-            return False
-    else:
-        print("\n❌ 未找到 /login/account 请求")
-        return False
+    saved = json.loads(client.session_file.read_text(encoding="utf-8"))
+    assert saved["backend"] == "domestic"
+    assert saved["endpoint"] == "https://copilot.tencent.com"
+    assert saved["auth"]["expiresAt"] > 0
+
+    # 2. Inspect the actual request without printing its bearer token.
+    headers, = [req["headers"] for req in requests_made if "/login/account" in req["url"]]
+    assert headers["X-product-code"] == "codebuddy"
+    assert headers["X-domain"] == "copilot.tencent.com"
+    assert headers["Authorization"] == "Bearer test_access_token_xyz"
+    assert headers["X-no-user-id"] == "true"
+    assert headers["X-no-enterprise-id"] == "true"
+
 
 if __name__ == "__main__":
-    try:
-        success = test_full_login_flow()
-        exit(0 if success else 1)
-    except Exception as e:
-        print(f"\n❌ 测试运行错误: {e}")
-        import traceback
-        traceback.print_exc()
-        exit(1)
+    import pytest
+    raise SystemExit(pytest.main([__file__]))

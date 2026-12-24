@@ -12,12 +12,12 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class InstalledClient:
-    app_version: str = ""
-    editor_version: str = "1.107.1"
-    name: str = "Trae CN"
-    ug_url: str = "https://api.trae.cn"
-    telemetry_enabled: bool = True
-    build_version: str = "local"
+    app_version: str = ""  # 应用发行版本
+    editor_version: str = "1.107.1"  # 编辑器核心版本
+    name: str = "Trae CN"  # 客户端显示名
+    ug_url: str = "https://api.trae.cn"  # 客户端服务地址
+    telemetry_enabled: bool = True  # 是否启用遥测
+    build_version: str = "local"  # 构建版本标识
 
 
 def installed_client() -> InstalledClient:

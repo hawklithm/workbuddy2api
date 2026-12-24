@@ -8,7 +8,6 @@ import os
 import pathlib
 import re
 import tempfile
-import threading
 from contextlib import nullcontext
 from typing import Any
 from urllib.parse import urlsplit

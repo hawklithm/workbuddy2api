@@ -5,7 +5,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-from codebuddy_proxy.session_context import SESSION_HEADERS, text
+from codebuddy_proxy.session_context import explicit_session, text
 from codebuddy_proxy.dsh_compact import ensure_schema, switch_requested
 from codebuddy_proxy.routing_limits import ERROR_THRESHOLD, ERROR_WINDOW_SECONDS, MAX_SESSION_SWITCHES, SWITCH_WINDOW_SECONDS
 
@@ -18,13 +18,8 @@ class SessionRoutingError(ValueError):
 
 
 def session_key(body, headers):
-    metadata = body.get('metadata') if isinstance(body.get('metadata'), dict) else {}
-    headers = {k.lower(): text(v) for k, v in (headers or {}).items()}
-    value = (text(metadata.get('conversation_id')) or text(metadata.get('conversationId'))
-             or text(body.get('session_id')) or text(metadata.get('session_id'))
-             or text(metadata.get('sessionId'))
-             or next((headers[key] for key in SESSION_HEADERS if headers.get(key)), '')
-             or text(body.get('conversation_id')) or text(body.get('prompt_cache_key')))
+    """Persist only a hash of the same explicit identity used by upstream requests."""
+    value = explicit_session(body, {k.lower(): text(v) for k, v in (headers or {}).items()})
     if not value or len(value) > 512:
         raise SessionRoutingError('自动分配需要客户端提供稳定的 session ID（例如 X-Session-Id 请求头）')
     return hashlib.sha256(('session-routing-v1|' + value).encode()).hexdigest()
@@ -223,6 +218,7 @@ class SessionRouting:
             db.close()
 
     def login_required(self):
+        """Forget stale login requirements after a credential update or account removal."""
         if not self.path.exists():
             return set()
         db = sqlite3.connect(self.path, timeout=10, isolation_level=None)
@@ -232,7 +228,11 @@ class SessionRouting:
             blocked = set()
             for account, revision in db.execute('SELECT account,revision FROM workbuddy_relogin').fetchall():
                 path = self.path.parent / f'account-{account}.json'
-                if path.is_file() and path.stat().st_mtime_ns == revision:
+                try:
+                    unchanged = path.stat().st_mtime_ns == revision
+                except FileNotFoundError:
+                    unchanged = False
+                if unchanged:
                     blocked.add(account)
                 else:
                     db.execute('BEGIN IMMEDIATE')

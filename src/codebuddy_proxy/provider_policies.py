@@ -98,13 +98,13 @@ class ProviderPolicies:
 
 @dataclass
 class Failure:
-    status: int
-    transport_status: int
-    code: str | None = None
-    error_type: str | None = None
-    message: str = 'Upstream request failed'
-    retry_after: str | None = None
-    request_id: str | None = None
+    status: int  # 供策略匹配的规范化状态码
+    transport_status: int  # 上游实际 HTTP 状态，流内错误可能仍为 200
+    code: str | None = None  # 供应商业务错误码
+    error_type: str | None = None  # 协议错误类型
+    message: str = 'Upstream request failed'  # 脱敏后的错误摘要
+    retry_after: str | None = None  # 上游 Retry-After 秒数或 HTTP 日期
+    request_id: str | None = None  # 用于关联上游诊断的请求标识
 
     @classmethod
     def build(cls, status, error, headers=None, transport_status=None):

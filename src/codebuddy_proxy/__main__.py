@@ -18,10 +18,8 @@ import asyncio
 import copy
 from contextlib import asynccontextmanager, nullcontext
 from contextvars import ContextVar
-import base64
+from functools import partial
 import hashlib
-import io
-import importlib.metadata
 import importlib.resources
 import json
 import logging
@@ -41,17 +39,16 @@ from fastapi import FastAPI, Request, HTTPException
 from codebuddy_proxy.tool_pairing import ToolPairingError
 from fastapi.responses import JSONResponse, StreamingResponse
 import uvicorn
-from codebuddy_proxy.dsml_parser import DSMLStreamBuffer, parse_all_tool_calls, remove_all_tool_call_markers
+from codebuddy_proxy.dsml_parser import DSMLStreamBuffer
 
 from codebuddy_proxy.backend_profile import (
     BackendProfile,
     ResolvedBackend,
     DOMESTIC_PROFILE,
-    GLOBAL_PROFILE,
     resolve_backend,
     resolve_backend_from_args,
 )
-from codebuddy_proxy.codebuddy_client_demo import CodeBuddyClient, CodeBuddyError
+from codebuddy_proxy.codebuddy_client_demo import CodeBuddyClient, CodeBuddyError, _load_json_bytes
 from daily_checkin.workbuddy_api import create_legacy_router
 from codebuddy_proxy.upstream_request import ChatRequestPreparer
 from codebuddy_proxy.upstream_timeouts import upstream_timeout, timed_lines, StreamLimitTimeout
@@ -63,7 +60,7 @@ from codebuddy_proxy.process_diagnostics import ProcessDiagnostics
 from codebuddy_proxy.admin_api import create_admin_router
 from codebuddy_proxy.workbuddy_catalog import WorkBuddyCatalog, TTL_SECONDS as MODEL_CATALOG_TTL
 from codebuddy_proxy import traffic
-from codebuddy_proxy.routing_diagnostics import RouteTrace, current_trace, trace_fields, session_hash, error_fields, safe_text
+from codebuddy_proxy.routing_diagnostics import RouteTrace, current_trace, trace_fields, session_hash, error_fields, safe_text, log_fields
 
 # 尝试导入高级功能模块（可选）
 try:
@@ -190,13 +187,13 @@ def now_s() -> int:
     return int(time.time())
 
 
+APP_VERSION = "2.0.9"
+
+
 def get_runtime_info() -> dict[str, str]:
-    try:
-        app_version = importlib.metadata.version("workbuddy2api")
-    except importlib.metadata.PackageNotFoundError:
-        app_version = "unknown"
+    """Use the same release identifier for logs, OpenAPI and source checkouts."""
     return {
-        "app_version": app_version,
+        "app_version": APP_VERSION,
         "system_version": platform.platform(),
         "python_version": platform.python_version(),
         "machine": platform.machine(),
@@ -255,7 +252,7 @@ class ProxyState:
     def log_checkin(self, event: str, **fields) -> None:
         """Send safe check-in events to existing files and the process console."""
         self.write_log(event, **fields)
-        summary = json.dumps(fields, ensure_ascii=False)
+        summary = json.dumps(log_fields(fields), ensure_ascii=False)
         if self.logger is not None:
             self.logger.info("%s: %s", event, summary)
         try:
@@ -314,26 +311,26 @@ class ProxyState:
                 **trace_fields(),
                 **kwargs,
             }
-            self.json_logger.info(json.dumps(record, ensure_ascii=False))
+            self.json_logger.info(json.dumps(log_fields(record), ensure_ascii=False))
         except Exception as exc:
             monitor = globals().get("process_diagnostics")
             if monitor is not None:
                 monitor.log_failure("jsonl_write", exc)
     
     def write_body_log(self, event: str, body: bytes, **kwargs) -> None:
+        """Correlate payloads without retaining full SSE data or split credentials."""
         if self.json_logger is None:
             return
         try:
-            text = body.decode("utf-8", errors="replace")
             record = {
                 "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                 "event": event,
                 **self.runtime_info,
                 "body_bytes": len(body),
-                "body_text": text,
+                "body_sha256": hashlib.sha256(body).hexdigest()[:16],
                 **kwargs
             }
-            self.json_logger.info(json.dumps(record, ensure_ascii=False))
+            self.json_logger.info(json.dumps(log_fields(record), ensure_ascii=False))
         except Exception as exc:
             monitor = globals().get("process_diagnostics")
             if monitor is not None:
@@ -344,7 +341,7 @@ class ProxyState:
 # FastAPI 应用
 # ============================================================================
 
-app = FastAPI(title="CodeBuddy Proxy (FastAPI)", version="2.0.8")
+app = FastAPI(title="CodeBuddy Proxy (FastAPI)", version=APP_VERSION)
 
 # 全局状态（在 main() 中初始化）
 proxy_state: ProxyState | None = None
@@ -638,7 +635,7 @@ def diagnostic(event: str, **kwargs) -> None:
     """输出诊断日志到 logger。"""
     state = get_state()
     if state.logger:
-        state.logger.info(f"{event}: {json.dumps(kwargs, ensure_ascii=False)}")
+        state.logger.info(f"{event}: {json.dumps(log_fields(kwargs), ensure_ascii=False)}")
 
 
 
@@ -1089,7 +1086,7 @@ def log_client_request(method: str, path: str, body: dict[str, Any] | None) -> N
     state = get_state()
     
     if state.verbose_llm:
-        state.write_log("client_request", method=method, path=path, body=body)
+        state.write_log("client_request", method=method, path=path, body=body_summary(body or {}))
     else:
         if body:
             summary = body_summary(body)
@@ -1104,10 +1101,10 @@ def log_upstream_request(protocol: str, body: dict[str, Any]) -> None:
     
     if state.verbose_llm:
         state.write_log("upstream_request", protocol=protocol,
-                       method="POST", path="/v2/chat/completions", body=body)
+                       method="POST", path="/v2/chat/completions", body=body_summary(body))
         diagnostic("upstream_request", protocol=protocol, **body_summary(body))
     else:
-        messages = body.get("messages", [])
+        messages = body.get("messages") or []
         total_chars = sum(
             len(str(m.get("content", "")))
             for m in messages
@@ -1116,7 +1113,7 @@ def log_upstream_request(protocol: str, body: dict[str, Any]) -> None:
         summary = {
             "model": body.get("model"),
             "message_count": len(messages),
-            "tool_count": len(body.get("tools", [])),
+            "tool_count": len(body.get("tools") or []),
             "stream": bool(body.get("stream")),
             "total_chars": total_chars
         }
@@ -1130,20 +1127,13 @@ def log_upstream_response(protocol: str, text: str, **stats) -> None:
     
     common = {
         "protocol": protocol,
-        "content_length": len(text),
-        "content_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()[:16],
-        "safety_message_detected": is_policy_blocked(text),
+        **text_summary(text),
         **stats
     }
     
-    if state.verbose_llm:
-        common["content_preview"] = text[:200] if text else ""
-    
     diagnostic("response", **common)
     event = f"stream_{stats.get('outcome', 'completed')}" if stats.get("stream") else "response"
-    state.write_log(event,
-                   **{k: v for k, v in common.items() 
-                      if k not in ("content_preview",)})
+    state.write_log(event, **common)
 
 
 # ============================================================================
@@ -1152,13 +1142,15 @@ def log_upstream_response(protocol: str, text: str, **stats) -> None:
 
 @app.get("/health")
 async def health():
+    """Use the authentication client's expiry rules without refreshing credentials."""
+    from buddy_agent_auth.providers.codebuddy.client import _expiry_ms
     state = get_state()
     auth = {} if state.mock_dir is not None else (state.client.session.get("auth") or {})
-    expires = int(auth.get("expiresAt") or 0)
+    expires = _expiry_ms(auth)
     return {
         "status": "ok",
         "authenticated": bool(auth.get("accessToken")),
-        "token_valid": not expires or expires > int(time.time() * 1000),
+        "token_valid": bool(auth.get("accessToken")) and (not expires or expires > int(time.time() * 1000)),
         "uptime_seconds": int(time.time() - state.started_at),
         "backend": state.client.profile.key,
         "upstream_endpoint": state.client.endpoint,
@@ -1276,40 +1268,30 @@ async def list_models(refresh: bool = False):
 # 请求体解析（兼容非 UTF-8 编码，避免 UnicodeDecodeError 抛 500）
 # ============================================================================
 
-async def parse_request_body(request: Request) -> Any:
-    """解析 JSON 请求体，兼容 GBK/cp936/latin-1 等非 UTF-8 编码。
+async def parse_request_body(request: Request) -> dict[str, Any]:
+    """按认证客户端的编码规则解析请求，拒绝无法转发的 JSON 结构。"""
+    # 1. 统一兼容 UTF-8 和旧版 Windows 客户端的 GBK 请求。
+    try:
+        body = _load_json_bytes(await request.body())
+    except (ValueError, RecursionError):
+        raise HTTPException(400, detail={"error": {
+            "type": "invalid_request_body", "message": "请求体不是有效的 JSON",
+        }}) from None
 
-    某些客户端（如 Pi）偶尔以 GBK 编码发送请求体，而 Starlette 的
-    `request.json()` 内部是 `json.loads(raw_bytes)`，默认按 UTF-8 解码，
-    遇非 UTF-8 字节会直接抛 `UnicodeDecodeError`（`ValueError` 子类，
-    非 `JSONDecodeError`），导致 500。此处改为按
-    utf-8 → gbk → cp936 → latin-1 依次解码再解析，彻底失败时返回 400。
-    """
-    raw = await request.body()
-    for encoding in ("utf-8", "gbk", "cp936", "latin-1"):
-        try:
-            text = raw.decode(encoding)
-        except UnicodeDecodeError:
-            continue
-        try:
-            return json.loads(text)
-        except json.JSONDecodeError:
-            continue
-    # latin-1 能解码任意字节，故 decode 不会失败；走到这里仅当 JSON 结构非法。
-    raise HTTPException(
-        status_code=400,
-        detail={
-            "error": {
-                "message": "请求体不是有效的 JSON（已尝试 utf-8/gbk/cp936/latin-1 解码）",
-                "type": "invalid_request_body",
-            }
-        },
-    )
+    # 2. 在日志汇总、模型查找和协议转换之前检查公共字段。
+    if (not isinstance(body, dict)
+            or ("model" in body and not isinstance(body["model"], str))
+            or any(body.get(key) is not None and not isinstance(body[key], list)
+                   for key in ("messages", "tools"))):
+        raise HTTPException(400, detail={"error": {
+            "type": "invalid_request_body", "message": "请求体必须是对象，model 为字符串，messages 和 tools 为数组",
+        }})
+    return body
 
 
 # Register separately so Trae never shares WorkBuddy's model routing or account state.
 from codebuddy_proxy.trae_gateway import router as trae_gateway_router
-import codebuddy_proxy.trae_models  # registers the Trae model route on the same router
+import codebuddy_proxy.trae_models  # noqa: F401 - registers model routes on the same router
 app.state.trae_parse_request_body = parse_request_body
 app.state.trae_get_account_manager = get_account_manager
 app.include_router(trae_gateway_router)
@@ -1399,7 +1381,7 @@ async def _dispatch_routed_attempt(upstream_body, protocol, original, state, man
 async def _route_model_chat(body, protocol, original=None):
     """Pin an explicit target or a model-capable provider's default account."""
     from codebuddy_proxy.model_routing import ModelRouting, RoutingError, provider_defaults, add_loomy_default, list_candidates, automatic_target, failover_state
-    from codebuddy_proxy.model_failover import observe_response, error_outcome, preflight_stream, cooldown_seconds, expose_model
+    from codebuddy_proxy.model_failover import observe_response, error_outcome, preflight_stream, expose_model
     from codebuddy_proxy.session_routing import SessionRouting, SessionRoutingError, session_key
     state = get_request_state()
     trace = current_trace.get()
@@ -1434,6 +1416,9 @@ async def _route_model_chat(body, protocol, original=None):
             raise HTTPException(503, '模型供应商暂时不可用，请稍后重试')
         return usable
 
+    name = body.get('model')
+    if not isinstance(name, str) or not name.strip():
+        raise HTTPException(400, '必须指定模型名称')
     relogin = await asyncio.to_thread(SessionRouting(root).login_required)
 
     async def balance_candidates(options):
@@ -1466,12 +1451,11 @@ async def _route_model_chat(body, protocol, original=None):
         from codebuddy_proxy.model_mappings import ModelMappings, MappingError, ZeroBalanceModels
         mappings = ModelMappings(root).read()
         zero_balance_models = ZeroBalanceModels(root).read()
-        name = body.get('model')
         routing = ModelRouting(root)
-        target = routing.read().get(name) if isinstance(name, str) else None
+        target = routing.read().get(name)
         configured_target = target
-        auto_switch = routing.read_auto_switch().get(name, False) if isinstance(name, str) else False
-        auto_assign = routing.read_auto_assign().get(name, False) if isinstance(name, str) else False
+        auto_switch = routing.read_auto_switch().get(name, False)
+        auto_assign = routing.read_auto_assign().get(name, False)
         trace.emit('model_route_config', configured_target=target, auto_switch=auto_switch,
                    auto_assign=auto_assign, scope='session' if auto_assign else 'model',
                    switch_order=routing.read_switch_order().get(name, []))
@@ -1506,9 +1490,8 @@ async def _route_model_chat(body, protocol, original=None):
             raise HTTPException(409, str(exc)) from None
         except Exception:
             raise HTTPException(503, '无法分配会话账号或获取模型列表') from None
+    candidates = {}
     if target is None:
-        if not isinstance(name, str) or not name.strip():
-            raise HTTPException(400, '必须指定模型名称')
         try:
             defaults = await add_loomy_default(manager, provider_defaults(manager, state.client))
             if not any(defaults.values()):
@@ -1526,6 +1509,11 @@ async def _route_model_chat(body, protocol, original=None):
     initial = target
     if not auto_assign:
         options = []
+    # Only an unmapped default may use the account manager's 429 setting.
+    # Decide before catalog errors can turn off model-level failover.
+    default_workbuddy = (target['provider'] == 'workbuddy' and configured_target is None
+                         and not auto_assign and not auto_switch and hasattr(manager, 'handle_rate_limit'))
+    eligible_accounts = None
     if auto_switch and not auto_assign:
         try:
             all_candidates, _ = await list_candidates(app, manager, **({'mappings': mappings} if mappings else {}))
@@ -1575,7 +1563,7 @@ async def _route_model_chat(body, protocol, original=None):
             raise HTTPException(409, 'WorkBuddy 账号凭据已失效，请重新登录')
         attempted.add(pair)
         candidate = next((item for item in options if (item['provider'], item['account_id']) == pair), None)
-        if candidate is None and not auto_assign and 'candidates' in locals():
+        if candidate is None:
             candidate = next((item for item in candidates.get(name, []) if (item['provider'], item['account_id']) == pair), None)
         if mappings and candidate is None:
             raise HTTPException(409, '所选账号未确认支持该映射模型')
@@ -1591,7 +1579,7 @@ async def _route_model_chat(body, protocol, original=None):
             except Exception as exc:
                 attempt_trace.emit('dsh_compact_skipped', reason='target_record_error', error_type=type(exc).__name__)
 
-        def record_outcome(outcome, cooldown=None):
+        def record_outcome(outcome, cooldown=None, *, target=target, candidate=candidate, attempt_trace=attempt_trace):
             if outcome == 'policy_handled':
                 return
             if outcome == 'temporary' and cooldown is None:
@@ -1619,7 +1607,7 @@ async def _route_model_chat(body, protocol, original=None):
         attempt_token = current_trace.set(attempt_trace)
         try:
             response = await policy_runner.run(
-                lambda: _dispatch_routed_attempt(upstream_body, protocol, original, state, manager, target),
+                partial(_dispatch_routed_attempt, upstream_body, protocol, original, state, manager, target),
                 target, upstream_model, attempt_trace, auto_switch)
         except HTTPException as exc:
             from codebuddy_proxy.provider_policies import confirmed_kind
@@ -1651,6 +1639,28 @@ async def _route_model_chat(body, protocol, original=None):
 
         if getattr(response,'policy_terminal',False):
             break
+        if default_workbuddy and response.status_code == 429 and upstream_model == name:
+            # 1. A provider policy that handled this response already exited above.
+            # Confirm support once, only when the user enabled account switching.
+            if eligible_accounts is None:
+                eligible_accounts = set()
+                if manager.get_settings()['auto_switch_on_429']:
+                    try:
+                        catalog, _ = await list_candidates(app, manager, mappings=mappings, workbuddy_only=True)
+                        eligible_accounts = {item['account_id'] for item in catalog.get(name, [])
+                                             if item.get('upstream_model', name) == name}
+                    except Exception as exc:
+                        attempt_trace.emit('model_route_catalog_unavailable', error_type=type(exc).__name__)
+            # 2. Record even the last 429, without activating an unused account.
+            next_id = await rate_limited_account(
+                state, response.headers.get('Retry-After'), {a for _, a in attempted},
+                model=name, account_id=account_id,
+                eligible_accounts=eligible_accounts if len(attempted) < MAX_REQUEST_ACCOUNTS else set())
+            if next_id:
+                target = {'provider': 'workbuddy', 'account_id': next_id}
+                attempt_trace.emit('model_route_fallback', next_provider='workbuddy',
+                                   next_account_id=next_id, outcome='rate_limited')
+                continue
         if auto_switch and isinstance(response, StreamingResponse):
             response = await preflight_stream(response, target['provider'])
         outcome = getattr(response,'policy_switch_outcome',None)
@@ -1723,7 +1733,8 @@ async def _route_model_chat(body, protocol, original=None):
         response = observe_response(response, root, name, initial, target, options,
                                     recorder=record_outcome if auto_switch or auto_assign else lambda outcome: None,
                                     trace=attempt_trace,
-                                    classifier=lambda error: policy_runner.stream_outcome(error,target,upstream_model,attempt_trace,record_outcome,auto_switch))
+                                    classifier=partial(policy_runner.stream_outcome, target=target, model=upstream_model,
+                                                       trace=attempt_trace, mark_unavailable=record_outcome, allow_switch=auto_switch))
         response = expose_model(response, upstream_model, name)
         if target['provider'] == 'workbuddy':
             return response
@@ -1794,9 +1805,8 @@ async def _route_model_chat(body, protocol, original=None):
 
 @app.post("/v1/chat/completions")
 async def chat_completions(request: Request):
-    state = get_request_state()
     body = await parse_request_body(request)
-    
+
     log_client_request("POST", "/v1/chat/completions", body)
     diagnostic("request", protocol="openai", **body_summary(body))
     
@@ -1877,7 +1887,6 @@ async def create_response(request: Request):
 
 @app.post("/v1/messages")
 async def create_message(request: Request):
-    state = get_request_state()
     body = await parse_request_body(request)
     
     log_client_request("POST", "/v1/messages", body)
@@ -1941,38 +1950,38 @@ async def forward_chat(
         response = await _forward_chat_once(body, protocol, original, state)
         if response.status_code != 429:
             return response
-        retry_state = await rate_limited_account(
+        next_id = await rate_limited_account(
             state, response.headers.get("Retry-After"), attempted, model=body.get("model"),
         )
-        if retry_state is None or attempt + 1 == max_attempts:
+        if next_id is None or attempt + 1 == max_attempts:
             return response
-        state = retry_state
+        state._client = manager.store.get_client(next_id)
+        state.traffic_account_id = next_id
+        state.account_manager = None
     return response
 
 
-async def rate_limited_account(state, retry_after, attempted, *, model):
-    """Record the original identity; late failures cannot override manual switches."""
+async def rate_limited_account(state, retry_after, attempted, *, model, account_id=None, eligible_accounts=None):
+    """Record a 429 against its original account, even after a manual switch."""
     manager = getattr(state, "account_runtime", None)
     if manager is None:
         return None
     try:
-        account_id = manager.account_id_for_client(state.client)
+        # 1. Never attribute a delayed response to the newly active account.
+        client = manager.store.get_client(account_id) if account_id is not None else state.client
+        account_id = manager.account_id_for_client(client)
         if account_id is not None:
             attempted.add(account_id)
+        # 2. Use the manager's locked cooldown and same-region selection logic.
         candidate = await asyncio.to_thread(
-            manager.handle_rate_limit, state.client, retry_after,
-            model=model, excluded_account_ids=set(attempted),
+            manager.handle_rate_limit, client, retry_after, model=model,
+            excluded_account_ids=set(attempted), eligible_account_ids=eligible_accounts,
         )
         next_id = manager.account_id_for_client(candidate) if candidate is not None else None
         state.write_log(
             "account_rate_limited", account_id=account_id, model=model, switched_to=next_id,
         )
-        if candidate is None or next_id is None or next_id in attempted:
-            return None
-        retry_state = copy.copy(state)
-        retry_state._client = candidate
-        retry_state.account_manager = None
-        return retry_state
+        return next_id if next_id not in attempted else None
     except Exception as exc:
         # Persistence or selection failures must not hide the provider's 429.
         state.write_log("account_rate_limit_record_failed", error_type=type(exc).__name__)
@@ -2114,7 +2123,8 @@ async def _forward_chat_once_impl(body, protocol, original, state, *, auth_retri
                     return await _forward_chat_once_impl(body, protocol, original, state, auth_retried=True)
                 error_text = error_body.decode("utf-8", errors="replace")
                 diagnostic("upstream_error", protocol=protocol,
-                           status=upstream_response.status_code, detail=error_text[:500])
+                           status=upstream_response.status_code, request_id=preflight_request_id,
+                           error_bytes=len(error_body))
                 try:
                     error_json = json.loads(error_text)
                 except (ValueError, TypeError):
@@ -2231,7 +2241,7 @@ def exception_details(exc: BaseException) -> dict[str, Any]:
         seen.add(id(error))
         index = len(chain)
         item: dict[str, Any] = {
-            "type": type(error).__name__, "message": str(error)[:1000],
+            "type": type(error).__name__, "message": safe_text(str(error), 1000),
             "parent": parent, "relation": relation,
         }
         for key in ("errno", "winerror"):
@@ -2332,7 +2342,6 @@ async def stream_upstream(
     diagnostic("stream_started", protocol=protocol, request_id=request_id)
     
     
-    response_id = "resp_" + uuid.uuid4().hex
     anthropic_state = AnthropicStreamConverter(
         (original or {}).get("model", "default")
     ) if protocol == "anthropic" and AnthropicStreamConverter else None
@@ -2354,10 +2363,10 @@ async def stream_upstream(
     # 【修复】跟踪上游实际状态码，避免finally块硬编码status=200导致日志误导
     actual_status = None
     response_text = ""
-    response_text_started = False
     chunk_count = 0
     done_seen = False
-    raw_chunks: list[bytes] = []
+    # 1. Never keep a second copy of an entire stream for diagnostics.
+    raw_bytes = 0
     last_progress_log = stream_start_time
     detected_tool_calls = []
     # 【修复 C3】记录最后一个上游 chunk 的元数据，供流结束 flush 时复用，
@@ -2386,12 +2395,10 @@ async def stream_upstream(
                         tools = body.get("tools", [])
                         diagnostic("upstream_400_error",
                                    status=resp.status_code,
-                                   error_preview=error_text[:200],
-                                   tool_count=len(tools),
-                                   sample_tools=tools[:2] if tools else [])
+                                   request_id=request_id, tool_count=len(tools))
                     diagnostic("upstream_error", protocol=protocol,
                         status=resp.status_code,
-                        detail=error_text[:500])
+                        request_id=request_id, error_bytes=len(error_body))
                     
                     # 返回结构化错误（包含详细信息）
                     if protocol == "anthropic":
@@ -2450,7 +2457,8 @@ async def stream_upstream(
                                 elapsed=round(now - stream_start_time, 2))
                             last_progress_log = now
                     line = line.strip()
-                    raw_chunks.append(line.encode("utf-8"))
+                    if state.verbose_llm:
+                        raw_bytes += len(line.encode("utf-8"))
                     
                     if not line.startswith("data:"):
                         continue
@@ -2789,9 +2797,9 @@ async def stream_upstream(
     finally:
         # 【日志】流完成
         if state.verbose_llm:
-            raw_response = b"\n".join(raw_chunks)
-            state.write_body_log("upstream_response", raw_response, protocol=protocol,
-                                status=actual_status, method="POST", path="/v2/chat/completions")
+            # 2. Correlate stream size with the request and completion summary.
+            state.write_log("upstream_response", protocol=protocol, request_id=request_id,
+                            body_bytes=raw_bytes, status=actual_status, method="POST", path="/v2/chat/completions")
         
         logged_text = (
             anthropic_state.text if anthropic_state
@@ -2948,11 +2956,6 @@ async def collect_upstream(
         finish_reason = "tool_calls"
     
     
-    # 【日志】收集完成
-    if state.verbose_llm:
-        # collect_upstream 没有保存原始响应，只记录聚合后的内容
-        pass
-    
     log_upstream_response(protocol, content, stream=False, request_id=request_id)
     return {
         "id": "chatcmpl-" + uuid.uuid4().hex,
@@ -3044,7 +3047,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--log-file",
         type=pathlib.Path,
         default=default_log_file,
-        help="记录完整请求/响应的 JSONL 文件（默认 ~/.workbuddy2api/codebuddy-proxy.jsonl）",
+        help="记录结构化诊断的 JSONL 文件（默认 ~/.workbuddy2api/codebuddy-proxy.jsonl）",
     )
     parser.add_argument("--desensitize", action="store_true",
                         help="启用脱敏处理，对 system 消息中的敏感词插入零宽空格（缓解审核误拦）")
@@ -3061,7 +3064,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-browser", action="store_true",
                         help="登录时不自动打开浏览器")
     parser.add_argument("--verbose-llm", action="store_true",
-                        help="log full LLM request/response content (default: summary only, saves 98%% space)")
+                        help="log per-message metadata and stream sizes without raw LLM content")
     parser.add_argument(
         "--static-models",
         action="store_true",

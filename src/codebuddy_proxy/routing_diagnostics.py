@@ -39,17 +39,55 @@ def session_hash(body, headers):
         return None
 
 
+# Match both JSON field names and HTTP header spellings, including X-IDE-Token.
+_SECRET_NAME = (
+    r'(?:authorization|(?:access|refresh|id|device|ide|session)?[_-]?token|api[_-]?key|'
+    r'password|secret|private[_-]?key|session(?:[_-]?id)?|cookie|machine[_-]?id|'
+    r'(?:device|user|enterprise|tenant|conversation)[_-]?id|department[_-]?info|dsh[_-]?compact[_-]?key|prompt[_-]?cache[_-]?key)'
+)
+_SECRET_FIELD = re.compile(r'(?:^|[-_])' + _SECRET_NAME + r'$', re.I)
+_SECRET_PAIR = re.compile(
+    r"""(?i)(\b""" + _SECRET_NAME + r"""["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,"'};&]+)"""
+)
+
+
 def safe_text(value, limit=300, secrets=()):
+    """Redact credentials before truncation so a cut-off token cannot escape."""
     if type(value) not in (str, int, float):
         return None
     value = str(value)
+    # 1. Remove exact secrets first, including unlabelled upstream echoes.
     for secret in secrets:
         if isinstance(secret, str) and secret:
             value = value.replace(secret, '[redacted]')
-    value = re.sub(r'(?i)\bBearer\s+[^\s,;"\'}]+', 'Bearer [redacted]', value)
-    value = re.sub(r'(?i)((?:access[_-]?token|refresh[_-]?token|api[_-]?key|authorization|password|session|token)["\']?\s*[:=]\s*["\']?)[^\s,"\'};&]+', r'\1[redacted]', value)
+    # 2. Cover common header, URL, JSON and compact JWT representations.
+    value = re.sub(r'(?i)\b(Bearer|Basic)\s+[^\s,;"\'}]+', r'\1 [redacted]', value)
+    value = re.sub(r'(?i)\b((?:set-)?cookie\s*:)[^\r\n]*', r'\1 [redacted]', value)
+    value = _SECRET_PAIR.sub(r'\1[redacted]', value)
     value = re.sub(r'\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b', '[redacted]', value)
     return ' '.join(value.split())[:limit]
+
+
+def log_fields(value, depth=0):
+    """Build a bounded diagnostic copy without mutating request or response data."""
+    # 1. Keep structured fields searchable, but never serialize credential values.
+    if depth >= 10:
+        return '[truncated]'
+    if isinstance(value, dict):
+        return {k: '[redacted]' if not isinstance(v, bool) and _SECRET_FIELD.search(str(k)) else log_fields(v, depth + 1)
+                for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [log_fields(item, depth + 1) for item in value[:100]]
+    # 2. Free-form upstream messages may contain credentials embedded in text.
+    return safe_text(value, 1000) if isinstance(value, str) else value
+
+
+def safe_headers(headers):
+    """Keep useful protocol metadata and withhold unknown or private header values."""
+    public = {'accept', 'content-type', 'content-length', 'retry-after', 'date',
+              'x-product-code', 'x-product-version', 'x-ide-name', 'x-ide-version', 'x-ide-type'}
+    return {key: safe_text(str(value), 160) if key.lower() in public else '<redacted>'
+            for key, value in headers.items()}
 
 
 def error_fields(value, secrets=()):

@@ -36,16 +36,16 @@ def new_key() -> str:
 
 @dataclass
 class LoginIdentity:
-    machine_id: str = field(repr=False)
-    private_key_pem: str = field(repr=False)
-    device_id: str = field(default="", repr=False)
-    install_id: str = field(default="", repr=False)
-    registered: bool = False
-    activated: bool = False
-    region: str = "CN"
-    hardware_uuid: str = field(default="", repr=False)
-    device_cache: object = field(default=None, repr=False)
-    device_region: object = field(default=None, repr=False)
+    machine_id: str = field(repr=False)  # 机器标识
+    private_key_pem: str = field(repr=False)  # 设备私钥，禁止记录
+    device_id: str = field(default="", repr=False)  # 设备标识
+    install_id: str = field(default="", repr=False)  # 安装实例标识
+    registered: bool = False  # 是否完成注册
+    activated: bool = False  # 是否完成激活
+    region: str = "CN"  # 所属区域
+    hardware_uuid: str = field(default="", repr=False)  # 硬件 UUID
+    device_cache: object = field(default=None, repr=False)  # 本地设备记录
+    device_region: object = field(default=None, repr=False)  # 设备记录对应的区域
 
     @property
     def public_key_pem(self) -> str:

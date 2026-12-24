@@ -98,3 +98,20 @@ def test_rejection_once(tmp_path, monkeypatch, stream, revoked):
     assert c.refresh_rejected('Bearer old-secret')
     assert not c.refresh_rejected('Bearer new-secret')
     assert calls == [1]
+
+
+def test_refresh_preserves_unrotated_token_and_relative_expiry(tmp_path, monkeypatch):
+    client = proxy.CodeBuddyClient(session_file=tmp_path / "client.json")
+    client._save_session({"machineId": "test", "auth": {"refreshToken": "original"}})
+    monkeypatch.setattr(client, "_request", lambda *a, **kw: {"data": {"accessToken": "new", "expiresIn": "600"}})
+    assert client.refresh()
+    assert client.session["auth"]["refreshToken"] == "original"
+    assert client.session["auth"]["expiresAt"] > time.time() * 1000
+
+
+@pytest.mark.parametrize("auth", [{}, {"accessToken": "opaque", "expiresAt": "invalid"},
+                                  {"accessToken": "x.eyJleHAiOjF9.x"}])
+def test_health_cannot_report_expired_or_missing_tokens_as_valid(monkeypatch, auth):
+    client = SimpleNamespace(session={"auth": auth}, endpoint="test", profile=SimpleNamespace(key="test"))
+    monkeypatch.setattr(proxy, "proxy_state", proxy.ProxyState(client, None, None))
+    assert asyncio.run(proxy.health())["token_valid"] is False

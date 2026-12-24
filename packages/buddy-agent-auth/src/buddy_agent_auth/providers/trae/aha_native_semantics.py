@@ -9,8 +9,8 @@ _SPACE = b"\t\v\f \n\r"
 
 @dataclass(frozen=True)
 class ParsedUint64:
-    ok: bool
-    value: int
+    ok: bool  # 是否成功解析
+    value: int  # 解析得到的无符号整数
 
 
 def parse_uint64(value: str) -> ParsedUint64:
@@ -54,10 +54,10 @@ def retry_delay_ms(attempt: int) -> int:
 
 @dataclass(frozen=True)
 class OldIdMigration:
-    accepted: bool
-    device_id: str
-    old_device_id: str
-    write_cache: bool
+    accepted: bool  # 是否接受旧记录
+    device_id: str  # 迁移后的设备标识
+    old_device_id: str  # 原设备标识
+    write_cache: bool  # 是否需要更新本地缓存
 
 
 def migrate_old_id(current_id: str, old_id: str, previous_old_id: str = "") -> OldIdMigration:

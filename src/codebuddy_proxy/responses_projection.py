@@ -603,11 +603,9 @@ def _summarize_tool_output(text: str) -> str:
     lines = text.splitlines()
     exit_line = next((line.strip() for line in lines if "Process exited with code" in line), "")
     useful_lines = []
-    saw_output = False
     for line in lines:
         stripped = line.rstrip()
         if stripped == "Output:":
-            saw_output = True
             continue
         if (
             stripped.startswith("Chunk ID:")

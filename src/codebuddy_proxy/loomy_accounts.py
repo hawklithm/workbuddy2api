@@ -9,7 +9,7 @@ import time
 import uuid
 import re
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime
 from urllib.parse import urlsplit, urljoin, parse_qs
 from pathlib import Path
 
@@ -196,20 +196,31 @@ class LoomyAccounts:
                                   'device_evidence': 'ready' if self.device_evidence.headers(a) else 'empty'} for a in self._load()],
                     'settings': dict(state['settings'])}
 
+    async def _expire_sms_jobs(self):
+        """Release abandoned login windows even if the admin page stopped polling."""
+        # 1. Expiry and removal share the login lock with verify and cancel.
+        async with self.lock:
+            now = time.time()
+            expired = [key for key, job in self.jobs.items() if job['expires'] <= now]
+            for key in expired:
+                # 2. Always close both resources, including jobs without a window.
+                job = self.jobs.pop(key)
+                try:
+                    await self._close_verification(job)
+                finally:
+                    await job['client'].aclose()
+                self._sms_log('login_cleanup', 'expired', job_id=key)
+
     async def send_sms(self, phone, target=None):
         if not isinstance(phone, str) or not re.fullmatch(r'1[3-9]\d{9}', phone):
             raise AccountManagerError('手机号格式无效', status_code=400)
+        await self._expire_sms_jobs()
         async with self.lock:
             if target and not any(a['id'] == target for a in self._load()):
                 raise AccountManagerError('未找到该账号', status_code=404)
             if not sandbox_browser.available():
                 self._sms_log('sandbox_open', 'blocked')
                 raise AccountManagerError('Loomy 沙箱不可用，已阻止发起登录验证', status_code=503)
-            expired = [k for k, v in self.jobs.items() if v['expires'] <= time.time()]
-            for key in expired:
-                expired_job = self.jobs.pop(key)
-                await self._close_verification(expired_job)
-                await expired_job['client'].aclose()
             if len(self.jobs) >= 8:
                 raise AccountManagerError('登录任务过多', status_code=429)
             client = httpx.AsyncClient(timeout=30, follow_redirects=False)
@@ -318,6 +329,7 @@ class LoomyAccounts:
                         job['pending_logged'] = True
                     return {'status': 'pending'}
                 if status.get('status') != 'verified':
+                    await self._cancel_sms_job(job_id, self.jobs.pop(job_id))
                     self._sms_log('challenge_status', 'rejected', job_id=job_id)
                     raise AccountManagerError('人机验证未通过，请重新获取验证码', status_code=400)
                 self._sms_log('challenge_status', 'verified', job_id=job_id)
@@ -362,7 +374,9 @@ class LoomyAccounts:
         async with self.lock:
             job = self.jobs.get(job_id)
             if not job or job['expires'] <= time.time():
-                self.jobs.pop(job_id, None)
+                if job:
+                    await self._cancel_sms_job(job_id, self.jobs.pop(job_id))
+                self._sms_log('login', 'expired', job_id=job_id)
                 raise AccountManagerError('登录任务已过期，请重新获取验证码', status_code=400)
             try:
                 if not job.get('msgid') or not isinstance(code, str) or not re.fullmatch(r'\d{6}', code):
@@ -710,6 +724,7 @@ class LoomyAccounts:
     async def _loop(self):
         while True:
             try:
+                await self._expire_sms_jobs()
                 await self.device_evidence.tick()
                 await self.run_pending()
             except asyncio.CancelledError:

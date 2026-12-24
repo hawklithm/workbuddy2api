@@ -373,7 +373,7 @@ Select the model inside OMP with `/model codebuddy/hy3` (or set it as the defaul
 --optimize-context       Enable message compression (recommended for Codex CLI)
 --login                  Perform browser login at startup
 --no-browser             Do not open the browser on login
---verbose-llm            Log full LLM request/response content
+--verbose-llm            Log per-message metadata and stream sizes without raw LLM content
                          (default: summary only, saves 98% space)
 --mock-dir DIR           Use mock data (for testing)
 ```
@@ -819,7 +819,7 @@ The console and process-event files rotate by size; crash logs rotate at startup
 
 Logs include:
 - Text log: `$HOME/.workbuddy2api/proxy.log` (rotated at midnight or 50 MiB, with 30 backup files)
-- Structured log: `$HOME/.workbuddy2api/codebuddy-proxy.jsonl` (rotated at midnight or 50 MiB, with 30 backup files, full request/response)
+- Structured log: `$HOME/.workbuddy2api/codebuddy-proxy.jsonl` (rotated at midnight or 50 MiB, with 30 backup files, request/response summaries)
 
 Each JSONL record contains `app_version`, `system_version`, `python_version`, and `machine` fields; a `startup` event is also recorded at launch.
 

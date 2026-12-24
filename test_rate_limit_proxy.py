@@ -72,6 +72,13 @@ def _environment(tmp_path, monkeypatch, accounts):
         store.active_client(), None, None, account_manager=manager
     )
     monkeypatch.setattr(proxy, "proxy_state", state)
+
+    async def account_catalog(client, refresh=False):
+        """Keep the chat transport reserved for the status under test."""
+        return {"models": [{"id": MODEL_A}, {"id": MODEL_B}], "catalog": {"source": "live"}}
+
+    monkeypatch.setattr(proxy.app.state, "admin_workbuddy_models", account_catalog)
+    monkeypatch.setattr(CodeBuddyClient, "refresh_rejected", lambda self, authorization: False)
     return store, manager, state, clients, account_ids
 
 
@@ -810,4 +817,43 @@ def test_concurrent_model_429s_keep_cooldowns_and_logs_isolated(
         }
     finally:
         release.set()
+        manager.close()
+
+
+@pytest.mark.parametrize("scenario", ["pinned", "unsupported", "catalog_error", "deleted"])
+def test_default_429_does_not_override_routing_or_hide_upstream_failure(tmp_path, monkeypatch, scenario):
+    from codebuddy_proxy.model_routing import ModelRouting
+
+    store, manager, _, _, ids = _environment(tmp_path, monkeypatch, [{"uid": "a"}, {"uid": "b"}])
+    manager.set_settings(auto_switch_on_429=True)
+    if scenario == "pinned":
+        ModelRouting(store.root).set(MODEL_A, {"provider": "workbuddy", "account_id": ids["a"]})
+
+    async def catalog(client, refresh=False):
+        if client.session["account"]["uid"] == "b":
+            if scenario == "catalog_error":
+                raise RuntimeError("catalog unavailable")
+            if scenario == "unsupported":
+                return {"models": [{"id": MODEL_B}]}
+        return {"models": [{"id": MODEL_A}]}
+
+    seen = []
+
+    async def upstream(request):
+        seen.append(request.headers["authorization"])
+        if scenario == "deleted":
+            manager.activate(ids["b"])
+            manager.delete(ids["a"])
+        return _error_response("a", retry_after="34")
+
+    monkeypatch.setattr(proxy.app.state, "admin_workbuddy_models", catalog)
+    _install_transport(monkeypatch, upstream)
+    try:
+        with TestClient(proxy.app) as app:
+            response = app.post(MODES[0][0], json=_request_body(*MODES[0], False))
+        assert response.status_code == 429
+        assert response.headers["retry-after"] == "34"
+        assert seen == ["Bearer token-domestic-a"]
+        assert store.active_account_id == ids["b" if scenario == "deleted" else "a"]
+    finally:
         manager.close()

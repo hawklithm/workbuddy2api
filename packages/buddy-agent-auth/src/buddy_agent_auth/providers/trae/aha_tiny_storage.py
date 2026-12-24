@@ -18,11 +18,11 @@ REGION = "aha_device_region"
 
 @dataclass(frozen=True)
 class RegionRecord:
-    ready: bool = False
-    country_code: str = ""
-    source: str = ""
-    query: dict[str, str] | None = None
-    headers: dict[str, str] | None = None
+    ready: bool = False  # 区域数据是否可用
+    country_code: str = ""  # 国家或地区代码
+    source: str = ""  # 区域信息来源
+    query: dict[str, str] | None = None  # 区域请求参数
+    headers: dict[str, str] | None = None  # 区域相关的请求头
 
     @classmethod
     def load(cls, value: object) -> RegionRecord:

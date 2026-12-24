@@ -17,19 +17,19 @@ from .aha_native_semantics import migrate_old_id, needs_registration, retry_dela
 
 @dataclass(frozen=True)
 class RegisterReply:
-    device_id: object = None
-    install_id: object = None
-    status: int = 200
-    net_error: int = 0
-    region_record_ready: bool | None = None
-    country_code: str | None = None
-    country_source: str = "did"
+    device_id: object = None  # 设备标识
+    install_id: object = None  # 安装实例标识
+    status: int = 200  # 注册结果状态
+    net_error: int = 0  # 网络调用错误码
+    region_record_ready: bool | None = None  # 区域记录是否已就绪
+    country_code: str | None = None  # 国家或地区代码
+    country_source: str = "did"  # 地区信息来源
 
 
 @dataclass(frozen=True)
 class ActiveReply:
-    status: int = 200
-    net_error: int = 0
+    status: int = 200  # 激活结果状态
+    net_error: int = 0  # 网络调用错误码
 
 
 class NativeBackend(Protocol):

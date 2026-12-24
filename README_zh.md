@@ -379,7 +379,7 @@ providers:
 --optimize-context       启用消息压缩优化（Codex CLI 推荐）
 --login                  启动时执行浏览器登录
 --no-browser             登录时不打开浏览器
---verbose-llm            log full LLM request/response content 
+--verbose-llm            记录逐条消息的元数据和流大小，省略原始正文
                         (default: summary only, saves 98% space)
 --mock-dir DIR           使用 mock 数据（测试用）
 ```
@@ -880,7 +880,7 @@ traceback），`process-events.jsonl` 记录进程启动、退出码、信号及
 
 日志包含：
 - 文本日志：`$HOME/.workbuddy2api/proxy.log`（每日零点或达到 50 MiB 时滚动，保留 30 个备份文件）
-- 结构化日志：`$HOME/.workbuddy2api/codebuddy-proxy.jsonl`（每日零点或达到 50 MiB 时滚动，保留 30 个备份文件，完整请求/响应）
+- 结构化日志：`$HOME/.workbuddy2api/codebuddy-proxy.jsonl`（每日零点或达到 50 MiB 时滚动，保留 30 个备份文件，请求和响应摘要）
 
 JSONL 每条记录包含 `app_version`、`system_version`、`python_version` 和 `machine` 字段；启动时还会记录 `startup` 事件。
 

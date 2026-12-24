@@ -12,10 +12,9 @@ from __future__ import annotations
 import json
 import os
 import time
-import uuid
 from codebuddy_proxy.tool_pairing import sanitize_tool_pairing as _sanitize_tool_pairing
 
-from typing import Any, Iterator
+from typing import Any
 from codebuddy_proxy.responses_tools import ResponsesTools, ToolTranslationError
 from codebuddy_proxy.reasoning import reasoning_tokens
 

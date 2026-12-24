@@ -10,9 +10,9 @@ from .aha_native_semantics import parse_uint64
 
 @dataclass(frozen=True)
 class DeviceRecord:
-    device_id: str = field(repr=False)
-    install_id: str = field(repr=False)
-    uuid: str = field(repr=False)
+    device_id: str = field(repr=False)  # 设备记录标识
+    install_id: str = field(repr=False)  # 安装实例标识
+    uuid: str = field(repr=False)  # 本地设备 UUID
 
     def as_dict(self) -> dict:
         return {"device_id_str": self.device_id, "install_id_str": self.install_id,

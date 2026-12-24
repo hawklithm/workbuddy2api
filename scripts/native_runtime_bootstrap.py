@@ -12,7 +12,7 @@ def main():
     config = json.loads((root / "runtime.json").read_text(encoding="utf-8"))
     # Anaconda's extensions can depend on DLLs outside CPython's DLLs directory.
     # Retain handles for the whole workload; closing them removes the search paths.
-    handles = [os.add_dll_directory(str(path)) for path in
+    _handles = [os.add_dll_directory(str(path)) for path in
                (Path(config["base"]), Path(config["base"]) / "DLLs",
                 Path(config["base"]) / "Library" / "bin") if path.is_dir()]
     site.addsitedir(config["site_packages"])
@@ -24,8 +24,8 @@ def main():
     if mode == "--identity":
         import ctypes
         import importlib
-        import ssl
-        import sqlite3
+        importlib.import_module("ssl")
+        importlib.import_module("sqlite3")
         import fastapi
         proxy = importlib.import_module("codebuddy_proxy.__main__")
         image = ctypes.create_unicode_buffer(32768)
@@ -41,7 +41,7 @@ def main():
         runpy.run_path(target, run_name="__main__")
     else:
         exec(compile(target, "<isolated-native-test>", "exec"), {"__name__": "__main__"})
-    # 'handles' deliberately remains referenced until workload completion.
+    # '_handles' deliberately remains referenced until workload completion.
 
 
 if __name__ == "__main__":

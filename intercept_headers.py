@@ -5,43 +5,30 @@ import sys
 import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'src'))
 
-# Monkey patch httpx to intercept requests
+from unittest.mock import patch
+
 import httpx
-from typing import Any
 
-original_stream = httpx.AsyncClient.stream
+from codebuddy_proxy.__main__ import main
+from codebuddy_proxy.routing_diagnostics import safe_headers
 
-async def patched_stream(self, method: str, url: Any, **kwargs):
-    """拦截stream请求，打印headers"""
-    headers = kwargs.get('headers', {})
-    json_body = kwargs.get('json', {})
-    
-    print("\n" + "=" * 60)
-    print(f"拦截到请求: {method} {url}")
-    print("=" * 60)
-    print("\n发送的Headers:")
-    for k, v in sorted(headers.items()):
-        # 隐藏敏感信息
-        if k.lower() in ('authorization', 'x-refresh-token'):
-            v = f"{v[:20]}..." if len(v) > 20 else v
-        print(f"  {k}: {v}")
-    
-    print(f"\nModel: {json_body.get('model', 'N/A')}")
-    print(f"Stream: {json_body.get('stream', False)}")
-    print("=" * 60)
-    
-    # 调用原始方法
-    return await original_stream(self, method, url, **kwargs)
 
-# 应用补丁
-httpx.AsyncClient.stream = patched_stream
+def run():
+    """仅在运行调试代理时观察请求，不替换 HTTPX 的流式上下文管理器。"""
+    original_send = httpx.AsyncClient.send
 
-# 导入并运行代理
-from codebuddy_proxy.__main__ import app
-import uvicorn
+    async def send(client, request, **kwargs):
+        # 1. 仅输出 CodeBuddy 请求头，不记录 URL、查询参数或正文。
+        if request.headers.get("X-Product-Code") == "codebuddy":
+            print("CodeBuddy", request.method)
+            for key, value in sorted(safe_headers(request.headers).items()):
+                print(f"  {key}: {value}")
+        # 2. 保留原始发送行为和响应生命周期。
+        return await original_send(client, request, **kwargs)
+
+    with patch.object(httpx.AsyncClient, "send", send):
+        return main()
+
 
 if __name__ == "__main__":
-    print("🔍 Headers拦截模式启动")
-    print("所有发送到CodeBuddy的请求headers都会被打印")
-    print("-" * 60)
-    uvicorn.run(app, host="127.0.0.1", port=8787, log_level="warning")
+    raise SystemExit(run())
