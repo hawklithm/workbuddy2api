@@ -1,10 +1,25 @@
 /** Cordis host plugin for the local workbuddy2api route. No Harness package imports. */
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 export const name = 'workbuddy-low-balance'
+const loopMarker = '[workbuddy2api:reasoning_loop] '
+
+// Fail closed on visible text, tool calls and unknown stream records. A retry
+// starts a fresh model attempt in the same step, never a second tool batch.
+function reasoningOnly(stream) {
+  if (!Array.isArray(stream)) return false
+  return stream.some(part => part.type === 'reasoning-chunks') && stream.every(part => {
+    if (part.type === 'reasoning-chunks') return true
+    if (part.type !== 'chunk') return false
+    const chunk = part.chunk
+    return chunk.type === 'usage' || chunk.type === 'finish'
+      || (chunk.type === 'block-start' && chunk.blockType === 'reasoning')
+      || (chunk.type === 'block-end' && chunk.block?.type === 'reasoning')
+  })
+}
 
 function local(request) {
   if (request.provider !== 'workbuddy' || !request.sessionId || !request.model) return false
@@ -50,6 +65,9 @@ export function apply(ctx) {
   const lifetime = new AbortController()
   const pending = new Map()
   const active = new Map()
+  const attempts = new WeakMap()
+  const budgets = new WeakMap()
+  const retryHeaders = new Map()
   const keyPath = process.env.WORKBUDDY_DSH_KEY_FILE || join(homedir(), '.workbuddy2api', 'accounts', 'dsh-compact.key')
   let warnAfter = 0
   function warn(message) {
@@ -60,14 +78,20 @@ export function apply(ctx) {
 
   ctx.on('llm-pi-ai/request-headers', (request, headers, next) => {
     const result = next()
+    const id = String(request.sessionId)
+    const retry = retryHeaders.get(id)
+    if (!request.purpose) {
+      pending.delete(id)
+      retryHeaders.delete(id)
+    }
     if (!local(request)) return result
     if (request.purpose === 'compaction') {
       if (!result.has('x-deepseek-harness-session-id')) result.set('x-deepseek-harness-session-id', String(request.sessionId))
       result.set('x-deepseek-harness-purpose', 'compaction')
     } else if (!request.purpose) {
-      const id = String(request.sessionId)
       if (result.has('x-deepseek-harness-session-id') && result.get('x-deepseek-harness-session-id') !== id) return result
       result.set('x-deepseek-harness-session-id', id)
+      if (retry?.model === request.model) result.set('x-deepseek-harness-loop-retry', String(retry.count))
       pending.set(id, request.model)
       if (pending.size > 4096) pending.delete(pending.keys().next().value)
     }
@@ -77,7 +101,56 @@ export function apply(ctx) {
   // A native pressure/manual compaction already handled this step.
   ctx.on('session/event', (session, event) => {
     if (event.type === 'compaction/start') pending.delete(String(session.id))
+    if (event.type === 'assistant/attempt') {
+      const { turn, step, stream } = event.data
+      attempts.set(session, { turn, step, safe: reasoningOnly(stream) })
+    }
+    if (event.type === 'step/end' || event.type === 'turn/end') {
+      attempts.delete(session)
+      retryHeaders.delete(String(session.id))
+    }
   }, { global: true })
+
+  ctx.on('agent/request-error', async ({ agent, turn, step, provider, failure, signal }, next) => {
+    const session = agent.session
+    const id = String(session.id)
+    const model = pending.get(id)
+    if (provider !== 'workbuddy' || !model || failure.code !== 'PI_AI_ERROR'
+        || !failure.message.startsWith(loopMarker)) return next()
+    const attempt = attempts.get(session)
+    attempts.delete(session)
+    const abort = AbortSignal.any([signal, lifetime.signal])
+    if (abort.aborted || !attempt?.safe || attempt.turn !== turn || attempt.step !== step) return
+
+    const now = Date.now()
+    const previous = budgets.get(session)
+    const recent = (previous?.recent ?? []).filter(time => now - time < 600000)
+    const sameStep = previous?.turn === turn && previous.step === step && previous.model === model
+    const count = sameStep ? previous.count + 1 : 1
+    if (count > 2 || recent.length >= 4) {
+      warn('reasoning loop retry budget exhausted')
+      return
+    }
+    const retryId = sameStep ? previous.retryId : randomUUID()
+    budgets.set(session, { turn, step, model, count, retryId, recent: [...recent, now] })
+    if (count === 2) {
+      const engine = ctx.get('agentPresets')?.serviceFor(agent, 'compaction') ?? ctx.get('compaction')
+      try {
+        const range = engine && compactRange(session)
+        if (range) await engine.compactRegion(...range, agent, AbortSignal.any([abort, AbortSignal.timeout(240000)]))
+      } catch {
+        if (!abort.aborted) warn('loop compaction unavailable, retrying with original context')
+      }
+    }
+    const current = agent.model.current()
+    if (abort.aborted || current?.provider !== provider || current.model !== model) return
+    const retry = { retryId, turn, step, retry: count }
+    session.append('llm/retry', { ...retry, provider, mode: 'normal', policyKey: 'workbuddy-reasoning-loop',
+      maxRetries: 2, delayMs: 0, failure })
+    session.append('llm/retry-started', retry)
+    retryHeaders.set(id, { model, count })
+    return { kind: 'retry' }
+  }, { global: true, prepend: true })
 
   async function check(agent, selection, signal, running) {
     const id = String(agent.session.id)
@@ -146,6 +219,7 @@ export function apply(ctx) {
   ctx.effect(() => async () => {
     lifetime.abort()
     pending.clear()
+    retryHeaders.clear()
     await Promise.allSettled(active.values())
   }, name)
 }

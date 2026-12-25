@@ -6,6 +6,14 @@ from pathlib import Path
 import pytest
 
 
+def test_harness_bounded_loop_recovery():
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('node is required')
+    subprocess.run([node, 'integrations/deepseek-harness/test-loop-recovery.mjs'],
+                   cwd=Path(__file__).parent, check=True, timeout=15)
+
+
 def test_dsh_session_header_hook():
     node = shutil.which('node')
     if not node:

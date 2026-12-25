@@ -19,6 +19,7 @@ import uuid
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from buddy_agent_auth.providers.codebuddy.account_store import _atomic_json
 from buddy_agent_auth.providers.codebuddy.login_jobs import AccountManagerError
+from codebuddy_proxy.routing_diagnostics import FailureLogWindow
 
 BEIJING = timezone(timedelta(hours=8))
 
@@ -135,6 +136,7 @@ class CodeArtsAccounts:
         self.renewal_task = None
         self.logger = None
         self._next_check = {}
+        self._checkin_failures = FailureLogWindow()
         self._renew_schedule = {}
         self._renew_retry = {}
         self._pending_notices = set()
@@ -520,10 +522,14 @@ class CodeArtsAccounts:
             self._next_check[account['id']] = time.monotonic() + 300
             try:
                 await self.checkin(account['id'], auto=True)
+                self._checkin_failures.report(account['id'], None)
             except AccountManagerError as exc:
-                if self.logger:
+                signature = (type(exc).__name__, exc.status_code)
+                skipped = self._checkin_failures.report(account['id'], signature)
+                if self.logger and skipped is not None:
                     try:
-                        self.logger('codearts_auto_checkin_error', account_id=account['id'], error_type=type(exc).__name__)
+                        self.logger('codearts_auto_checkin_error', account_id=account['id'], error_type=type(exc).__name__,
+                                    http_status=exc.status_code, suppressed_count=skipped)
                     except Exception:
                         pass
 

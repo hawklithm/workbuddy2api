@@ -314,7 +314,7 @@ def test_loomy_read_timeout_has_precise_stage_and_status(monkeypatch):
     assert 'private-session' not in json.dumps(events)
 
 
-@pytest.mark.parametrize('finish_marker,done_marker',[(True,True),(False,False)])
+@pytest.mark.parametrize('finish_marker,done_marker',[(True,True),(True,False),(False,False)])
 def test_stream_cancellation_reports_terminal_observation(tmp_path, finish_marker, done_marker):
     from codebuddy_proxy.model_failover import observe_response
     events=[]
@@ -332,7 +332,11 @@ def test_stream_cancellation_reports_terminal_observation(tmp_path, finish_marke
         await response.body_iterator.aclose()
     asyncio.run(run())
     event=events[-1]
-    assert event['stage']=='stream_cancelled' and event['cancellation_source']=='unknown'
+    assert len(events) == 1
+    if finish_marker:
+        assert event['stage'] == 'completed' and event['outcome'] == 'success'
+    else:
+        assert event['stage']=='stream_cancelled' and event['cancellation_source']=='unknown'
     assert event['stream_done_seen'] is done_marker and event['stream_finish_seen'] is finish_marker
     assert event['bytes_emitted'] > 0 and event['chunks_emitted'] == (2 if done_marker else 1)
     assert 'private text' not in json.dumps(events)

@@ -63,14 +63,17 @@ def upstream_error(data, status=None):
         code = status
     reason = next((data[key].strip() for key in ('message', 'msg', 'error_msg', 'error_message')
                    if isinstance(data.get(key), str) and data[key].strip()), None)
-    limited = str(code) == '4008'
     if reason is None:
-        reason = ('Trae premium usage limit reached; check credits and usage limits' if limited
-                  else 'Upstream did not provide an error reason')
+        reason = {'4011': 'Trae request rate limit exceeded',
+                  '4008': 'Trae premium usage limit reached; check credits and usage limits'}.get(
+                      str(code), 'Upstream did not provide an error reason')
+    kind = safe_text(data.get('type') or data.get('error_type'), 128)
+    if str(code) == '4011' or (not kind and str(code) == '4008'):
+        kind = 'rate_limit_error'
     label = f'Trae upstream error ({code})' if code is not None else 'Trae upstream error'
     logger.warning('Trae upstream error: code=%s', code)
     return {'message': f'{label}: {reason}',
-            'type': safe_text(data.get('type') or data.get('error_type'),128) or ('rate_limit_error' if limited else 'upstream_error'), 'code': code}
+            'type': kind or 'upstream_error', 'code': code}
 
 
 def prepare_body(body, uid, device_id, machine_id):
@@ -362,7 +365,11 @@ async def _send_trae(body, upstream, token, device, machine):
         failure.error_type = failure.error_type or fallback.error_type
         if failure.message == 'Upstream request failed':
             failure.message = fallback.message
-        result = JSONResponse({'error': error}, status_code=status if status in (401, 403, 429) else 502)
+        if str(error['code']) == '4011' and status not in (401, 403):
+            failure.status = status = 429
+            failure.error_type = error['type']
+        result = JSONResponse({'error': error}, status_code=status if status in (401, 403, 429) else 502,
+                              headers={'Retry-After': failure.retry_after} if failure.delay_hint() is not None else None)
         result.provider_failure = failure
         return result
     converter = Converter(body["model"])

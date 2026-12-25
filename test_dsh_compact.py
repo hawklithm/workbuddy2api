@@ -450,6 +450,8 @@ def test_harness_real_loop_and_proxy(tmp_path, monkeypatch, assigned):
     if assigned:
         config.set_auto_assign('m', True)
         config.set_auto_switch('m', True)
+        config.set_auto_assign('loops', True)
+        config.set_auto_switch('loops', True)
     else:
         config.set('m', A)
     store = CompactStore(tmp_path)
@@ -459,11 +461,20 @@ def test_harness_real_loop_and_proxy(tmp_path, monkeypatch, assigned):
     state = proxy.ProxyState(None, None, None, account_manager=manager)
     events = []
     state.write_log = lambda event, **data: events.append((event, data))
+    attempts = []
     async def candidates(*args, **kwargs):
-        return {'m': [A, B]}, 0
+        return {'m': [A, B], 'loops': [dict(A, account_id='x'), dict(B, account_id='y')]}, 0
     async def balance(manager, target, **kwargs):
         return {'remaining': 31 if target == A else 40}
     async def dispatch(body, protocol, original, state, manager, target):
+        if body['model'] == 'loops' and not state.dsh_purpose:
+            from fastapi.responses import StreamingResponse
+            attempts.append((target['account_id'], body['reasoning_effort']))
+            if len(attempts) in (2, 3):
+                async def repeating():
+                    for _ in range(100):
+                        yield 'data: {"choices":[{"delta":{"reasoning_content":"' + 'abcd' * 32 + '"}}]}\n\n'
+                return StreamingResponse(repeating())
         return JSONResponse({'account': target['account_id'], 'choices': []})
     monkeypatch.setattr(proxy, 'proxy_state', state)
     monkeypatch.setattr(routing, 'list_candidates', candidates)
@@ -494,6 +505,8 @@ def test_harness_real_loop_and_proxy(tmp_path, monkeypatch, assigned):
     changes = [e for kind, e in events if kind == 'session_binding_changed' and e['reason'] == 'compact_success']
     if assigned:
         assert len(changes) == 1 and changes[0]['account_id'] == 'b'
+        assert attempts == [('x', 'high'), ('x', 'high'), ('y', 'high'), ('x', 'medium')]
+        assert [e['retry'] for k, e in events if k == 'dsh_loop_retry'] == [1, 2]
     else:
         assert not changes and not store.routes.binding_counts()
         assert any(k == 'dsh_compact_requested' and e['scope'] == 'model' for k, e in events)

@@ -357,6 +357,7 @@ async def pin_account_at_request_entry(request: Request, call_next):
         return await call_next(request)
     state = proxy_state.for_request() if isinstance(proxy_state, ProxyState) else copy.copy(proxy_state)
     state.dsh_purpose = request.headers.get('x-deepseek-harness-purpose')
+    state.dsh_loop_retry = request.headers.get('x-deepseek-harness-loop-retry')
     state.inbound_headers = {key: value for key, value in request.headers.items()
                              if key.lower() in SESSION_ID_HEADERS or key.lower() in ('x-run-id', 'x-loomy-turn-id')}
     token = _request_state.set(state)
@@ -1392,6 +1393,18 @@ async def _route_model_chat(body, protocol, original=None):
     from codebuddy_proxy.provider_policies import ProviderPolicies, PolicyRunner, PolicyError, fetch_balance
     from codebuddy_proxy.provider_health import provider_health
     from codebuddy_proxy.routing_limits import MAX_REQUEST_ACCOUNTS
+    from codebuddy_proxy.dsh_compact import wait_for_temporary_route
+    headers = getattr(state, 'inbound_headers', {})
+    harness = headers.get('x-deepseek-harness-session-id')
+    recovery = getattr(state, 'dsh_loop_retry', None)
+    if harness and not getattr(state, 'dsh_purpose', None) and recovery in ('1', '2'):
+        # Restrict the override to this one recovery request. Keep user defaults intact.
+        effort = {}
+        if recovery == '2':
+            effort = {key: 'medium' for key in ('reasoning_effort', 'reasoningEffort')
+                      if body.get(key) in ('high', 'xhigh')}
+            body = {**body, **effort}
+        trace.emit('dsh_loop_retry', retry=int(recovery), effort_reduced=bool(effort))
 
     def routing_loads(options):
         inflight = traffic.meter.routing_load()
@@ -1466,8 +1479,14 @@ async def _route_model_chat(body, protocol, original=None):
             session = session_key(original if isinstance(original, dict) else body, getattr(state, 'inbound_headers', {}))
             failed_accounts = set()
             all_candidates, failed = await list_candidates(app, manager, mappings=mappings, failed_accounts=failed_accounts)
-            if failed:
-                trace.emit('model_catalog_incomplete', failed_count=failed,
+            from codebuddy_proxy.routing_diagnostics import catalog_failures
+            background = (failed and len(failed_accounts) == failed
+                          and all(provider == 'codearts' for provider, _ in failed_accounts)
+                          and all_candidates.get(name)
+                          and not any(o['provider'] == 'codearts' for o in all_candidates[name]))
+            skipped = catalog_failures.report((str(root), name), frozenset(failed_accounts) if background else None)
+            if failed and (not background or skipped is not None):
+                trace.emit('model_catalog_incomplete', failed_count=failed, suppressed_count=skipped or 0,
                            failed_accounts=[{'provider': p, 'account_id': a} for p, a in sorted(failed_accounts)[:20]])
             options = all_candidates.get(name, [])
             failed_accounts.difference_update(('workbuddy', account) for account in relogin)
@@ -1483,7 +1502,13 @@ async def _route_model_chat(body, protocol, original=None):
                     failed_accounts=failed_accounts, auto_switch=auto_switch, attempted=attempted,
                     switch_order=switch_priority, live_loads=routing_loads(options))
 
-            target = await resolve_session()
+            try:
+                target = await resolve_session()
+            except SessionRoutingError as exc:
+                # Wait outside the transaction, once, before any upstream send.
+                if not harness or not await wait_for_temporary_route(exc.retry_at, trace):
+                    raise
+                target = await resolve_session()
         except HTTPException:
             raise
         except SessionRoutingError as exc:
@@ -1524,6 +1549,13 @@ async def _route_model_chat(body, protocol, original=None):
             target = failover_state.choose(root, name, initial, options)
             if options:
                 available = failover_state.available(root, name, initial, options)
+                if harness and not available:
+                    eligible = {failover_state.pair(option) for option in options}
+                    retry_at = min((item['blocked_until'] for item in failover_state.model_status(root, name)
+                                    if item['reason'] == 'temporary' and failover_state.pair(item) in eligible),
+                                   default=None)
+                    if await wait_for_temporary_route(retry_at, trace):
+                        available = failover_state.available(root, name, initial, options)
                 if not available:
                     trace.emit('model_route_unavailable', reason='all_candidates_cooling',
                                candidate_count=len(options), **failover_state.describe(root, name))
@@ -1553,9 +1585,8 @@ async def _route_model_chat(body, protocol, original=None):
     # Keep the public model and Harness identity across aliases and failover.
     # A summary request must not replace the main request's compaction target.
     compact_session = None
-    headers = getattr(state, 'inbound_headers', {})
-    if not auto_assign and not getattr(state, 'dsh_purpose', None) and headers.get('x-deepseek-harness-session-id'):
-        compact_session = session_hash({}, {'x-deepseek-harness-session-id': headers['x-deepseek-harness-session-id']})
+    if not auto_assign and not getattr(state, 'dsh_purpose', None) and harness:
+        compact_session = session_hash({}, {'x-deepseek-harness-session-id': harness})
     while True:
         account_id = target['account_id']
         pair = (target['provider'], account_id)
@@ -1582,6 +1613,16 @@ async def _route_model_chat(body, protocol, original=None):
         def record_outcome(outcome, cooldown=None, *, target=target, candidate=candidate, attempt_trace=attempt_trace):
             if outcome == 'policy_handled':
                 return
+            # A single stalled stream can outlast the entire generic error window.
+            # Block only future requests and keep the existing auto-switch opt-in.
+            if outcome == 'reasoning_loop':
+                attempt_trace.emit('model_route_retry_decision', outcome=outcome,
+                                   action='prefer_alternative' if auto_switch else 'retain_binding')
+            elif outcome in ('stream_timeout', 'trae_rate_limit'):
+                attempt_trace.emit('model_route_retry_decision', outcome=outcome,
+                                   action='cooldown_next_request' if auto_switch else 'retain_binding',
+                                   cooldown_seconds=60 if auto_switch else None)
+                outcome, cooldown = 'temporary', 60
             if outcome == 'temporary' and cooldown is None:
                 outcome = 'error'
             try:
@@ -1686,9 +1727,9 @@ async def _route_model_chat(body, protocol, original=None):
                     attempt_trace.emit('provider_circuit_opened', cooldown_seconds=opened,
                                        reason='distinct_account_upstream_failures')
 
-        dumate_user_limit = (target['provider'] == 'dumate' and
-                             error_fields(error).get('upstream_code') == 'user_rate_limit_exceeded')
-        if auto_switch and outcome == 'temporary' and not hasattr(response, 'policy_switch_outcome') and not dumate_user_limit:
+        explicit_limit = (target['provider'], error_fields(error).get('upstream_code')) in (
+            ('dumate', 'user_rate_limit_exceeded'), ('trae', '4011'))
+        if auto_switch and outcome == 'temporary' and not hasattr(response, 'policy_switch_outcome') and not explicit_limit:
             attempt_trace.emit('model_route_retry_decision', outcome=outcome, action='retain_binding',
                                reason='temporary_failure_without_explicit_switch_policy')
             record_outcome('error')

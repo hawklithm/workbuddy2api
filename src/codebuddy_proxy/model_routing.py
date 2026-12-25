@@ -193,6 +193,13 @@ class FailoverState:
             state = self.models.get(key)
             if not state or state['initial'] != self.pair(initial) or state['current'] != pair:
                 return {'state_update_applied': False, 'state_update_reason': 'selection_changed'}
+            if outcome == 'reasoning_loop':
+                # Prefer a different eligible target without blocking the only one.
+                other = next((self.pair(o) for o in options if self.pair(o) != pair
+                              and self.pair(o) not in state['failed']), pair)
+                state['current'] = other
+                return {'state_update_applied': True, 'selection_changed': other != pair,
+                        'next_provider': other[0], 'next_account_id': other[1]}
             if outcome == 'success':
                 state['counts'][pair] = 0
                 state.setdefault('error_window_start', {}).pop(pair, None)

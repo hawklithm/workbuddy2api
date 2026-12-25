@@ -119,3 +119,71 @@ for (const mode of ['running', 'idle', 'failed']) {
     assert.equal(agent.session.snapshotEvents().filter(e => e.type === 'compaction/summary').length, mode === 'failed' ? 0 : 1)
   } finally { await ctx.fiber.dispose() }
 }
+
+// Exercise the native request-error waterfall, context rebuild, and real proxy.
+// The test provider emits two loops after one tool call, then a normal answer.
+if (assigned) {
+  const ctx = new Context()
+  try {
+    await mountAgentLoopTestDependencies(ctx)
+    ctx.sessions.registerMessageProjection(imageOffloadProjection)
+    await ctx.plugin(AgentLoop, {})
+    await ctx.plugin(TokenMeter)
+    await ctx.plugin(BasicCompactionEngine, { auto: true })
+    await ctx.plugin(plugin)
+    let tools = 0
+    let steps = 0
+    class LoopAdapter extends LlmAdapter {
+      async resolveModel(provider, model) {
+        return { provider, id: model, name: model, context: { contextWindow: 100000 } }
+      }
+      async *stream(options) {
+        const headers = new Headers({'Content-Type': 'application/json'})
+        const request = { provider:'workbuddy', model:'loops', sessionId:options.sessionId,
+          baseURL:'http://localhost:8787/v1', purpose:options.purpose }
+        ctx.waterfall('llm-pi-ai/request-headers', request, headers, () => headers)
+        const response = await send(endpoint + '/v1/chat/completions', {
+          method:'POST', headers, body:JSON.stringify({model:'loops', messages:[], stream:true, reasoning_effort:'high'}),
+        })
+        const raw = await response.text()
+        assert.equal(response.status, 200, raw.slice(0, 200))
+        if (options.purpose === 'compaction') {
+          assert.ok(!headers.has('x-deepseek-harness-loop-retry'))
+          yield* textResponse('short checkpoint')
+        } else if (++steps === 1) {
+          yield* toolCallResponse('once', 'echo', {input:'ping'})
+        } else if (steps <= 3) {
+          yield {type:'block-start', index:0, blockType:'reasoning'}
+          for (const line of raw.split('\n')) {
+            if (!line.startsWith('data: {')) continue
+            const frame = JSON.parse(line.slice(6))
+            if (frame.error) {
+              yield {type:'finish', reason:{kind:'error', failure:{code:'PI_AI_ERROR', message:frame.error.message}}}
+              return
+            }
+            yield {type:'reasoning-delta', index:0, text:frame.choices[0].delta.reasoning_content}
+          }
+          assert.fail('missing loop error')
+        } else {
+          assert.ok(JSON.stringify(options.messages).includes('short checkpoint'))
+          yield* textResponse('done')
+        }
+      }
+    }
+    ctx.llm.registerAdapter(['workbuddy'], new LoopAdapter())
+    ctx.tools.register(defineContentToolFixture({
+      name:'echo', description:'echo', parameters:{ input:{ type:'string' } },
+      async execute() { tools++; return [{type:'text', text:'pong'}] },
+    }))
+    const agent = await ctx.agentLoop.create('loop-task', {provider:'workbuddy', model:'loops'})
+    agent.followup(createUserMessage({content:[{type:'text', text:'test history '.repeat(400)}],source:{kind:'user'}}))
+    await agent.whenIdle()
+    const events = agent.session.snapshotEvents()
+    assert.equal(events.find(e => e.type === 'turn/end').data.reason.kind, 'completed',
+      JSON.stringify(events.find(e => e.type === 'turn/end').data.reason))
+    assert.equal(tools, 1)
+    assert.equal(steps, 4)
+    assert.deepEqual(events.filter(e => e.type === 'llm/retry-started').map(e => e.data.retry), [1,2])
+    assert.equal(events.filter(e => e.type === 'compaction/summary').length, 1)
+  } finally { await ctx.fiber.dispose() }
+}

@@ -7,6 +7,64 @@ from __future__ import annotations
 from copy import deepcopy
 
 
+class ReasoningLoopGuard:
+    """Detect only sustained exact cycles in a single reasoning-only SSE stream."""
+
+    WINDOW = 8192
+    MAX_PERIOD = 1024
+    MIN_CYCLES = 32
+    MIN_DELTAS = 64
+    CHECK_INTERVAL = 256
+
+    def __init__(self):
+        self.tail = ''
+        self.deltas = 0
+        self.unchecked = 0
+        self.disabled = False
+
+    def feed(self, data):
+        """Never interrupt answers, tools, multiple choices or unfamiliar delta formats."""
+        if self.disabled:
+            return
+        choices = data.get('choices')
+        if choices == []:
+            return
+        if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
+            self.disabled = True
+            return
+        choice = choices[0]
+        delta = choice.get('delta')
+        if (choice.get('index', 0) != 0 or choice.get('finish_reason') is not None
+                or not isinstance(delta, dict) or any(value for key, value in delta.items()
+                if key not in ('role', 'reasoning_content', 'reasoning'))):
+            self.disabled = True
+            return
+        fragment = delta.get('reasoning_content') or delta.get('reasoning')
+        if not isinstance(fragment, str) or not fragment:
+            return
+        limit = self.MIN_CYCLES * self.MAX_PERIOD
+        self.tail = (self.tail + fragment[-limit:])[-limit:]
+        self.deltas += 1
+        self.unchecked += len(fragment)
+
+    def period(self):
+        """Check once per 256 new characters, at a complete SSE event boundary."""
+        if (self.disabled or len(self.tail) < self.WINDOW or self.deltas < self.MIN_DELTAS
+                or self.unchecked < self.CHECK_INTERVAL):
+            return None
+        self.unchecked = 0
+        # A second occurrence of this long prefix must overlap the first one.
+        # Verify the remaining suffix too, so even one differing character vetoes it.
+        window = self.tail[-self.WINDOW:]
+        size = window.find(window[:-self.MAX_PERIOD], 1)
+        if size < 1 or len(self.tail) < self.MIN_CYCLES * size:
+            return None
+        sample = self.tail[-max(self.WINDOW, self.MIN_CYCLES * size):]
+        if sample[size:] == sample[:-size] and sample[:size].strip():
+            return size
+        return None
+
+
 class ReasoningNormalizer:
     def __init__(self):
         self.sent: dict[int, str] = {}

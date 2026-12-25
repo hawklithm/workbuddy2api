@@ -4,10 +4,36 @@ import json
 import logging
 import os
 import re
+import time
 import uuid
 
 
 current_trace = contextvars.ContextVar('routing_diagnostics', default=None)
+
+
+class FailureLogWindow:
+    """Coalesce identical background failures without changing work or retry timing."""
+
+    def __init__(self):
+        self.entries = {}
+
+    def report(self, key, signature):
+        """Return the skipped count for a new report, or None for a duplicate."""
+        if signature is None:
+            self.entries.pop(key, None)
+            return None
+        now = time.monotonic()
+        previous, until, count = self.entries.get(key, (None, 0, 0))
+        if previous == signature and now < until:
+            self.entries[key] = (previous, until, count + 1)
+            return None
+        if key not in self.entries and len(self.entries) >= 256:
+            self.entries.pop(next(iter(self.entries)))
+        self.entries[key] = (signature, now + 1800, 0)
+        return count if previous == signature else 0
+
+
+catalog_failures = FailureLogWindow()
 
 
 class RouteTrace:

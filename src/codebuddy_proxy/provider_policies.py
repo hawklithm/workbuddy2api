@@ -17,6 +17,8 @@ from codebuddy_proxy.routing_diagnostics import current_trace, error_fields, saf
 
 
 KINDS = ('rate_limit', 'busy', 'quota', 'quota_window', 'auth', 'error')
+# Wait for an existing recovery probe without sending another upstream request.
+PROBE_WAIT_SECONDS = 15
 DEFAULT_RULES = [{
     'id': 'loomy-429', 'enabled': True, 'provider': 'loomy', 'match': {'http_status': 429},
     'kind': 'rate_limit', 'check_balance': True,
@@ -222,6 +224,8 @@ class PolicyRuntime:
         return sum(stamp > now - 60 for stamp in self.recent_limits.get(key, ()))
 
     def block(self, key, failure, delay, rule, exhausted=False):
+        # A failed probe installs a new gate before its retry loop releases the old one.
+        self.release(self.gates.get(key))
         self.gates[key] = {'until':self.clock()+delay,'failure':failure,'rule':rule,'probe':False,'exhausted':exhausted}
         if len(self.gates)>2000:
             self.gates = {k:v for k,v in self.gates.items() if v['until']+300 >= self.clock()}
@@ -235,15 +239,21 @@ class PolicyRuntime:
             response = gate['failure'].response(max(1,delay))
             response.policy_rule = gate['rule']
             response.policy_gate_reason = 'probe_in_progress' if gate['probe'] else 'backoff'
+            response.policy_probe_done = gate.get('probe_done')
             response.policy_can_switch = gate['exhausted']
             response.policy_cooldown = max(1,delay)
             return response, None
         gate['probe'] = True
+        if gate['exhausted']:
+            gate['probe_done'] = asyncio.Event()
         return None, gate
 
     def release(self, gate):
         if gate is not None:
             gate['probe'] = False
+            done = gate.pop('probe_done', None)
+            if done is not None:
+                done.set()
 
     def model_status(self, root, revision):
         loop = id(asyncio.get_running_loop())
@@ -374,10 +384,23 @@ class PolicyRunner:
     async def run(self, send, target, model, trace, allow_switch):
         key = self.runtime.key(self.root,self.document['revision'],target,model)
         retries, waited, balance_checked = 0,0,False
+        waited_for_probe = False
         while True:
             blocked, lease = self.runtime.enter(key)
             if blocked is not None:
                 rule = blocked.policy_rule
+                if (blocked.policy_probe_done is not None and not waited_for_probe
+                        and rule['retry']['enabled'] and rule['kind'] in ('busy', 'rate_limit')):
+                    from codebuddy_proxy import traffic
+                    waited_for_probe = True
+                    trace.emit('provider_probe_wait', rule_id=rule['id'], timeout_seconds=PROBE_WAIT_SECONDS)
+                    try:
+                        with traffic.meter.retry_wait(target['provider'], target['account_id'], model):
+                            await asyncio.wait_for(blocked.policy_probe_done.wait(), PROBE_WAIT_SECONDS)
+                    except asyncio.TimeoutError:
+                        trace.emit('provider_probe_wait_timeout', rule_id=rule['id'])
+                    # Re-read the gate on success, cancellation of its owner, or timeout.
+                    continue
                 switch = rule['on_exhausted']=='switch' and allow_switch and blocked.policy_can_switch
                 if switch:
                     blocked.policy_switch_outcome = rule['kind'] if rule['kind'] in ('quota','quota_window','auth') else 'temporary'

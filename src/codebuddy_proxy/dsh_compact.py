@@ -13,6 +13,18 @@ LEASE_SECONDS = 300
 RETRY_SECONDS = 60
 
 
+async def wait_for_temporary_route(retry_at, trace):
+    """Let a short compaction cooldown expire before the next Harness dispatch."""
+    if retry_at is None:
+        return False
+    delay = max(0, retry_at - time.time())
+    if delay > 10:
+        return False
+    trace.emit('dsh_route_wait', reason='temporary_cooldown', delay_seconds=delay)
+    await asyncio.sleep(delay + .05)
+    return True
+
+
 def ensure_schema(db):
     # Model-level routing has no binding. Remember its actual target for the
     # plugin without adding a routing preference or contributing to load.

@@ -14,7 +14,9 @@ ACTIVE_BINDING_SECONDS = 5 * 60
 
 
 class SessionRoutingError(ValueError):
-    pass
+    def __init__(self, message, *, retry_at=None):
+        super().__init__(message)
+        self.retry_at = retry_at
 
 
 def session_key(body, headers):
@@ -53,6 +55,12 @@ class SessionRouting:
                     raise
         db.execute('CREATE TABLE IF NOT EXISTS assignment_exclusions (model TEXT NOT NULL, provider TEXT NOT NULL, account TEXT NOT NULL, PRIMARY KEY(model,provider,account))')
         db.execute('CREATE TABLE IF NOT EXISTS switch_events (session TEXT NOT NULL, model TEXT NOT NULL, changed REAL NOT NULL)')
+        # A loop is evidence about this conversation, not an account outage.
+        db.execute("""CREATE TABLE IF NOT EXISTS loop_rotation (
+            session TEXT, model TEXT, PRIMARY KEY(session, model))""")
+        for operation, trigger in (('DELETE', 'unbind'), ('UPDATE OF provider,account', 'rebind')):
+            db.execute(f"""CREATE TRIGGER IF NOT EXISTS loop_{trigger} AFTER {operation} ON bindings
+                BEGIN DELETE FROM loop_rotation WHERE session=OLD.session AND model=OLD.model; END""")
         ensure_schema(db)
         return db
 
@@ -73,7 +81,10 @@ class SessionRouting:
             excluded = {tuple(r) for r in db.execute('SELECT provider,account FROM assignment_exclusions WHERE model=?', (model,))}
             excluded.update(attempted or ())
             candidates = eligible - blocked - excluded
-            rotate = row in candidates and len(candidates) > 1 and switch_requested(db, session, model, row)
+            can_rotate = row in candidates and len(candidates) > 1
+            loop = can_rotate and auto_switch and db.execute(
+                'SELECT 1 FROM loop_rotation WHERE session=? AND model=?', (session, model)).fetchone() is not None
+            rotate = can_rotate and (loop or switch_requested(db, session, model, row))
             if rotate:
                 candidates.remove(row)
             if row in candidates:
@@ -98,7 +109,10 @@ class SessionRouting:
                                catalog_incomplete=bool(failed_accounts),
                                previous_provider=row[0] if row else None, previous_account_id=row[1] if row else None)
                 if eligible - excluded:
-                    raise SessionRoutingError('该模型没有可用的候选账号：允许使用的账号均在冷却中，请稍后重试')
+                    retry_at = min((blocked_details[pair][0] for pair in eligible - excluded
+                                    if blocked_details[pair][1] == 'temporary'), default=None)
+                    raise SessionRoutingError('该模型没有可用的候选账号：允许使用的账号均在冷却中，请稍后重试',
+                                              retry_at=retry_at)
                 raise SessionRoutingError('该模型没有可用的候选账号')
             loads = {(p, a): count for p, a, count in db.execute('SELECT provider,account,COUNT(*) FROM bindings WHERE model=? AND updated>=? GROUP BY provider,account', (model, now - ACTIVE_BINDING_SECONDS))}
             db.execute('DELETE FROM switch_events WHERE changed<?', (now - SWITCH_WINDOW_SECONDS,))
@@ -124,7 +138,7 @@ class SessionRouting:
             if row:
                 db.execute('INSERT INTO switch_events(session,model,changed) VALUES(?,?,?)', (session, model, now))
             db.commit()
-            reason = ('initial' if not row else 'compact_success' if rotate else 'blocked' if row in blocked else
+            reason = ('initial' if not row else 'reasoning_loop' if loop else 'compact_success' if rotate else 'blocked' if row in blocked else
                       'excluded' if row in excluded else 'bound_catalog_unavailable' if bound_unavailable else 'not_eligible')
             self.log_event('session_binding_changed', session_hash=session, model=model, reason=reason,
                            previous_provider=row[0] if row else None, previous_account_id=row[1] if row else None,
@@ -143,6 +157,17 @@ class SessionRouting:
         db = self.connect()
         try:
             db.execute('BEGIN IMMEDIATE')
+            if session and outcome in ('success', 'reasoning_loop'):
+                if outcome == 'reasoning_loop':
+                    if switch_errors:
+                        db.execute("""INSERT OR IGNORE INTO loop_rotation
+                            SELECT session,model FROM bindings WHERE session=? AND model=? AND provider=? AND account=?""",
+                                   (session, model, provider, account))
+                    db.commit()
+                    return
+                db.execute("""DELETE FROM loop_rotation WHERE session=? AND model=? AND EXISTS
+                    (SELECT 1 FROM bindings WHERE session=? AND model=? AND provider=? AND account=?)""",
+                           (session, model, session, model, provider, account))
             row = db.execute('SELECT failures,blocked_until,failure_window_start FROM availability WHERE model=? AND provider=? AND account=?', (model, provider, account)).fetchone()
             failures, until, window_start = row or (0, 0, 0)
             if until > now:

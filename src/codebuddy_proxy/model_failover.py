@@ -9,6 +9,7 @@ from email.utils import parsedate_to_datetime
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from codebuddy_proxy.model_routing import failover_state
+from codebuddy_proxy.reasoning import ReasoningLoopGuard
 from codebuddy_proxy.routing_diagnostics import error_fields, safe_text
 
 
@@ -22,6 +23,8 @@ def error_outcome(error, provider=None):
         return 'quota_window'
     if provider == 'workbuddy' and str(code) == '11140':
         return 'restricted'
+    if provider == 'trae' and code == '4011':
+        return 'temporary'
     if provider == 'dumate' and str(code) == 'user_rate_limit_exceeded':
         return 'temporary'
     if provider == 'codearts':
@@ -256,6 +259,7 @@ def observe_response(response, root, model, initial, target, options, recorder=N
     original = response.body_iterator
     async def observed():
         pending = ''
+        guard = ReasoningLoopGuard()
         decoder = codecs.getincrementaldecoder('utf-8')('replace')
         outcome = 'success'
         completed = False
@@ -274,7 +278,10 @@ def observe_response(response, root, model, initial, target, options, recorder=N
                 text = decoder.decode(raw) if isinstance(raw, bytes) else raw
                 pending += text
                 lines = pending.split('\n')
-                pending = lines.pop()[-65536:]
+                pending = lines.pop()
+                if len(pending) > 65536:
+                    guard.disabled = True
+                    pending = pending[-65536:]
                 for line in lines:
                     if not line.startswith('data:'):
                         continue
@@ -285,21 +292,52 @@ def observe_response(response, root, model, initial, target, options, recorder=N
                     try:
                         data = json.loads(value)
                     except (ValueError, TypeError):
+                        guard.disabled = True
                         continue
-                    if isinstance(data, dict):
-                        choices = data.get('choices')
-                        if data.get('type') in ('response.completed', 'message_stop') or (isinstance(choices, list) and any(isinstance(c, dict) and c.get('finish_reason') is not None for c in choices)):
-                            finish_seen = True
-                        error = data.get('error')
-                        if not error and data.get('type') == 'response.failed':
-                            error = (data.get('response') or {}).get('error') or {}
-                        if error is not None:
-                            found = (classifier(error) if classifier is not None and not recorded else None) or error_outcome(error, target['provider'])
-                            if outcome != 'quota':
-                                outcome = found
-                            if not recorded:
-                                record(outcome, error=error, stage='sse_error')
-                                recorded = True
+                    if not isinstance(data, dict):
+                        guard.disabled = True
+                        continue
+                    guard.feed(data)
+                    choices = data.get('choices')
+                    if data.get('type') in ('response.completed', 'message_stop') or (isinstance(choices, list) and any(isinstance(c, dict) and c.get('finish_reason') is not None for c in choices)):
+                        finish_seen = True
+                    error = data.get('error')
+                    if not error and data.get('type') == 'response.failed':
+                        error = (data.get('response') or {}).get('error') or {}
+                    if error is not None:
+                        found = (classifier(error) if classifier is not None and not recorded else None) or error_outcome(error, target['provider'])
+                        fields = error_fields(error)
+                        if found == 'error' and (fields.get('upstream_code') == '408'
+                                                or fields.get('upstream_error_type') == 'timeout_error'):
+                            found = 'stream_timeout'
+                        elif found == 'temporary' and target['provider'] == 'trae' and fields.get('upstream_code') == '4011':
+                            found = 'trae_rate_limit'
+                        if outcome != 'quota':
+                            outcome = found
+                        if not recorded:
+                            record(outcome, error=error, stage='sse_error', **stream_details())
+                            recorded = True
+                # Finish the current event, including fragmented UTF-8, before
+                # emitting an error. Never retry a stream after forwarding data.
+                if (not recorded and not done_seen and not finish_seen
+                        and lines and lines[-1] in ('', '\r')):
+                    period = guard.period()
+                    if period:
+                        # The network read can include the start of the next event.
+                        # Keep only complete events when terminating this stream.
+                        newline = b'\n' if isinstance(raw, bytes) else '\n'
+                        raw = raw[:raw.rfind(newline) + 1]
+                        bytes_emitted -= len(pending.encode()) + len(decoder.getstate()[0])
+                        error = {'code': 'reasoning_loop', 'type': 'server_error',
+                                 'message': '[workbuddy2api:reasoning_loop] 检测到持续重复的推理，已停止本次生成。'}
+                        record('reasoning_loop', error=error, stage='reasoning_loop',
+                               period_chars=period, window_chars=max(guard.WINDOW, period * guard.MIN_CYCLES),
+                               **stream_details())
+                        recorded = True
+                        yield raw
+                        failure = 'data: ' + json.dumps({'error': error}, ensure_ascii=False) + '\n\ndata: [DONE]\n\n'
+                        yield failure.encode() if isinstance(raw, bytes) else failure
+                        return
                 yield raw
             completed = True
         except Exception as exc:
@@ -307,7 +345,9 @@ def observe_response(response, root, model, initial, target, options, recorder=N
                 record('error', stage='stream_exception', error_type=type(exc).__name__, **stream_details())
             raise
         except BaseException as exc:
-            if trace is not None:
+            if not recorded and (done_seen or finish_seen):
+                record('success', **stream_details())
+            elif not recorded and trace is not None:
                 trace.emit('model_route_response', outcome='cancelled', stage='stream_cancelled',
                            error_type=type(exc).__name__, cancellation_source='unknown', **stream_details())
             raise
