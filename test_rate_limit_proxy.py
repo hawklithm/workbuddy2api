@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import threading
 from email.utils import format_datetime
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -59,7 +60,7 @@ def _add_account(store, tmp_path, *, uid, token=None, profile=DOMESTIC_PROFILE, 
     return account_id, store.get_client(account_id)
 
 
-def _environment(tmp_path, monkeypatch, accounts):
+def _environment(tmp_path, monkeypatch, accounts, *, routed=False):
     store = AccountStore(tmp_path / "accounts")
     clients = {}
     account_ids = {}
@@ -71,6 +72,15 @@ def _environment(tmp_path, monkeypatch, accounts):
     state = proxy.ProxyState(
         store.active_client(), None, None, account_manager=manager
     )
+    if not routed:
+        # Exercise forward_chat's account-level cooldown and retry contract.
+        # A store root selects the separate model router, which pins one account
+        # per attempt and deliberately suppresses nested account failover.
+        state.account_runtime = SimpleNamespace(
+            snapshot=manager.snapshot,
+            account_id_for_client=manager.account_id_for_client,
+            handle_rate_limit=manager.handle_rate_limit,
+        )
     monkeypatch.setattr(proxy, "proxy_state", state)
     return store, manager, state, clients, account_ids
 
@@ -138,6 +148,67 @@ def _error_response(uid, *, status=429, retry_after="60", body=None):
         headers["Retry-After"] = retry_after
     content = body if body is not None else json.dumps({"msg": f"limited-{uid}"}).encode()
     return httpx.Response(status, content=content, headers=headers)
+
+
+@pytest.mark.parametrize("path,body", MODES)
+@pytest.mark.parametrize("stream", [False, True], ids=["non-stream", "stream"])
+@pytest.mark.parametrize("retry_after,expected_header", RETRY_AFTER_CASES)
+def test_routed_429_retains_binding_and_retry_after(
+    tmp_path, monkeypatch, path, body, stream, retry_after, expected_header
+):
+    _, manager, _, _, ids = _environment(
+        tmp_path, monkeypatch, [{"uid": "a"}, {"uid": "b"}], routed=True
+    )
+    # An account-level setting must not trigger retries inside a routed attempt.
+    manager.set_settings(auto_switch_on_429=True)
+    calls = []
+
+    async def upstream(request):
+        calls.append((request.method, request.headers["authorization"]))
+        if request.method == "GET":
+            assert request.url.path == "/console/enterprises/personal/models"
+            return httpx.Response(200, json={
+                "agents": [{"name": "cli", "models": [MODEL_A]}],
+                "models": [{"id": MODEL_A, "maxInputTokens": 4096, "maxOutputTokens": 128}],
+            })
+        assert json.loads(request.content)["model"] == MODEL_A
+        return _error_response("a", retry_after=retry_after)
+
+    _install_transport(monkeypatch, upstream)
+    try:
+        with TestClient(proxy.app) as app:
+            response = app.post(path, json=_request_body(path, body, stream))
+        assert response.status_code == 429
+        assert response.headers.get("retry-after") == expected_header
+        assert "limited-a" in response.text
+        assert calls == [("GET", "Bearer token-domestic-a"), ("POST", "Bearer token-domestic-a")]
+        assert manager.store.active_account_id == ids["a"]
+        assert all(not item["model_cooldowns"] for item in manager.snapshot()["accounts"])
+    finally:
+        manager.close()
+
+
+@pytest.mark.parametrize("catalog_status,expected", [(200, 404), (429, 503)])
+def test_routed_missing_model_does_not_attempt_chat(tmp_path, monkeypatch, catalog_status, expected):
+    _, manager, _, _, ids = _environment(tmp_path, monkeypatch, [{"uid": "a"}], routed=True)
+    calls = []
+
+    async def upstream(request):
+        calls.append(request.method)
+        return httpx.Response(catalog_status, json={
+            "agents": [{"name": "cli", "models": []}], "models": []
+        })
+
+    _install_transport(monkeypatch, upstream)
+    try:
+        with TestClient(proxy.app) as app:
+            response = app.post(MODES[0][0], json=_request_body_for_model(MODEL_A, MODES[0][1]))
+        assert response.status_code == expected
+        assert calls == ["GET"]
+        assert manager.store.active_account_id == ids["a"]
+        assert not manager.snapshot()["accounts"][0]["model_cooldowns"]
+    finally:
+        manager.close()
 
 
 @pytest.mark.parametrize("path,body", MODES)

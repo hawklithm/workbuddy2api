@@ -13,6 +13,7 @@ import time
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
 from buddy_agent_auth.providers.codebuddy.account_store import _atomic_json, _root_lock
+from codebuddy_proxy.workbuddy_effort import FlashRequestError
 from codebuddy_proxy.routing_diagnostics import current_trace, error_fields, safe_text
 
 
@@ -392,6 +393,11 @@ class PolicyRunner:
             try:
                 try:
                     response = await send()
+                except FlashRequestError as exc:
+                    # A local capability decision is terminal, never a provider failure.
+                    result = JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+                    result.policy_terminal = True
+                    return result
                 except HTTPException as exc:
                     if getattr(exc, 'trae_local_auth', False):
                         raise

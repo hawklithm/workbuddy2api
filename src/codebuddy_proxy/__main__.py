@@ -21,7 +21,6 @@ from contextvars import ContextVar
 import base64
 import hashlib
 import io
-import importlib.metadata
 import importlib.resources
 import json
 import logging
@@ -63,6 +62,7 @@ from codebuddy_proxy.process_diagnostics import ProcessDiagnostics
 from codebuddy_proxy.admin_api import create_admin_router
 from codebuddy_proxy.workbuddy_catalog import WorkBuddyCatalog, TTL_SECONDS as MODEL_CATALOG_TTL
 from codebuddy_proxy import traffic
+from codebuddy_proxy.workbuddy_effort import resolve_flash_effort
 from codebuddy_proxy.routing_diagnostics import RouteTrace, current_trace, trace_fields, session_hash, error_fields, safe_text
 
 # 尝试导入高级功能模块（可选）
@@ -191,12 +191,8 @@ def now_s() -> int:
 
 
 def get_runtime_info() -> dict[str, str]:
-    try:
-        app_version = importlib.metadata.version("workbuddy2api")
-    except importlib.metadata.PackageNotFoundError:
-        app_version = "unknown"
     return {
-        "app_version": app_version,
+        "app_version": app.version,
         "system_version": platform.platform(),
         "python_version": platform.python_version(),
         "machine": platform.machine(),
@@ -344,7 +340,7 @@ class ProxyState:
 # FastAPI 应用
 # ============================================================================
 
-app = FastAPI(title="CodeBuddy Proxy (FastAPI)", version="2.0.8")
+app = FastAPI(title="CodeBuddy Proxy (FastAPI)", version="2.0.9")
 
 # 全局状态（在 main() 中初始化）
 proxy_state: ProxyState | None = None
@@ -1989,6 +1985,10 @@ async def _forward_chat_once_impl(body, protocol, original, state):
     
     diagnostic("upstream_request", protocol=protocol, **body_summary(body))
     
+    flash_effort = await resolve_flash_effort(
+        state.client, getattr(state, "model_catalog", None), body,
+        getattr(state, "model_efforts", None),
+    )
     prepared = ChatRequestPreparer(
         client=state.client,
         enable_desensitize=state.enable_desensitize,
@@ -1998,6 +1998,7 @@ async def _forward_chat_once_impl(body, protocol, original, state):
         prompt_rewriter=getattr(state, "prompt_rewriter", None),
         session_context=getattr(state, "session_context", None),
         model_efforts=getattr(state, "model_efforts", None),
+        flash_effort=flash_effort,
     ).prepare(body, protocol)
     stream, upstream_body, url, headers = (
         prepared.stream, prepared.body, prepared.url, prepared.headers,
