@@ -589,6 +589,11 @@
           <button id="codearts-close" class="modal-close" type="button" aria-label="关闭" data-i18n-aria-label="unified.close">×</button></div>
         <div class="loomy-form">
           <label class="loomy-field" for="codearts-profile"><span data-i18n="codearts.profile">桌面账号</span><select id="codearts-profile"></select></label>
+          <label class="loomy-field" for="codearts-station"><span data-i18n="codearts.station">浏览器登录站点</span><select id="codearts-station">
+            <option value="mainland" data-i18n="codearts.stationMainland">中国大陆</option>
+            <option value="international" data-i18n="codearts.stationInternational">国际站（ap-southeast-1）</option>
+          </select></label>
+          <p class="section-note" data-i18n="codearts.stationHint">桌面关联沿用桌面档案中的站点；重新登录沿用已保存的站点。</p>
           <p id="codearts-status" class="loomy-status" role="status" aria-live="polite"></p>
           <button id="codearts-submit" class="button primary loomy-submit" type="button" data-i18n="codearts.submit">验证并关联</button>
           <button id="codearts-oauth-start" class="button loomy-submit" type="button" data-i18n="codearts.oauthStart">浏览器授权登录</button>
@@ -785,7 +790,7 @@
           "dumate.delete": "确定删除这个 DuMate 账号？",
           "dumate.auto": "自动签到",
           "dumate.statusUnknown": "签到状态未知",
-          "codearts.authDesktop": "桌面关联", "codearts.authDesktopRenewal": "依赖客户端续期", "codearts.authOauth": "独立授权", "codearts.authValid": "有效", "codearts.authExpired": "已过期", "codearts.authRenewalDue": "待续期", "codearts.authReauthorize": "需重新授权", "codearts.authUnavailable": "不可用", "codearts.authExpires": "有效期至", "codearts.successOther": "已关联另一个 CodeArts 账号，原账号保持不变。", "codearts.title": "关联 CodeArts Agent 账号", "codearts.description": "选择浏览器授权登录，或关联本机 CodeArts Agent 桌面账号。凭据不会显示在页面中。", "codearts.profile": "桌面账号", "codearts.submit": "验证并关联", "codearts.oauthStart": "浏览器授权登录", "codearts.empty": "未找到可用的桌面登录账号，也可以使用浏览器授权登录。", "codearts.success": "CodeArts Agent 账号关联成功。", "codearts.delete": "确定删除这个 CodeArts Agent 账号？", "codearts.checkinUnknown": "签到状态未知，请先查询。", "codearts.auto": "自动领取每日签到积分",
+          "codearts.authDesktop": "桌面关联", "codearts.authDesktopRenewal": "依赖客户端续期", "codearts.authOauth": "独立授权", "codearts.authValid": "有效", "codearts.authExpired": "已过期", "codearts.authRenewalDue": "待续期", "codearts.authReauthorize": "需重新授权", "codearts.authUnavailable": "不可用", "codearts.authExpires": "有效期至", "codearts.successOther": "已关联另一个 CodeArts 账号，原账号保持不变。", "codearts.title": "关联 CodeArts Agent 账号", "codearts.description": "选择浏览器授权登录，或关联本机 CodeArts Agent 桌面账号。凭据不会显示在页面中。", "codearts.profile": "桌面账号", "codearts.station": "浏览器登录站点", "codearts.stationHint": "桌面关联沿用桌面档案中的站点；重新登录沿用已保存的站点。", "codearts.stationMainland": "中国大陆", "codearts.stationInternational": "国际站（ap-southeast-1）", "codearts.submit": "验证并关联", "codearts.oauthStart": "浏览器授权登录", "codearts.empty": "未找到可用的桌面登录账号，也可以使用浏览器授权登录。", "codearts.success": "CodeArts Agent 账号关联成功。", "codearts.delete": "确定删除这个 CodeArts Agent 账号？", "codearts.checkinUnknown": "签到状态未知，请先查询。", "codearts.checkinUnsupported": "该站点不支持签到。", "codearts.tokensRemaining": "Token 额度：{amount}", "codearts.period": "有效期 {start} 至 {end}", "codearts.auto": "自动领取每日签到积分",
           "codearts.authRejected": "刷新令牌被授权服务拒绝", "codearts.authUnconfirmed": "续期结果未确认，当前凭据到期后需重新授权", "codearts.authRetry": "连接失败，稍后重试续期",
           "account.note": "备注", "account.noteEdit": "编辑备注", "account.noteEmpty": "暂无备注", "account.notePrompt": "输入账号备注（最多 120 字，留空可清除）",
           "codearts.profileLinked": "已关联", "codearts.profileOther": "已关联其他账号", "codearts.profileExpired": "凭据不可用", "codearts.profileLinkedHint": "当前桌面账号已关联，请在对应账号卡片点击重新登录。",
@@ -1266,7 +1271,7 @@
           "dumate.delete": "Delete this DuMate account?",
           "dumate.auto": "Automatic check-in",
           "dumate.statusUnknown": "Check-in status unknown",
-          "codearts.authDesktop": "Desktop link", "codearts.authDesktopRenewal": "Renewed by desktop client", "codearts.authOauth": "Independent login", "codearts.authValid": "Valid", "codearts.authExpired": "Expired", "codearts.authRenewalDue": "Renewal due", "codearts.authReauthorize": "Reauthorization required", "codearts.authUnavailable": "Unavailable", "codearts.authExpires": "Expires", "codearts.successOther": "A different CodeArts account was linked; the original account was kept.", "codearts.title": "Link a CodeArts Agent account", "codearts.description": "Sign in through your browser or link a local CodeArts Agent desktop account. Credentials are not shown here.", "codearts.profile": "Desktop account", "codearts.submit": "Verify and link", "codearts.oauthStart": "Sign in through browser", "codearts.empty": "No usable desktop account found. You can sign in through your browser.", "codearts.success": "CodeArts Agent account linked.", "codearts.delete": "Delete this CodeArts Agent account?", "codearts.checkinUnknown": "Check-in status unknown. Check status first.", "codearts.auto": "Automatically claim daily check-in credits",
+          "codearts.authDesktop": "Desktop link", "codearts.authDesktopRenewal": "Renewed by desktop client", "codearts.authOauth": "Independent login", "codearts.authValid": "Valid", "codearts.authExpired": "Expired", "codearts.authRenewalDue": "Renewal due", "codearts.authReauthorize": "Reauthorization required", "codearts.authUnavailable": "Unavailable", "codearts.authExpires": "Expires", "codearts.successOther": "A different CodeArts account was linked; the original account was kept.", "codearts.title": "Link a CodeArts Agent account", "codearts.description": "Sign in through your browser or link a local CodeArts Agent desktop account. Credentials are not shown here.", "codearts.profile": "Desktop account", "codearts.station": "Browser sign-in site", "codearts.stationHint": "Desktop links use the site saved in the desktop profile; re-login keeps the account’s saved site.", "codearts.stationMainland": "Mainland China", "codearts.stationInternational": "International (ap-southeast-1)", "codearts.submit": "Verify and link", "codearts.oauthStart": "Sign in through browser", "codearts.empty": "No usable desktop account found. You can sign in through your browser.", "codearts.success": "CodeArts Agent account linked.", "codearts.delete": "Delete this CodeArts Agent account?", "codearts.checkinUnknown": "Check-in status unknown. Check status first.", "codearts.checkinUnsupported": "Check-in is not supported on this site.", "codearts.tokensRemaining": "Token quota: {amount}", "codearts.period": "Period {start} to {end}", "codearts.auto": "Automatically claim daily check-in credits",
           "codearts.authRejected": "Refresh token rejected", "codearts.authUnconfirmed": "Renewal result unknown; reauthorize when the current credential expires", "codearts.authRetry": "Connection failed; retrying renewal",
           "account.note": "Note", "account.noteEdit": "Edit note", "account.noteEmpty": "No note", "account.notePrompt": "Enter a note (up to 120 characters; leave empty to clear)",
           "codearts.profileLinked": "Already linked", "codearts.profileOther": "Linked to another account", "codearts.profileExpired": "Credentials unavailable", "codearts.profileLinkedHint": "This desktop account is already linked; use Re-login on its account card.",
@@ -2381,9 +2386,25 @@
         button.disabled = view.loading;
         panel.append(button);
         if (view.loading || view.error || view.data) {
-          const status = makeText("p", "model-panel-status", view.loading ? t("credits.loading") : view.error ? t(view.error) : (view.data.remaining === null ? t("credits.unknown") : t("credits.remaining", {amount: view.data.remaining})) + (view.data.partial ? ` · ${t("credits.partial")}` : ""));
+          const tokens = provider === "codearts" && view.data?.unit === "tokens";
+          let summary;
+          if (view.loading) summary = t("credits.loading");
+          else if (view.error) summary = t(view.error);
+          else if (view.data.remaining === null) summary = t("credits.unknown");
+          else if (tokens) {
+            const amount = `${view.data.remaining}${typeof view.data.total === "number" ? ` / ${view.data.total}` : ""}`;
+            summary = t("codearts.tokensRemaining", {amount});
+          } else summary = t("credits.remaining", {amount: view.data.remaining});
+          if (!view.loading && !view.error && view.data && view.data.partial) summary += ` · ${t("credits.partial")}`;
+          const status = makeText("p", "model-panel-status", summary);
           status.setAttribute("role", "status");
           panel.append(status);
+          if (provider === "codearts" && !view.loading && !view.error && view.data) {
+            const details = [];
+            if (typeof view.data.plan === "string" && view.data.plan) details.push(`${t("qoder.plan")}: ${view.data.plan}`);
+            if (typeof view.data.start_date === "string" || typeof view.data.end_date === "string") details.push(t("codearts.period", {start: view.data.start_date || "—", end: view.data.end_date || "—"}));
+            if (details.length) panel.append(makeText("p", "model-panel-status", details.join(" · ")));
+          }
           if (provider === 'dumate' && !view.loading && !view.error && typeof view.data?.checked_at === 'number') {
             panel.append(makeText('p', 'model-panel-status', `${t('qoder.queried')} ${new Date(view.data.checked_at * 1000).toLocaleString()}`));
           }
@@ -2396,8 +2417,9 @@
             const name = typeof item.name === "string" && item.name ? item.name : t("credits.unnamed");
             const total = typeof item.total === "number" ? ` / ${item.total}` : "";
             const expires = item.expire_at ?? item.expires_at;
-            const expire = typeof expires === "number" ? ` · ${new Date(expires * 1000).toLocaleDateString()}` : "";
-            list.append(makeText("li", "", `${name}: ${item.remaining}${total}${expire}`));
+            const expire = typeof expires === "number" ? ` · ${new Date(expires * 1000).toLocaleDateString()}` : typeof expires === "string" ? ` · ${expires}` : "";
+            const unit = provider === "codearts" && (item.unit === "tokens" || (!item.unit && view.data.unit === "tokens")) ? " tokens" : "";
+            list.append(makeText("li", "", `${name}: ${item.remaining}${total}${unit}${expire}`));
           }
           if (list.children.length) panel.append(list);
         }
@@ -3518,6 +3540,7 @@
       const codeartsList = document.getElementById('codearts-list');
       const codeartsLogin = document.getElementById('codearts-login');
       const codeartsProfile = document.getElementById('codearts-profile');
+      const codeartsStation = document.getElementById('codearts-station');
       const codeartsStatus = document.getElementById('codearts-status');
       const codeartsSubmit = document.getElementById('codearts-submit');
       const codeartsClose = document.getElementById('codearts-close');
@@ -3532,7 +3555,7 @@
       function resetCodeArtsOAuth() {
         window.clearTimeout(codeartsOAuthTimer); codeartsOAuthTimer = null;
         codeartsOAuthLink.hidden = true; codeartsOAuthLink.removeAttribute('href'); codeartsOAuthCancel.hidden = true;
-        codeartsOAuthStart.disabled = false; codeartsOAuthStarting = false;
+        codeartsOAuthStart.disabled = false; codeartsOAuthStarting = false; codeartsStation.disabled = !!codeartsTarget;
         if (codeartsOAuthPopup && !codeartsOAuthPopup.closed) codeartsOAuthPopup.close();
         codeartsOAuthPopup = null;
       }
@@ -3541,12 +3564,15 @@
         if (job) void request(`/codearts/logins/${encodeURIComponent(job)}`, {method:'DELETE', write:true}).catch(() => {});
         resetCodeArtsOAuth();
         codeartsGeneration += 1; codeartsLogin.hidden = true; codeartsTarget = null;
-        codeartsStatus.textContent = ''; codeartsProfile.replaceChildren();
+        codeartsStatus.textContent = ''; codeartsProfile.replaceChildren(); codeartsStation.value = 'mainland';
         if (codeartsReturnFocus?.focus) codeartsReturnFocus.focus();
       }
       async function openCodeArtsLogin(accountId = null, returnFocus = addButton) {
         const generation = ++codeartsGeneration;
         codeartsTarget = accountId; codeartsReturnFocus = returnFocus; codeartsLogin.hidden = false;
+        const target = accountId ? codeartsAccounts.find(item => item.id === accountId) : null;
+        codeartsStation.value = target?.station === 'international' ? 'international' : 'mainland';
+        codeartsStation.disabled = !!accountId;
         codeartsProfile.replaceChildren(); codeartsStatus.textContent = t('models.loading'); codeartsSubmit.disabled = true;
         codeartsClose.focus();
         void refreshCodeArts(true);
@@ -3566,21 +3592,35 @@
           if (!codeartsSubmit.disabled) codeartsProfile.focus();
         } catch (error) { if (generation === codeartsGeneration) codeartsStatus.textContent = error.message; }
       }
+      function safeCodeArtsAuthUrl(raw) {
+        let url;
+        try { url = new URL(raw); } catch (_) { return null; }
+        if (url.protocol !== 'https:' || url.port || url.username || url.password) return null;
+        if (url.hostname === 'codearts.huaweicloud.com' && url.pathname === '/portal/authorize') return url;
+        if (url.hostname === 'auth.huaweicloud.com' && url.pathname === '/authui/login' && url.searchParams.get('site') === 'intl') {
+          const service = url.searchParams.get('service');
+          if (!service) return null;
+          let inner;
+          try { inner = new URL(service); } catch (_) { return null; }
+          if (inner.protocol === 'https:' && inner.hostname === 'codearts.ap-southeast-1.huaweicloud.com' && inner.pathname === '/portal/authorize' && !inner.port && !inner.username && !inner.password) return url;
+        }
+        return null;
+      }
       async function startCodeArtsOAuth() {
         if (codeartsOAuthJob || codeartsOAuthStarting) return;
-        codeartsOAuthStarting = true; codeartsOAuthStart.disabled = true;
+        codeartsOAuthStarting = true; codeartsOAuthStart.disabled = true; codeartsStation.disabled = true;
         const generation = codeartsGeneration;
         codeartsOAuthPopup = window.open('about:blank', 'codearts-account-login', 'popup=yes,width=560,height=760,resizable=yes,scrollbars=yes');
         if (codeartsOAuthPopup) { try { codeartsOAuthPopup.opener = null; codeartsOAuthPopup.document.body.textContent = t('trae.authorize'); } catch (_) {} }
         let job;
         try {
-          job = await request('/codearts/logins', {method:'POST', write:true, body:codeartsTarget ? {account_id:codeartsTarget} : {}});
+          job = await request('/codearts/logins', {method:'POST', write:true, body:codeartsTarget ? {account_id:codeartsTarget} : {station:codeartsStation.value === 'international' ? 'international' : 'mainland'}});
           if (generation !== codeartsGeneration) {
             if (job?.job_id) void request(`/codearts/logins/${encodeURIComponent(job.job_id)}`, {method:'DELETE', write:true}).catch(() => {});
             return;
           }
-          const url = new URL(job.authorization_url);
-          if (!job.job_id || url.protocol !== 'https:' || url.hostname !== 'codearts.huaweicloud.com' || url.port || url.username || url.password || url.pathname !== '/portal/authorize') throw new Error(t('trae.invalidUrl'));
+          const url = safeCodeArtsAuthUrl(job.authorization_url);
+          if (!job.job_id || !url) throw new Error(t('trae.invalidUrl'));
           codeartsOAuthJob = job.job_id; codeartsOAuthStarting = false;
           codeartsOAuthLink.href = url.href; codeartsOAuthLink.hidden = false; codeartsOAuthCancel.hidden = false;
           if (codeartsOAuthPopup && !codeartsOAuthPopup.closed) codeartsOAuthPopup.location.href = url.href;
@@ -3643,8 +3683,10 @@
           const card = document.createElement('div'); card.className = 'account-card';
           const info = document.createElement('div'); info.className = 'account-info';
           const checkin = account.checkin;
-          const status = ['checked','unchecked'].includes(checkin?.status) ? t(`checkin.${checkin.status}`) : t('codearts.checkinUnknown');
-          info.append(makeText('strong', 'account-name', 'CodeArts Agent · ' + (account.nickname || account.id)), renderAccountNote('codearts', account));
+          const status = checkin?.status === 'unsupported' ? t('codearts.checkinUnsupported') : ['checked','unchecked'].includes(checkin?.status) ? t(`checkin.${checkin.status}`) : t('codearts.checkinUnknown');
+          info.append(makeText('strong', 'account-name', 'CodeArts Agent · ' + (account.nickname || account.id)),
+            makeText('div', 'account-meta', t(account.station === 'international' ? 'codearts.stationInternational' : 'codearts.stationMainland')),
+            renderAccountNote('codearts', account));
           if (account.auth) {
             const modes = {oauth:'codearts.authOauth', desktop:'codearts.authDesktop'};
             const states = {valid:'codearts.authValid', expired:'codearts.authExpired', renewal_due:'codearts.authRenewalDue', reauthorize:'codearts.authReauthorize', unavailable:'codearts.authUnavailable'};
@@ -3655,7 +3697,7 @@
             if (account.auth.expires_at) details.push(t('codearts.authExpires') + ' ' + new Date(account.auth.expires_at).toLocaleString());
             info.append(makeText('div', 'account-meta', details.join(' · ')));
           }
-          info.append(makeText('div', 'account-meta', checkin?.message || status),
+          info.append(makeText('div', 'account-meta', checkin?.status === 'unsupported' ? status : checkin?.message || status),
             renderProviderCredits('codearts', account), renderProviderModels('codearts', account));
           const actions = document.createElement('div'); actions.className = 'account-actions';
           const base = `/codearts/accounts/${encodeURIComponent(account.id)}`;
@@ -3680,7 +3722,9 @@
           });
           activate.disabled = codeartsActive === account.id;
           const relogin = makeButton(t('button.relogin'), 'button small', () => openCodeArtsLogin(account.id, relogin));
-          actions.append(query, claim, activate, relogin, makeButton(t('button.delete'), 'button small', async () => {
+          actions.append(query);
+          if (checkin?.status !== 'unsupported') actions.append(claim);
+          actions.append(activate, relogin, makeButton(t('button.delete'), 'button small', async () => {
             if (!window.confirm(t('codearts.delete'))) return;
             try { await request(base, {method:'DELETE', write:true}); modelViews.delete(`codearts:${account.id}`); creditViews.delete(`codearts:${account.id}`); await refreshCodeArts(); }
             catch (error) { showErrorNotice(error); }
@@ -3701,7 +3745,7 @@
       codeartsLogin.addEventListener('keydown', event => {
         if (event.key === 'Escape') { closeCodeArtsLogin(); return; }
         if (event.key !== 'Tab') return;
-        const choices = [codeartsClose, codeartsProfile, codeartsSubmit, codeartsOAuthStart, codeartsOAuthLink, codeartsOAuthCancel].filter(el => !el.disabled && !el.hidden);
+        const choices = [codeartsClose, codeartsProfile, codeartsStation, codeartsSubmit, codeartsOAuthStart, codeartsOAuthLink, codeartsOAuthCancel].filter(el => !el.disabled && !el.hidden);
         if (event.shiftKey && document.activeElement === choices[0]) { event.preventDefault(); choices.at(-1).focus(); }
         else if (!event.shiftKey && document.activeElement === choices.at(-1)) { event.preventDefault(); choices[0].focus(); }
       });

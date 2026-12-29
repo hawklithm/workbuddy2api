@@ -19,6 +19,9 @@ import uuid
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from buddy_agent_auth.providers.codebuddy.account_store import _atomic_json
 from buddy_agent_auth.providers.codebuddy.login_jobs import AccountManagerError
+from codebuddy_proxy.codearts_regions import (
+    MAINLAND, STATIONS, identity_for, normalize_station, station_of_desktop_session, station_of_record,
+)
 
 BEIJING = timezone(timedelta(hours=8))
 
@@ -85,17 +88,35 @@ def _read_desktop(path):
         raise AccountManagerError('无法读取 CodeArts 桌面登录态，请在官方客户端登录后重试', status_code=409) from None
 
 
-def _identity(session):
+def _row_station(account):
+    value = account.get('station')
+    if value is None:
+        return MAINLAND
+    if not isinstance(value, str) or value not in STATIONS:
+        raise AccountManagerError('CodeArts 账号数据损坏', status_code=503)
+    return value
+
+
+def _credential_station(session):
+    value = session.get('station')
+    if value is None:
+        return MAINLAND
+    if not isinstance(value, str) or value not in STATIONS:
+        raise AccountManagerError('CodeArts 登录凭据站点无效，请重新登录', status_code=409)
+    return value
+
+
+def _identity(session, station=MAINLAND):
     domain = session.get('domainId')
     account = session.get('account')
     user = account.get('id') if isinstance(account, dict) else None
     if not isinstance(domain, str) or not domain.strip() or not isinstance(user, str) or not user.strip():
         raise AccountManagerError('CodeArts 登录态缺少稳定账号身份，请重新登录', status_code=409)
-    return hashlib.sha256((domain.strip() + '\0' + user.strip()).encode()).hexdigest()
+    return identity_for(station, domain, user)
 
 
-def _validated_session(session):
-    identity = _identity(session)
+def _validated_session(session, station=MAINLAND):
+    identity = _identity(session, station)
     if any(not isinstance(session.get(k), str) or not session[k] for k in ('accessKey', 'secretKey', 'securitytoken')):
         raise AccountManagerError('CodeArts 登录凭据不完整，请重新登录', status_code=409)
     try:
@@ -183,6 +204,9 @@ class CodeArtsAccounts:
                 raise ValueError()
             if any(not isinstance(a, dict) or not all(isinstance(a.get(k), str) and a[k] for k in ('id', 'identity')) or (a.get('source') != 'oauth' and not a.get('source_dir')) for a in value['accounts']):
                 raise ValueError()
+            for a in value['accounts']:
+                if a.get('station') is not None and (not isinstance(a['station'], str) or a['station'] not in STATIONS):
+                    raise ValueError()
             return value
         except (OSError, ValueError, TypeError):
             raise AccountManagerError('CodeArts 账号数据损坏', status_code=503) from None
@@ -194,9 +218,11 @@ class CodeArtsAccounts:
             if source == 'oauth':
                 from codebuddy_proxy.codearts_oauth import SecretStore
                 session = SecretStore(self.root).read(account['identity'])
+                station = _credential_station(session)
             else:
                 session = _read_desktop(Path(account['source_dir']))
-            if _identity(session) != account['identity']:
+                station = station_of_desktop_session(session)
+            if station != _row_station(account) or _identity(session, station) != account['identity']:
                 return result
             expiry = datetime.fromisoformat(session['expires_at'].replace('Z', '+00:00'))
             if expiry.tzinfo is None:
@@ -221,6 +247,7 @@ class CodeArtsAccounts:
             state = self._load()
             runtime = self._runtime()
             return {'accounts': [{**{k: a.get(k) for k in ('id', 'nickname')},
+                                  'station': _row_station(a),
                                   'checkin': runtime['accounts'].get(a['id'], {}).get('checkin'),
                                   'auth': self._auth_summary(a)}
                                  for a in state['accounts']],
@@ -230,15 +257,18 @@ class CodeArtsAccounts:
         async with self.lock:
             path = desktop_dir()
             session = await asyncio.to_thread(_read_desktop, path)
-            identity = _identity(session)
+            station = station_of_desktop_session(session)
+            identity = _identity(session, station)
             account = session.get('account') if isinstance(session.get('account'), dict) else {}
             try:
-                _validated_session(session)
+                _validated_session(session, station)
                 usable = True
             except AccountManagerError:
                 usable = False
-            linked_account = next((a for a in self._load()['accounts'] if a['identity'] == identity), None)
+            linked_account = next((a for a in self._load()['accounts']
+                                   if a['identity'] == identity and _row_station(a) == station), None)
             return {'profiles': [{'profile_id': identity, 'nickname': str(account.get('label') or 'CodeArts')[:100],
+                                  'station': station,
                                   'usable': usable, 'linked': linked_account is not None,
                                   'linked_account_id': linked_account['id'] if linked_account else None}]}
 
@@ -246,7 +276,8 @@ class CodeArtsAccounts:
         async with self.lock:
             path = desktop_dir().resolve()
             session = await asyncio.to_thread(_read_desktop, path)
-            identity = _validated_session(session)
+            station = station_of_desktop_session(session)
+            identity = _validated_session(session, station)
             if profile_id != identity:
                 raise AccountManagerError('CodeArts 桌面账号已变化，请刷新账号列表', status_code=409)
             state = self._load()
@@ -257,7 +288,7 @@ class CodeArtsAccounts:
                 raise AccountManagerError('该 CodeArts 账号已关联，请使用重新关联', status_code=409)
             record_id = account_id or identity
             account = session.get('account') if isinstance(session.get('account'), dict) else {}
-            row = {'id': record_id, 'identity': identity, 'source_dir': str(path),
+            row = {'id': record_id, 'identity': identity, 'source_dir': str(path), 'station': station,
                    'nickname': str(account.get('label') or 'CodeArts')[:100]}
             state['accounts'] = [a for a in state['accounts'] if a['id'] != record_id] + [row]
             _atomic_json(self.path, state)
@@ -265,14 +296,21 @@ class CodeArtsAccounts:
             CATALOGS.pop((str(self.root), record_id), None)
             return {'account_id': record_id}
 
-    async def start_login(self, account_id=None):
+    async def start_login(self, account_id=None, station=None):
         from codebuddy_proxy.codearts_oauth import LoginFlow, SecretStore
+        if station is not None:
+            station = normalize_station(station)
         async with self.lock:
             state = self._load()
-            if account_id and not any(a['id'] == account_id for a in state['accounts']):
-                raise AccountManagerError('未找到 CodeArts 账号', status_code=404)
+            if account_id:
+                existing = next((a for a in state['accounts'] if a['id'] == account_id), None)
+                if not existing:
+                    raise AccountManagerError('未找到 CodeArts 账号', status_code=404)
+                selected = station if station is not None else _row_station(existing)
+            else:
+                selected = station if station is not None else MAINLAND
             async def save(credentials, domain, user, label):
-                identity = hashlib.sha256((domain.strip() + "\0" + user.strip()).encode()).hexdigest()
+                identity = identity_for(selected, domain, user)
                 async with self.lock:
                     state = self._load()
                     old = next((a for a in state['accounts'] if a['id'] == account_id), None) if account_id else None
@@ -283,17 +321,18 @@ class CodeArtsAccounts:
                     if account_id and record_id != account_id:
                         self._log_auth('authorized_different_account', account_id,
                                        existing_account=matched is not None)
-                    credentials.update(domainId=domain, account={'id': user})
+                    credentials.update(domainId=domain, account={'id': user}, station=selected)
                     with _oauth_storage_lock(self.root):
                         SecretStore(self.root).write(identity, credentials)
-                        row = {'id': record_id, 'identity': identity, 'source': 'oauth', 'nickname': label}
+                        row = {'id': record_id, 'identity': identity, 'source': 'oauth', 'nickname': label,
+                               'station': selected}
                         state['accounts'] = [a for a in state['accounts'] if a['id'] != record_id] + [row]
                         _atomic_json(self.path, state)
                     self._pending_notices = {n for n in self._pending_notices if n[0] != record_id}
                     from codebuddy_proxy.codearts_gateway import CATALOGS
                     CATALOGS.pop((str(self.root), record_id), None)
                     return record_id
-            flow = LoginFlow(save, logger=self.logger)
+            flow = LoginFlow(save, logger=self.logger, station=selected)
             await flow.start()
             self.login_jobs = {k: v for k, v in self.login_jobs.items() if v.status == 'pending'}
             self.login_jobs[flow.id] = flow
@@ -313,13 +352,16 @@ class CodeArtsAccounts:
         # SQLite's exclusive writer lock serializes token rotation across proxy processes.
         with _oauth_storage_lock(self.root):
             session = store.read(account['identity'])
-            if _identity(session) != account['identity']:
+            station = _credential_station(session)
+            if station != _row_station(account):
+                raise AccountManagerError('CodeArts 登录账号站点与已关联账号不一致，请重新登录', status_code=409)
+            if _identity(session, station) != account['identity']:
                 raise AccountManagerError('CodeArts 登录账号身份不一致，请重新登录', status_code=409)
             if session.get('refresh_pending'):
                 rejected = session.get('refresh_error') == 'rejected'
                 if not rejected:
                     try:
-                        _validated_session(session)
+                        _validated_session(session, station)
                     except AccountManagerError:
                         pass
                     else:
@@ -327,7 +369,7 @@ class CodeArtsAccounts:
                         if notice not in self._pending_notices:
                             self._pending_notices.add(notice)
                             self._log_auth('renewal_unconfirmed_usable', account['id'], expires_at=session.get('expires_at'))
-                        return {k: session[k] for k in ('accessKey', 'secretKey', 'securitytoken', 'domainId', 'expires_at')} | {'domain_id': session['domainId']}
+                        return {k: session[k] for k in ('accessKey', 'secretKey', 'securitytoken', 'domainId', 'expires_at')} | {'domain_id': session['domainId'], 'station': station}
                 notice = (account['id'], session.get('expires_at'), 'rejected' if rejected else 'expired')
                 if notice not in self._pending_notices:
                     self._pending_notices.add(notice)
@@ -344,10 +386,11 @@ class CodeArtsAccounts:
             if (force or expiry <= time.time() + 60) and time.monotonic() >= self._renew_retry.get(account['id'], 0):
                 self._log_auth('renewal_started', account['id'], trigger='background' if force else 'request')
                 session['refresh_pending'] = True
+                session['station'] = station
                 store.write(account['identity'], session)
                 try:
                     refreshed = await exchange(None, session['verifier'], session['private'], 0, refresh_token=session['refresh_token'])
-                    refreshed.update(domainId=session['domainId'], account=session['account'])
+                    refreshed.update(domainId=session['domainId'], account=session['account'], station=station)
                     store.write(account['identity'], refreshed)
                 except BaseException as exc:
                     retryable = getattr(exc, 'safe_to_retry', False) is True
@@ -368,8 +411,8 @@ class CodeArtsAccounts:
                     else:
                         self._pending_notices.add((account['id'], session.get('expires_at'), 'usable'))
                         self._log_auth('renewal_unconfirmed_usable', account['id'], expires_at=session.get('expires_at'))
-                    _validated_session(session)
-                    return {k: session[k] for k in ('accessKey', 'secretKey', 'securitytoken', 'domainId', 'expires_at')} | {'domain_id': session['domainId']}
+                    _validated_session(session, station)
+                    return {k: session[k] for k in ('accessKey', 'secretKey', 'securitytoken', 'domainId', 'expires_at')} | {'domain_id': session['domainId'], 'station': station}
                 self._log_auth('renewal_succeeded', account['id'])
                 self._renew_retry.pop(account['id'], None)
                 self._renew_schedule.pop(account['id'], None)
@@ -377,8 +420,8 @@ class CodeArtsAccounts:
                 session = refreshed
             elif expiry <= time.time():
                 raise AccountManagerError('CodeArts 凭据已过期，正在等待安全重试续期', status_code=503)
-            _validated_session(session)
-            return {k: session[k] for k in ('accessKey', 'secretKey', 'securitytoken', 'domainId', 'expires_at')} | {'domain_id': session['domainId']}
+            _validated_session(session, station)
+            return {k: session[k] for k in ('accessKey', 'secretKey', 'securitytoken', 'domainId', 'expires_at')} | {'domain_id': session['domainId'], 'station': station}
 
     async def get(self, account_id):
         async with self.lock:
@@ -386,7 +429,7 @@ class CodeArtsAccounts:
             account = records[0] if not account_id and len(records) == 1 else next((a for a in records if a['id'] == account_id), None)
             if not account:
                 raise AccountManagerError('请选择 CodeArts 账号', status_code=404)
-            return {k: account.get(k) for k in ('id', 'nickname')}
+            return {k: account.get(k) for k in ('id', 'nickname')} | {'station': _row_station(account)}
 
     async def credentials(self, account_id):
         async with self.lock:
@@ -397,9 +440,12 @@ class CodeArtsAccounts:
             if account.get('source') == 'oauth':
                 return await self._oauth_credentials(account)
             session = await asyncio.to_thread(_read_desktop, Path(account['source_dir']))
-            if _validated_session(session) != account['identity']:
+            station = station_of_desktop_session(session)
+            if station != _row_station(account):
+                raise AccountManagerError('CodeArts 桌面账号站点与已关联账号不一致，请重新关联原账号', status_code=409)
+            if _validated_session(session, station) != account['identity']:
                 raise AccountManagerError('CodeArts 桌面账号已变化，请重新关联原账号', status_code=409)
-            return {k: session[k] for k in ('accessKey', 'secretKey', 'securitytoken', 'domainId', 'expires_at')} | {'domain_id': session['domainId']}
+            return {k: session[k] for k in ('accessKey', 'secretKey', 'securitytoken', 'domainId', 'expires_at')} | {'domain_id': session['domainId'], 'station': station}
 
     async def delete(self, account_id):
         async with self.lock:
@@ -467,6 +513,15 @@ class CodeArtsAccounts:
     async def checkin(self, account_id, auto=False):
         from codebuddy_proxy.codearts_gateway import _open
         async with self.checkin_lock:
+            async with self.lock:
+                records = self._load()['accounts']
+                account = records[0] if not account_id and len(records) == 1 else next((a for a in records if a['id'] == account_id), None)
+                station = _row_station(account) if account else MAINLAND
+            if station != MAINLAND:
+                result = {'status': 'unsupported', 'message': '国际站暂不支持每日签到',
+                          'checked_at': time.time(), 'campaign_id': None, 'claimable': False}
+                await self._record_checkin(account_id, result)
+                return result
             before = await self.checkin_status(account_id)
             campaign = before.get('campaign_id')
             if (before.get('status') != 'unchecked' or before.get('claimable') is not True

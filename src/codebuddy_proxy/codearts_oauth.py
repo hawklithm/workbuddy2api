@@ -26,9 +26,11 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from buddy_agent_auth.providers.codebuddy.account_store import _atomic_json
 from buddy_agent_auth.providers.codebuddy.login_jobs import AccountManagerError
 
-PORTAL = 'https://codearts.huaweicloud.com/portal'
-TOKEN_URL = 'https://sts.cn-north-4.myhuaweicloud.com/v1/oauth2/tokens'
-IDENTITY_URL = 'https://sts.cn-north-4.myhuaweicloud.com/v5/caller-identity'
+from codebuddy_proxy.codearts_regions import (
+    IDENTITY_URL, MAINLAND, TOKEN_URL, config as station_config, login_url, normalize_station,
+)
+
+PORTAL = station_config(MAINLAND)['portal']
 CALLBACK = '/oauth/callback'
 
 
@@ -202,30 +204,44 @@ async def exchange(code, verifier, private, port, refresh_token=None):
         raise error from None
 
 
-async def identify(credentials):
+async def identify(credentials, station=MAINLAND):
     from codebuddy_proxy.codearts_gateway import sign_request, base_headers
-    headers = sign_request(credentials, 'GET', IDENTITY_URL, headers=base_headers(credentials))
+    station = normalize_station(station)
     try:
-        async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
-            response = await client.get(IDENTITY_URL, headers=headers)
-        response.raise_for_status()
-        data = response.json()
-        user = data.get('user')
-        if isinstance(user, dict):
-            domain, uid = user['domain_id'], user['id']
-            label = user.get('name') or 'CodeArts'
-        else:
-            domain, uid, urn = data['account_id'], data['principal_id'], data['principal_urn']
-            if not isinstance(urn, str) or not urn:
+        if station != MAINLAND:
+            # International credentials are only ever sent to their own station's signed endpoint.
+            url = station_config(station)['snap'] + '/snap-manager/v1/current/user'
+            headers = sign_request(credentials, 'GET', url, headers=base_headers(credentials))
+            async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
+                response = await client.get(url, headers=headers)
+            response.raise_for_status()
+            data = response.json()
+            user = data.get('data') if isinstance(data, dict) and isinstance(data.get('data'), dict) else data
+            if not isinstance(user, dict):
                 raise ValueError()
-            label = urn.rsplit(':', 1)[-1].split('/', 1)[-1] or 'CodeArts'
-            if isinstance(uid, str) and ':' in uid:
-                from codebuddy_proxy.codearts_gateway import HOST
-                url = HOST + '/snap-manager/v1/current/user'
-                async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
-                    extra = await client.get(url, headers=sign_request(credentials, 'GET', url, headers=base_headers(credentials)))
-                extra.raise_for_status()
-                uid = extra.json()['user_id']
+            domain, uid = user.get('domain_id'), user.get('user_id')
+            label = user.get('user_name') or 'CodeArts'
+        else:
+            headers = sign_request(credentials, 'GET', IDENTITY_URL, headers=base_headers(credentials))
+            async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
+                response = await client.get(IDENTITY_URL, headers=headers)
+            response.raise_for_status()
+            data = response.json()
+            user = data.get('user')
+            if isinstance(user, dict):
+                domain, uid = user['domain_id'], user['id']
+                label = user.get('name') or 'CodeArts'
+            else:
+                domain, uid, urn = data['account_id'], data['principal_id'], data['principal_urn']
+                if not isinstance(urn, str) or not urn:
+                    raise ValueError()
+                label = urn.rsplit(':', 1)[-1].split('/', 1)[-1] or 'CodeArts'
+                if isinstance(uid, str) and ':' in uid:
+                    url = station_config(station)['snap'] + '/snap-manager/v1/current/user'
+                    async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
+                        extra = await client.get(url, headers=sign_request(credentials, 'GET', url, headers=base_headers(credentials)))
+                    extra.raise_for_status()
+                    uid = extra.json()['user_id']
         if not isinstance(domain, str) or not domain.strip() or not isinstance(uid, str) or not uid.strip():
             raise ValueError()
         return domain.strip(), uid.strip(), str(label)[:100]
@@ -234,9 +250,10 @@ async def identify(credentials):
 
 
 class LoginFlow:
-    def __init__(self, on_success, logger=None):
+    def __init__(self, on_success, logger=None, station=MAINLAND):
         self.on_success = on_success
         self.logger = logger
+        self.station = normalize_station(station)
         self.id = secrets.token_hex(16)
         self.verifier, self.challenge, self.private = new_material()
         self.status, self.message = 'pending', ''
@@ -255,10 +272,10 @@ class LoginFlow:
     async def start(self):
         self.server = await asyncio.start_server(self._handle, '127.0.0.1', 0, limit=8192)
         self.port = self.server.sockets[0].getsockname()[1]
-        q = {'theme':'2','locale':'zh-cn','uri_scheme':'codearts-agent','client_id':'codearts-agent',
+        q = {'theme':'2','locale':station_config(self.station)['locale'],'uri_scheme':'codearts-agent','client_id':'codearts-agent',
              'port':str(self.port),'code_challenge':self.challenge,'code_challenge_method':'SHA-256',
              'ticket_id':secrets.token_hex(32),'plugin-name':'snap_AIIDE','plugin-version':'26.11.300'}
-        self.authorization_url = PORTAL + '/authorize?' + urlencode(q)
+        self.authorization_url = login_url(self.station, self.port, self.challenge, q['ticket_id'], q['plugin-name'], q['plugin-version'])
         self.watchdog = asyncio.create_task(self._expire())
         self._log('codearts_login', stage='started', listen_host='127.0.0.1', listen_port=self.port,
                   authorization_port=int(q['port']), timeout_seconds=300)
@@ -325,7 +342,10 @@ class LoginFlow:
             self._log('codearts_login', stage='token_exchange')
             credentials = await exchange(code, self.verifier, self.private, self.port)
             self._log('codearts_login', stage='identity_check')
-            domain, user, label = await identify(credentials)
+            if self.station == MAINLAND:
+                domain, user, label = await identify(credentials)
+            else:
+                domain, user, label = await identify(credentials, self.station)
             self._log('codearts_login', stage='saving')
             self.account_id = await self.on_success(credentials, domain, user, label)
             await self.finish('success', '登录成功')

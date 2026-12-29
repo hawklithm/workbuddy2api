@@ -1177,11 +1177,95 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
         reason = value.get('reason') if value.get('reason') in ('rejected', 'unconfirmed', 'connection_retry') else None
         return {'source': source, 'status': status, 'expires_at': expires_at, 'reason': reason}
 
+    def safe_codearts_station(value):
+        return 'international' if value == 'international' else 'mainland'
+
+    def safe_codearts_text(value, limit=120):
+        if not isinstance(value, str):
+            return None
+        cleaned = ''.join(ch for ch in value if ch.isprintable()).strip()[:limit]
+        return cleaned or None
+
+    def safe_codearts_date(value):
+        if not isinstance(value, str):
+            return None
+        if re.fullmatch(r'\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})?)?)?', value):
+            return value
+        return None
+
+    def safe_codearts_number(value):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            return None
+        return value
+
+    def safe_codearts_credits(value):
+        if not isinstance(value, dict):
+            return None
+        result = {}
+        for key in ('remaining', 'total', 'used'):
+            if key not in value:
+                continue
+            item = value[key]
+            if key == 'remaining' and item is None and value.get('partial') is True:
+                result[key] = None
+            else:
+                number = safe_codearts_number(item)
+                if number is not None:
+                    result[key] = number
+        unknown_count = value.get('unknown_count')
+        if isinstance(unknown_count, int) and not isinstance(unknown_count, bool) and unknown_count >= 0:
+            result['unknown_count'] = unknown_count
+        checked_at = safe_codearts_number(value.get('checked_at'))
+        if checked_at is not None:
+            result['checked_at'] = checked_at
+        if isinstance(value.get('partial'), bool):
+            result['partial'] = value['partial']
+        if value.get('status') in ('ok', 'unknown'):
+            result['status'] = value['status']
+        if value.get('unit') in ('tokens', 'credits'):
+            result['unit'] = value['unit']
+        plan = safe_codearts_text(value.get('plan'))
+        if plan:
+            result['plan'] = plan
+        for key in ('start_date', 'end_date'):
+            date = safe_codearts_date(value.get(key))
+            if date:
+                result[key] = date
+        packages = value.get('packages')
+        if isinstance(packages, list):
+            clean = []
+            for item in packages:
+                if not isinstance(item, dict):
+                    continue
+                row = {}
+                for text_key in ('name', 'status'):
+                    text = safe_codearts_text(item.get(text_key), 40 if text_key == 'status' else 120)
+                    if text:
+                        row[text_key] = text
+                for number_key in ('remaining', 'total', 'used'):
+                    number = safe_codearts_number(item.get(number_key))
+                    if number is not None:
+                        row[number_key] = number
+                if isinstance(item.get('expired'), bool):
+                    row['expired'] = item['expired']
+                expire_at = safe_codearts_number(item.get('expire_at'))
+                if expire_at is not None:
+                    row['expire_at'] = expire_at
+                expires_at = safe_codearts_date(item.get('expires_at'))
+                if expires_at:
+                    row['expires_at'] = expires_at
+                if item.get('unit') in ('tokens', 'credits'):
+                    row['unit'] = item['unit']
+                clean.append(row)
+            result['packages'] = clean
+        return result
+
     @router.get('/admin/api/codearts/accounts')
     async def codearts_list():
         try:
             data = await codearts_manager().snapshot()
             return {'accounts': [{**{k: a[k] for k in ('id', 'nickname') if k in a},
+                                  'station': safe_codearts_station(a.get('station')),
                                   'checkin': safe_codearts_checkin(a.get('checkin')),
                                   'auth': safe_codearts_auth(a.get('auth'))} for a in data['accounts']],
                     'settings': {'auto_checkin_enabled': data.get('settings', {}).get('auto_checkin_enabled') is True},
@@ -1193,7 +1277,8 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
     async def codearts_profiles():
         try:
             data = await codearts_manager().list_desktop_profiles()
-            return {'profiles': [{k: p[k] for k in ('profile_id', 'nickname', 'usable', 'linked', 'linked_account_id') if k in p}
+            return {'profiles': [{**{k: p[k] for k in ('profile_id', 'nickname', 'usable', 'linked', 'linked_account_id') if k in p},
+                                  'station': safe_codearts_station(p.get('station'))}
                                  for p in data['profiles']]}
         except Exception as exc:
             _raise_manager_error(exc)
@@ -1202,11 +1287,12 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
     async def codearts_login(request: Request):
         _require_write_header(request)
         payload = await _read_json_object(request, _MAX_LOGIN_BODY)
-        if (set(payload) - {'account_id'} or
-                ('account_id' in payload and (not isinstance(payload['account_id'], str) or not payload['account_id']))):
+        if (set(payload) - {'account_id', 'station'} or
+                ('account_id' in payload and (not isinstance(payload['account_id'], str) or not payload['account_id'])) or
+                ('station' in payload and (not isinstance(payload['station'], str) or payload['station'] not in ('mainland', 'international')))):
             raise HTTPException(400, '请求参数无效')
         try:
-            job = await codearts_manager().start_login(payload.get('account_id'))
+            job = await codearts_manager().start_login(payload.get('account_id'), station=payload.get('station'))
             return {key: job[key] for key in ('job_id', 'authorization_url', 'expires_in') if key in job}
         except Exception as exc:
             _raise_manager_error(exc)
@@ -1278,7 +1364,7 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
             from codebuddy_proxy.balance_cache import balance_cache
             data = await balance_cache.get(get_manager().store.root, 'codearts', account_id,
                                            lambda: credits_for_account(codearts_manager(), account_id), refresh=True)
-            return safe_dumate_credits(data)
+            return safe_codearts_credits(data)
         except HTTPException:
             raise
         except Exception as exc:

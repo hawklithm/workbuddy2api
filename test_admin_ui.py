@@ -151,7 +151,7 @@ function makePageElements() {
     'retry-button', 'manual-auth-link', 'auto-switch-toggle', 'settings-status',
     'auto-checkin-toggle', 'checkin-settings-status', 'travel-auto', 'travel-message', 'sync-status', 'language-select',
     'trae-list', 'trae-message', 'trae-login-status', 'trae-login-link', 'trae-cancel',
-    'trae-auto', 'trae-add', 'qoder-add', 'qoder-global-add', 'qoder-list', 'qoder-login-status', 'qoder-login-link', 'qoder-cancel', 'loomy-list', 'loomy-login', 'loomy-close', 'loomy-status', 'loomy-verification', 'loomy-phone', 'loomy-code', 'loomy-add', 'loomy-send', 'loomy-submit', 'loomy-reward-dialog', 'loomy-reward-close', 'loomy-reward-status', 'loomy-reward-frame', 'dumate-add', 'dumate-list', 'dumate-login', 'dumate-profile', 'dumate-status', 'dumate-submit', 'dumate-close', 'dumate-web-start', 'dumate-web-cancel', 'codearts-add', 'codearts-list', 'codearts-login', 'codearts-profile', 'codearts-status', 'codearts-submit', 'codearts-close', 'codearts-oauth-start', 'codearts-oauth-link', 'codearts-oauth-cancel', 'add-account-button', 'add-account-dialog', 'add-dialog-close', 'add-workbuddy-global',
+    'trae-auto', 'trae-add', 'qoder-add', 'qoder-global-add', 'qoder-list', 'qoder-login-status', 'qoder-login-link', 'qoder-cancel', 'loomy-list', 'loomy-login', 'loomy-close', 'loomy-status', 'loomy-verification', 'loomy-phone', 'loomy-code', 'loomy-add', 'loomy-send', 'loomy-submit', 'loomy-reward-dialog', 'loomy-reward-close', 'loomy-reward-status', 'loomy-reward-frame', 'dumate-add', 'dumate-list', 'dumate-login', 'dumate-profile', 'dumate-status', 'dumate-submit', 'dumate-close',     'dumate-web-start', 'dumate-web-cancel', 'codearts-add', 'codearts-list', 'codearts-login', 'codearts-profile', 'codearts-station', 'codearts-status', 'codearts-submit', 'codearts-close', 'codearts-oauth-start', 'codearts-oauth-link', 'codearts-oauth-cancel', 'add-account-button', 'add-account-dialog', 'add-dialog-close', 'add-workbuddy-global',
     'accounts-tab', 'routing-tab', 'accounts-panel', 'routing-panel', 'routing-refresh', 'routing-status', 'routing-list', 'routing-default-account', 'routing-default-trae',
     'switch-order-popover', 'switch-order-title', 'switch-order-close', 'switch-order-list', 'switch-order-status', 'switch-order-save', 'switch-order-reset',
     'mapping-open', 'mapping-dialog', 'mapping-close', 'mapping-scope', 'mapping-upstream', 'mapping-name', 'mapping-save', 'mapping-status', 'mapping-list',
@@ -1906,7 +1906,7 @@ async function verifyDumateDesktopImport() {
     return jsonResponse({});
   }
   fetch.dumate = async (url, options = {}) => {
-    if (url.endsWith('/desktop-profiles')) return jsonResponse({profiles:[{profile_id:'p1',nickname:'桌面账号',usable:true,linked:false}]});
+    if (url.endsWith('/desktop-profiles')) return jsonResponse({profiles:[{profile_id:'p1',nickname:'桌面账号',station:'mainland',usable:true,linked:false}]});
     if (url.endsWith('/dumate/accounts')) return jsonResponse({accounts:[{id:'a1',nickname:'已有账号',profile_id:'p1', checkin:{status:'unknown'}}],settings:{auto_checkin_enabled:autoEnabled},active_account_id:null});
     if (url.endsWith('/dumate/accounts/a1/credits')) return jsonResponse({remaining:unknownCredits ? null : 12,total:20,used:8,packages:[],partial:true,unknown_count:1});
     if (url.endsWith('/dumate/accounts/a1/checkin-status')) return jsonResponse({status:'unknown',message:'状态未确认'});
@@ -2017,6 +2017,7 @@ async function verifyCodeArtsDesktopImport() {
   startPage(document,window,fetch); await flushMany();
   await elements['codearts-add'].dispatch('click'); await flushMany();
   assert.equal(elements['codearts-login'].hidden,false);
+  elements['codearts-station'].value='international';
   elements['codearts-profile'].value='p1'; await elements['codearts-submit'].dispatch('click'); await flushMany();
   assert.deepEqual(writes[0],{kind:'import',body:{profile_id:'p1'},marker:'1'});
   const nodes=()=>walk(elements['codearts-list']);
@@ -2033,6 +2034,105 @@ async function verifyCodeArtsDesktopImport() {
   assert.equal(writes.find(x=>x.kind==='active').marker,'1');
   const checkbox=nodes().find(n=>n.type==='checkbox'); checkbox.checked=true; await checkbox.dispatch('change'); await flushMany();
   assert.equal(autoEnabled,true);
+}
+
+async function verifyCodeArtsStationAndTokenQuota() {
+  const elements = makePageElements(), document = makeDocument(elements, makeStaticNodes(elements)), {window} = makeWindow(makeTimers());
+  const logins = [], deletes = [];
+  async function fetch(url) {
+    if (url.endsWith('/accounts')) return jsonResponse(snapshotFixture([]));
+    if (url.endsWith('/settings')) return jsonResponse(settingsFixture());
+    return jsonResponse({});
+  }
+  fetch.codearts = async (url, options = {}) => {
+    if (url.endsWith('/desktop-profiles')) return jsonResponse({profiles:[]});
+    if (url.endsWith('/codearts/accounts')) return jsonResponse({accounts:[
+      {id:'cn', nickname:'大陆号', station:'mainland', checkin:{status:'unchecked', claimable:true}},
+      {id:'intl', nickname:'国际号', station:'international', checkin:{status:'unsupported', claimable:false, message:'HDN.1000'}},
+    ], settings:{auto_checkin_enabled:false}, active_account_id:null});
+    if (url.endsWith('/codearts/accounts/intl/credits')) return jsonResponse({
+      remaining:987654321, total:1000000000, used:12345679, unit:'tokens', plan:'Free <img src=x onerror=1>',
+      start_date:'2026-12-01', end_date:'2026-12-31', partial:false, status:'ok',
+      packages:[{name:'Free <b>tokens</b>', remaining:987654321, total:1000000000, unit:'tokens', expires_at:'2026-12-31'}],
+    });
+    if (url.endsWith('/codearts/accounts/intl/models') || url.endsWith('/codearts/accounts/cn/models')) return jsonResponse({data:[], source:'live'});
+    if (url.endsWith('/codearts/accounts/cn/credits')) return jsonResponse({remaining:5, total:10, packages:[]});
+    if (url.endsWith('/codearts/logins') && options.method === 'POST') {
+      const body = JSON.parse(options.body);
+      logins.push(body);
+      const selectedStation = body.station || (body.account_id === 'intl' ? 'international' : 'mainland');
+      const authorization_url = selectedStation === 'international'
+        ? 'https://auth.huaweicloud.com/authui/login?site=intl&locale=en-us&service=' + encodeURIComponent('https://codearts.ap-southeast-1.huaweicloud.com/portal/authorize?x=1')
+        : 'https://codearts.huaweicloud.com/portal/authorize?x=1';
+      return jsonResponse({job_id:'job-' + logins.length, authorization_url, expires_in:600});
+    }
+    if (url.includes('/codearts/logins/') && url.endsWith('/poll')) return jsonResponse({status:'pending'});
+    if (url.includes('/codearts/logins/') && options.method === 'DELETE') { deletes.push(url); return jsonResponse({ok:true}); }
+    return jsonResponse({ok:true});
+  };
+  startPage(document, window, fetch); await flushMany();
+  const cards = () => elements['codearts-list'].children.filter(node => node.className === 'account-card');
+  const cardFor = (name) => cards().find(card => walk(card).some(node => node.textContent.includes(name)));
+  const intlCard = cardFor('国际号');
+  assert.ok(walk(intlCard).some(node => node.textContent.includes('国际站（ap-southeast-1）')));
+  assert.ok(walk(intlCard).some(node => node.textContent.includes('该站点不支持签到')));
+  assert.ok(!walk(intlCard).some(node => node.tagName === 'BUTTON' && node.textContent === '签到'));
+  assert.ok(walk(cardFor('大陆号')).some(node => node.textContent.includes('中国大陆')));
+
+  await walk(intlCard).find(node => node.tagName === 'BUTTON' && node.textContent === '查询积分').dispatch('click'); await flushMany();
+  const refreshed = walk(cardFor('国际号'));
+  const text = refreshed.map(node => node.textContent).join(' | ');
+  assert.ok(text.includes('Token 额度：987654321 / 1000000000'));
+  assert.ok(text.includes('Free <img src=x onerror=1>'));
+  assert.ok(text.includes('有效期 2026-12-01 至 2026-12-31'));
+  assert.ok(text.includes('Free <b>tokens</b>: 987654321 / 1000000000 tokens · 2026-12-31'));
+  assert.ok(!refreshed.some(node => node.tagName === 'IMG'));
+
+  await elements['codearts-add'].dispatch('click'); await flushMany();
+  assert.equal(elements['codearts-station'].value, 'mainland');
+  assert.equal(elements['codearts-station'].disabled, false);
+  elements['codearts-station'].value = 'international';
+  await elements['codearts-oauth-start'].dispatch('click'); await flushMany();
+  assert.deepEqual(logins[0], {station:'international'});
+  assert.equal(elements['codearts-station'].disabled, true);
+  assert.equal(elements['codearts-oauth-start'].disabled, true);
+  assert.ok(elements['codearts-oauth-link'].href.startsWith('https://auth.huaweicloud.com/authui/login?site=intl'));
+  await elements['codearts-oauth-cancel'].dispatch('click'); await flushMany();
+  assert.equal(deletes.length, 1);
+  assert.equal(elements['codearts-station'].disabled, false);
+  assert.equal(elements['codearts-oauth-cancel'].hidden, true);
+  await elements['codearts-close'].dispatch('click'); await flushMany();
+  assert.equal(elements['codearts-station'].value, 'mainland');
+
+  await walk(cardFor('国际号')).find(node => node.tagName === 'BUTTON' && node.textContent === '重新登录').dispatch('click'); await flushMany();
+  assert.equal(elements['codearts-station'].value, 'international');
+  assert.equal(elements['codearts-station'].disabled, true);
+  await elements['codearts-oauth-start'].dispatch('click'); await flushMany();
+  assert.deepEqual(logins[1], {account_id:'intl'});
+  assert.equal(elements['codearts-station'].disabled, true);
+  await elements['codearts-oauth-cancel'].dispatch('click'); await flushMany();
+  assert.equal(elements['codearts-station'].disabled, true);
+  await elements['codearts-oauth-start'].dispatch('click'); await flushMany();
+  assert.deepEqual(logins[2], {account_id:'intl'});
+  await elements['codearts-oauth-cancel'].dispatch('click'); await flushMany();
+  await elements['codearts-close'].dispatch('click'); await flushMany();
+
+  await walk(cardFor('大陆号')).find(node => node.tagName === 'BUTTON' && node.textContent === '重新登录').dispatch('click'); await flushMany();
+  assert.equal(elements['codearts-station'].value, 'mainland');
+  await elements['codearts-close'].dispatch('click'); await flushMany();
+
+  elements['language-select'].value = 'en';
+  await elements['language-select'].dispatch('change'); await flushMany();
+  assert.ok(walk(cardFor('国际号')).some(node => node.textContent.includes('International (ap-southeast-1)')));
+  assert.ok(walk(cardFor('国际号')).some(node => node.textContent.includes('Check-in is not supported on this site.')));
+  const translated = document.querySelectorAll('[data-i18n]');
+  assert.ok(translated.some(node => node.getAttribute('data-i18n') === 'codearts.station' && node.textContent === 'Browser sign-in site'));
+  assert.ok(translated.some(node => node.getAttribute('data-i18n') === 'codearts.stationHint' && node.textContent.includes('Desktop links use the site saved in the desktop profile')));
+  assert.ok(translated.some(node => node.getAttribute('data-i18n') === 'codearts.stationMainland' && node.textContent === 'Mainland China'));
+  assert.ok(translated.some(node => node.getAttribute('data-i18n') === 'codearts.stationInternational' && node.textContent === 'International (ap-southeast-1)'));
+  elements['language-select'].value = 'zh-CN';
+  await elements['language-select'].dispatch('change'); await flushMany();
+  assert.ok(document.querySelectorAll('[data-i18n]').some(node => node.getAttribute('data-i18n') === 'codearts.station' && node.textContent === '浏览器登录站点'));
 }
 
 async function verifyLoomyStatusFeedback() {
@@ -2268,6 +2368,7 @@ async function verifyAccountNotes() {
   await verifyLoomyLoginDialog();
   await verifyDumateDesktopImport();
   await verifyCodeArtsDesktopImport();
+  await verifyCodeArtsStationAndTokenQuota();
   await verifyCodeArtsLinkedProfileAndRefresh();
   await verifyLoomyStatusFeedback();
   await verifyQoderGlobalControls();

@@ -25,9 +25,30 @@ from codebuddy_proxy.provider_policies import Failure
 from codebuddy_proxy.role_compat import adapt_developer_roles
 from codebuddy_proxy.routing_diagnostics import current_trace, error_fields, safe_text
 from codebuddy_proxy.upstream_timeouts import upstream_timeout
+from codebuddy_proxy.codearts_regions import (
+    INTERNATIONAL, MAINLAND, STATIONS, host as station_host, station_of_record,
+)
 
-HOST = 'https://snap-access.cn-north-4.myhuaweicloud.com'
+HOST = STATIONS[MAINLAND]['snap']
 CATALOGS = {}
+
+
+def _credential_station(credentials):
+    # Preserve legacy mainland callers; account managers validate the saved site
+    # and include an explicit station before handing credentials to the gateway.
+    return station_of_record(credentials)
+
+
+def _normalize_stop(body):
+    if 'stop' not in body:
+        return
+    stop = body.get('stop')
+    values = stop if isinstance(stop, list) else [stop]
+    kept = [item for item in values if isinstance(item, str) and item != '']
+    if kept:
+        body['stop'] = kept
+    else:
+        body.pop('stop', None)
 
 
 def sign_request(credentials, method, url, body=b'', headers=None):
@@ -76,7 +97,7 @@ def base_headers(credentials, model=None):
 async def _open(credentials, method, path, body=None, model=None, extra=None):
     payload = json.dumps(body, ensure_ascii=False, separators=(',', ':')).encode() if body is not None else b''
     headers = {**base_headers(credentials, model), **(extra or {})}
-    url = HOST + path
+    url = station_host(_credential_station(credentials)) + path
     headers = sign_request(credentials, method, url, payload, headers)
     client = httpx.AsyncClient(timeout=upstream_timeout('codearts'), follow_redirects=False)
     try:
@@ -200,11 +221,58 @@ async def models_for_account(accounts, account_id, refresh=False):
         raise HTTPException(502, 'CodeArts 模型目录格式无效') from None
 
 
+def _token_amount(value):
+    if value is None or isinstance(value, bool):
+        raise ValueError()
+    if isinstance(value, str) and not value.strip():
+        raise ValueError()
+    number = float(value)
+    if not math.isfinite(number) or number < 0:
+        raise ValueError()
+    return number
+
+
+def _safe_plan(value):
+    if isinstance(value, str) and value.strip():
+        return value.strip()[:100]
+    return None
+
+
+def _safe_date(value):
+    if isinstance(value, str) and value.strip():
+        return value.strip()[:64]
+    return None
+
+
 async def credits_for_account(accounts, account_id):
     data = await _json_get(accounts, account_id, '/snap-manager/v1/statistics/plugin')
     metrics = data.get('metrics')
     if not isinstance(metrics, list):
         raise HTTPException(502, 'CodeArts 积分信息格式无效')
+    package = data.get('package') if isinstance(data.get('package'), dict) else {}
+    if package.get('is_token_package') is True:
+        plan = (_safe_plan(package.get('package_name_en')) or _safe_plan(package.get('package_name_cn'))
+                or _safe_plan(package.get('spec_code')))
+        base = {'unit': 'tokens', 'plan': plan,
+                'start_date': _safe_date(data.get('start_date')), 'end_date': _safe_date(data.get('end_date'))}
+        row = next((item for item in metrics if isinstance(item, dict)
+                    and item.get('name') == 'usageTokenChatMessages' and item.get('show') is not False), None)
+        try:
+            if row is None:
+                raise ValueError()
+            total = _token_amount(row.get('package_token_amount'))
+            used = _token_amount(row.get('usage_token_num'))
+            if used > total:
+                raise ValueError()
+        except (KeyError, ValueError, TypeError, OverflowError):
+            return {**base, 'status': 'unknown', 'message': '上游未返回完整 token 数据',
+                    'remaining': None, 'total': None, 'used': None, 'partial': True,
+                    'packages': [], 'checked_at': time.time()}
+        remaining = total - used
+        return {**base, 'status': 'ok', 'remaining': remaining, 'total': total, 'used': used,
+                'partial': False,
+                'packages': [{'name': plan or 'Tokens', 'remaining': remaining, 'total': total, 'used': used, 'unit': 'tokens'}],
+                'checked_at': time.time()}
     row = next((item for item in metrics if isinstance(item, dict) and item.get('name') == 'usageTotalPackageCredit'), None)
     if row is None:
         return {'status': 'unknown', 'message': '上游未返回积分套餐', 'remaining': None, 'partial': True, 'packages': []}
@@ -221,6 +289,10 @@ async def credits_for_account(accounts, account_id):
 
 
 async def checkin_status_for_account(accounts, account_id):
+    account = await accounts.get(account_id)
+    if station_of_record(account) == INTERNATIONAL:
+        return {'status': 'unsupported', 'checked_at': time.time(), 'campaign_id': None,
+                'claimable': False, 'message': '国际站暂不支持每日签到'}
     raw = await _json_get(accounts, account_id, '/v1/ops/delivery?channel=IDE')
     data = raw.get('data')
     rows = data.get('items') if isinstance(data, dict) else None
@@ -259,6 +331,8 @@ async def _send(body, accounts, account_id):
     body = {**body, 'messages': messages}
     try:
         credentials = await accounts.credentials(account_id)
+        if _credential_station(credentials) == INTERNATIONAL:
+            _normalize_stop(body)
         client, response = await _open(credentials, 'POST', '/api/v2/chat/completions', body, body['model'])
     except AccountManagerError as exc:
         raise _account_error(exc) from None
