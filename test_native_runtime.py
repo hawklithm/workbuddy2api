@@ -111,6 +111,8 @@ def test_start_refuses_tampered_runtime_before_launching(runtime, tmp_path):
         output.write('\n# tampered\n')
     result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-File',
         str(ROOT / 'scripts' / 'start_proxy_with_evidence.ps1'), '-StateDirectory', str(state),
-        '-CheckOnly'], capture_output=True, text=True, timeout=15)
+        '-CheckOnly'], capture_output=True, timeout=15)
+    # Windows PowerShell can localize the traceback using the system code page.
+    # Match the launcher's ASCII rejection independently of Python's UTF-8 mode.
     assert result.returncode != 0
-    assert 'Runtime content changed' in result.stderr
+    assert b'Runtime content changed' in result.stderr, result.stderr

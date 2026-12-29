@@ -16,6 +16,7 @@ from codebuddy_proxy.account_manager import AccountManager
 from codebuddy_proxy.account_store import AccountStore
 from codebuddy_proxy.backend_profile import DOMESTIC_PROFILE, GLOBAL_PROFILE, resolve_backend
 from codebuddy_proxy.codebuddy_client_demo import CodeBuddyClient
+from codebuddy_proxy.model_routing import ModelRouting
 
 
 MODES = [
@@ -28,14 +29,14 @@ MODES = [
 ]
 MODEL_A = "rate-limit-test"
 MODEL_B = "other-model"
-_FUTURE_HTTP_DATE = format_datetime(
-    datetime.now(timezone.utc) + timedelta(minutes=5), usegmt=True
-)
-RETRY_AFTER_CASES = [
-    pytest.param("17", "17", id="seconds"),
-    pytest.param(_FUTURE_HTTP_DATE, _FUTURE_HTTP_DATE, id="http-date"),
-    pytest.param(None, None, id="absent"),
-]
+
+
+@pytest.fixture(params=["17", "http-date", None], ids=["seconds", "http-date", "absent"])
+def retry_after(request):
+    # A full suite can take longer than the cooldown window after collection.
+    if request.param == "http-date":
+        return format_datetime(datetime.now(timezone.utc) + timedelta(minutes=5), usegmt=True)
+    return request.param
 
 
 def _add_account(store, tmp_path, *, uid, token=None, profile=DOMESTIC_PROFILE, endpoint=None):
@@ -59,7 +60,7 @@ def _add_account(store, tmp_path, *, uid, token=None, profile=DOMESTIC_PROFILE, 
     return account_id, store.get_client(account_id)
 
 
-def _environment(tmp_path, monkeypatch, accounts):
+def _environment(tmp_path, monkeypatch, accounts, *, mock_catalog=True):
     store = AccountStore(tmp_path / "accounts")
     clients = {}
     account_ids = {}
@@ -77,7 +78,8 @@ def _environment(tmp_path, monkeypatch, accounts):
         """Keep the chat transport reserved for the status under test."""
         return {"models": [{"id": MODEL_A}, {"id": MODEL_B}], "catalog": {"source": "live"}}
 
-    monkeypatch.setattr(proxy.app.state, "admin_workbuddy_models", account_catalog)
+    if mock_catalog:
+        monkeypatch.setattr(proxy.app.state, "admin_workbuddy_models", account_catalog)
     monkeypatch.setattr(CodeBuddyClient, "refresh_rejected", lambda self, authorization: False)
     return store, manager, state, clients, account_ids
 
@@ -149,9 +151,77 @@ def _error_response(uid, *, status=429, retry_after="60", body=None):
 
 @pytest.mark.parametrize("path,body", MODES)
 @pytest.mark.parametrize("stream", [False, True], ids=["non-stream", "stream"])
-@pytest.mark.parametrize("retry_after,expected_header", RETRY_AFTER_CASES)
+@pytest.mark.parametrize("pinned", [False, True], ids=["default", "pinned"])
+def test_routed_429_retains_binding_and_retry_after(
+    tmp_path, monkeypatch, path, body, stream, retry_after, pinned
+):
+    store, manager, _, _, ids = _environment(
+        tmp_path, monkeypatch, [{"uid": "a"}, {"uid": "b"}], mock_catalog=False
+    )
+    if pinned:
+        # An explicit binding takes priority over account-level 429 switching.
+        ModelRouting(store.root).set(MODEL_A, {"provider": "workbuddy", "account_id": ids["a"]})
+        manager.set_settings(auto_switch_on_429=True)
+    calls = []
+
+    async def upstream(request):
+        calls.append((request.method, request.headers["authorization"]))
+        if request.method == "GET":
+            assert request.url.path == "/console/enterprises/personal/models"
+            return httpx.Response(200, json={
+                "agents": [{"name": "cli", "models": [MODEL_A]}],
+                "models": [{"id": MODEL_A, "maxInputTokens": 4096, "maxOutputTokens": 128}],
+            })
+        assert json.loads(request.content)["model"] == MODEL_A
+        return _error_response("a", retry_after=retry_after)
+
+    _install_transport(monkeypatch, upstream)
+    try:
+        with TestClient(proxy.app) as app:
+            response = app.post(path, json=_request_body(path, body, stream))
+        assert response.status_code == 429
+        assert response.headers.get("retry-after") == retry_after
+        assert "limited-a" in response.text
+        assert manager.store.active_account_id == ids["a"]
+        accounts = {item["uid"]: item for item in manager.snapshot()["accounts"]}
+        if pinned:
+            assert calls == [("POST", "Bearer token-domestic-a")]
+            assert not accounts["a"]["model_cooldowns"]
+        else:
+            assert calls == [("GET", "Bearer token-domestic-a"), ("POST", "Bearer token-domestic-a")]
+            assert _is_model_limited(accounts["a"], MODEL_A)
+        assert not accounts["b"]["model_cooldowns"]
+    finally:
+        manager.close()
+
+
+@pytest.mark.parametrize("catalog_status,expected", [(200, 404), (429, 503)])
+def test_routed_missing_model_does_not_attempt_chat(tmp_path, monkeypatch, catalog_status, expected):
+    _, manager, _, _, ids = _environment(tmp_path, monkeypatch, [{"uid": "a"}], mock_catalog=False)
+    calls = []
+
+    async def upstream(request):
+        calls.append(request.method)
+        return httpx.Response(catalog_status, json={
+            "agents": [{"name": "cli", "models": []}], "models": []
+        })
+
+    _install_transport(monkeypatch, upstream)
+    try:
+        with TestClient(proxy.app) as app:
+            response = app.post(MODES[0][0], json=_request_body_for_model(MODEL_A, MODES[0][1]))
+        assert response.status_code == expected
+        assert calls == ["GET"]
+        assert manager.store.active_account_id == ids["a"]
+        assert not manager.snapshot()["accounts"][0]["model_cooldowns"]
+    finally:
+        manager.close()
+
+
+@pytest.mark.parametrize("path,body", MODES)
+@pytest.mark.parametrize("stream", [False, True], ids=["non-stream", "stream"])
 def test_retry_after_is_preserved_for_all_protocol_modes_with_default_off(
-    tmp_path, monkeypatch, path, body, stream, retry_after, expected_header
+    tmp_path, monkeypatch, path, body, stream, retry_after
 ):
     store, manager, state, clients, account_ids = _environment(
         tmp_path,
@@ -173,10 +243,10 @@ def test_retry_after_is_preserved_for_all_protocol_modes_with_default_off(
             response = app.post(path, json=_request_body(path, body, stream))
         assert response.status_code == 429
         assert seen == ["Bearer token-domestic-a"]
-        if expected_header is None:
+        if retry_after is None:
             assert "retry-after" not in response.headers
         else:
-            assert response.headers.get("retry-after") == expected_header
+            assert response.headers.get("retry-after") == retry_after
 
         snapshot = manager.snapshot()
         limited = next(account for account in snapshot["accounts"] if account["uid"] == "a")
@@ -822,8 +892,6 @@ def test_concurrent_model_429s_keep_cooldowns_and_logs_isolated(
 
 @pytest.mark.parametrize("scenario", ["pinned", "unsupported", "catalog_error", "deleted"])
 def test_default_429_does_not_override_routing_or_hide_upstream_failure(tmp_path, monkeypatch, scenario):
-    from codebuddy_proxy.model_routing import ModelRouting
-
     store, manager, _, _, ids = _environment(tmp_path, monkeypatch, [{"uid": "a"}, {"uid": "b"}])
     manager.set_settings(auto_switch_on_429=True)
     if scenario == "pinned":

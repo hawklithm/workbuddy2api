@@ -98,6 +98,7 @@ class ChatRequestPreparer:
         prompt_rewriter: PromptRewriter | None = None,
         session_context: SessionContext | None = None,
         model_efforts: dict[str, str] | None = None,
+        flash_effort: str | None = None,
         message_policies: tuple[MessagePolicy, ...] = (CodeBuddyDeveloperRolePolicy(),),
         header_policies: tuple[HeaderPolicy, ...] = (),
     ) -> None:
@@ -109,6 +110,7 @@ class ChatRequestPreparer:
         self.prompt_rewriter = prompt_rewriter
         self.session_context = session_context
         self.model_efforts = model_efforts
+        self.flash_effort = flash_effort
         self.message_policies = message_policies
         self.header_policies = header_policies
 
@@ -137,7 +139,8 @@ class ChatRequestPreparer:
             )
 
         if compatible:
-            normalize_deepseek(upstream_body, self.client.profile.key, self.model_efforts)
+            normalize_deepseek(upstream_body, self.client.profile.key, self.model_efforts,
+                               flash_effort=self.flash_effort)
 
         sanitized = False
         if self.enable_desensitize:

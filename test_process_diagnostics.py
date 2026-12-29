@@ -315,13 +315,22 @@ raise SystemExit(ProcessDiagnostics(Path(__import__('sys').argv[1])).run(boom))
     assert "RuntimeError: child error" in log
 
 
-def test_api_version_matches_diagnostics():
+def test_api_version_matches_project():
     import codebuddy_proxy.__main__ as proxy
-    assert proxy.app.version == proxy.get_runtime_info()["app_version"]
+    if sys.version_info >= (3, 11):
+        import tomllib
+    else:
+        import tomli as tomllib  # pytest dependency on Python 3.10
 
-
-def test_api_version_matches_project_release():
-    import codebuddy_proxy.__main__ as proxy
     pyproject = Path(__file__).resolve().parent / "pyproject.toml"
-    project = pyproject.read_text(encoding="utf-8").split("[project.optional-dependencies]")[0]
-    assert f'version = "{proxy.app.version}"' in project.splitlines()
+    with pyproject.open("rb") as stream:
+        project = tomllib.load(stream)["project"]
+    assert project["name"] == "workbuddy2api"
+    assert proxy.app.version == project["version"]
+
+
+def test_diagnostics_report_running_api_version():
+    import codebuddy_proxy.__main__ as proxy
+
+    assert proxy.get_runtime_info()["app_version"] == proxy.app.version
+    assert proxy.app.openapi()["info"]["version"] == proxy.app.version

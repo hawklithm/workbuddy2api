@@ -60,6 +60,7 @@ from codebuddy_proxy.process_diagnostics import ProcessDiagnostics
 from codebuddy_proxy.admin_api import create_admin_router
 from codebuddy_proxy.workbuddy_catalog import WorkBuddyCatalog, TTL_SECONDS as MODEL_CATALOG_TTL
 from codebuddy_proxy import traffic
+from codebuddy_proxy.workbuddy_effort import resolve_flash_effort
 from codebuddy_proxy.routing_diagnostics import RouteTrace, current_trace, trace_fields, session_hash, error_fields, safe_text, log_fields
 
 # 尝试导入高级功能模块（可选）
@@ -2073,6 +2074,10 @@ async def _forward_chat_once_impl(body, protocol, original, state, *, auth_retri
     
     diagnostic("upstream_request", protocol=protocol, **body_summary(body))
     
+    flash_effort = await resolve_flash_effort(
+        state.client, getattr(state, "model_catalog", None), body,
+        getattr(state, "model_efforts", None),
+    )
     prepared = ChatRequestPreparer(
         client=state.client,
         enable_desensitize=state.enable_desensitize,
@@ -2082,6 +2087,7 @@ async def _forward_chat_once_impl(body, protocol, original, state, *, auth_retri
         prompt_rewriter=getattr(state, "prompt_rewriter", None),
         session_context=getattr(state, "session_context", None),
         model_efforts=getattr(state, "model_efforts", None),
+        flash_effort=flash_effort,
     ).prepare(body, protocol)
     stream, upstream_body, url, headers = (
         prepared.stream, prepared.body, prepared.url, prepared.headers,

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass, replace
 import hashlib
 import json
 import logging
@@ -10,13 +11,23 @@ import time
 
 import httpx
 
+from buddy_agent_auth.providers.codebuddy.account_store import _atomic_json, _root_lock
+from buddy_agent_auth.providers.codebuddy.client import CodeBuddyError
+
 log = logging.getLogger(__name__)
 TTL_SECONDS = 24 * 60 * 60
 FAILURE_RETRY_SECONDS = 60
 
 
+class CatalogRejected(ValueError):
+    """The gateway explicitly rejected the catalog, even if HTTP succeeded."""
+
+
 def parse_catalog(document):
-    if not isinstance(document, dict) or document.get("code", 0) != 0:
+    if isinstance(document, dict) and document.get("code", 0) != 0:
+        # Unknown application errors are not evidence of an authorization denial.
+        raise ValueError("catalog business error")
+    if not isinstance(document, dict):
         raise ValueError("upstream catalog rejected")
     data = document.get("data") if isinstance(document.get("data"), dict) else document
     agents, models = data.get("agents"), data.get("models")
@@ -24,14 +35,17 @@ def parse_catalog(document):
         raise ValueError("catalog missing agents or models")
     cli = next((a for a in agents if isinstance(a, dict) and a.get("name") == "cli"), None)
     ids = cli.get("models") if cli else None
-    if not isinstance(ids, list) or not ids:
+    if not isinstance(ids, list):
         raise ValueError("catalog missing cli whitelist")
-    by_id = {}
+    by_id, disabled = {}, set()
     for item in models:
-        if not isinstance(item, dict) or item.get("disabled") is True:
+        if not isinstance(item, dict):
             continue
         mid, inp, out = item.get("id"), item.get("maxInputTokens"), item.get("maxOutputTokens")
         if not isinstance(mid, str) or not mid.strip():
+            continue
+        if item.get("disabled") is True:
+            disabled.add(mid)
             continue
         if type(inp) is not int or inp <= 0 or type(out) is not int or out <= 0:
             continue
@@ -40,11 +54,13 @@ def parse_catalog(document):
         by_id[mid] = model
     result, seen = [], set()
     for mid in ids:
-        if isinstance(mid, str) and mid in by_id and mid not in seen:
+        if isinstance(mid, str) and mid in by_id and mid not in disabled and mid not in seen:
             result.append(by_id[mid])
             seen.add(mid)
-    if not result:
-        raise ValueError("empty cli catalog")
+    # Missing or malformed metadata must not replace good data with an empty grant.
+    if not result and any(not isinstance(mid, str) or mid not in disabled for mid in ids):
+        raise ValueError("catalog has no usable CLI model records")
+    # An explicit empty allow-list or a fully disabled list is authoritative.
     return result
 
 
@@ -82,67 +98,158 @@ async def fetch_catalog(region, endpoint, token):
         return parse_catalog(response.json())
 
 
+@dataclass(frozen=True)
+class _Snapshot:
+    models: list | None = None
+    fetched_at: float = 0
+    failed_at: float = 0
+    failure: str = ""
+    started_ns: int = 0
+
+
+def _failure_kind(exc):
+    if isinstance(exc, CatalogRejected):
+        return "denied"
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        if status in (401, 403):
+            return "denied"
+        return "offline" if status >= 500 else "invalid"
+    return "offline" if isinstance(exc, (httpx.TransportError, OSError)) else "invalid"
+
+
 class WorkBuddyCatalog:
     def __init__(self, cache_dir: Path, ttl=TTL_SECONDS, static=False):
         self.cache_dir = Path(cache_dir)
         self.ttl = max(0, ttl)
         self.static = static
         self.memory = {}
-        self.retry_after = {}
         self.locks = {}
 
-    def _read(self, key):
+    def _path(self, key):
+        return self.cache_dir / (key + ".json")
+
+    def _version(self, key):
         try:
-            data = json.loads((self.cache_dir / (key + ".json")).read_text(encoding="utf-8"))
-            stamp, models = data["fetched_at"], data["models"]
-            if type(stamp) not in (int, float) or not 0 < stamp <= time.time() + 300:
-                return None
-            # Revalidate persisted data using the same parser, not untrusted IDs or fields.
-            ids = [item.get("id") for item in models if isinstance(item, dict)] if isinstance(models, list) else []
-            valid = parse_catalog({"models": models, "agents": [{"name": "cli", "models": ids}]})
-            return stamp, valid
-        except (OSError, ValueError, TypeError, KeyError):
+            stat = self._path(key).stat()
+            return stat.st_ino, stat.st_mtime_ns, stat.st_size
+        except FileNotFoundError:
             return None
 
-    def _write(self, key, stamp, models):
-        from buddy_agent_auth.providers.codebuddy.account_store import _atomic_json
-        self.cache_dir.mkdir(parents=True, exist_ok=True)
-        _atomic_json(self.cache_dir / (key + ".json"), {"version": 1, "fetched_at": stamp, "models": models})
+    def _read(self, key):
+        data = json.loads(self._path(key).read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("invalid cache")
+        stamp, failed = data.get("fetched_at"), data.get("failed_at", 0)
+        if any(type(t) not in (int, float) or not 0 <= t <= time.time() + 300
+               for t in (stamp, failed)):
+            raise ValueError("invalid timestamp")
+        failure = data.get("failure", "offline" if failed else "")
+        if data.get("denied") is True:
+            failure = "denied"
+        if failure not in ("", "offline", "denied", "invalid") or bool(failed) != bool(failure):
+            raise ValueError("invalid failure state")
+        models = data.get("models")
+        if stamp:
+            if not isinstance(models, list):
+                raise ValueError("invalid models")
+            ids = [m.get("id") for m in models if isinstance(m, dict)]
+            models = parse_catalog({"models": models, "agents": [{"name": "cli", "models": ids}]})
+        else:
+            models = None
+        started = data.get("started_ns", 0)
+        if type(started) is not int or started < 0:
+            raise ValueError("invalid request timestamp")
+        return _Snapshot(models, stamp, failed, failure, started)
 
-    async def get(self, client, fallback, *, refresh=False):
+    def _write(self, key, state):
+        data = {"version": 1, "fetched_at": state.fetched_at, "models": state.models or [],
+                "started_ns": state.started_ns}
+        if state.failure:
+            data.update(failed_at=state.failed_at, failure=state.failure, denied=state.failure == "denied")
+        _atomic_json(self._path(key), data)
+
+    def _snapshot(self, key, previous):
+        # Atomic replacement changes the file identity. A hot hit needs only stat.
+        try:
+            version = self._version(key)
+            if previous and previous[0] == version:
+                return previous
+            if version is not None:
+                return version, self._read(key)
+        except (OSError, ValueError, TypeError):
+            pass
+        # A missing or unreadable file must not clear a rejection.
+        if previous and previous[1].failure in ("denied", "invalid"):
+            return previous
+        return None, _Snapshot()
+
+    def _publish(self, key, original, models, failure, started_ns):
+        # Network I/O stays outside the lock. Recheck the generation before writing.
+        current = original
+        try:
+            with _root_lock(self.cache_dir):
+                current = self._snapshot(key, original)
+                if current[0] != original[0] and not failure:
+                    # Concurrent successful refreshes can finish in either order.
+                    # Never replace a rejection with a response already in flight.
+                    winner = current[1]
+                    if (winner.failure or not winner.started_ns
+                            or winner.started_ns >= started_ns):
+                        return current
+                updated = self._updated(current[1], models, failure, started_ns)
+                self._write(key, updated)
+                return self._version(key), updated
+        except (OSError, CodeBuddyError):
+            log.warning("WorkBuddy catalog cache write failed")
+            return current[0], self._updated(current[1], models, failure, started_ns)
+
+    @staticmethod
+    def _updated(old, models, failure, started_ns):
+        if not failure:
+            return _Snapshot(models, time.time(), started_ns=started_ns)
+        if old.failure == "denied" or (old.failure == "invalid" and failure == "offline"):
+            failure = old.failure
+        return replace(old, failed_at=time.time(), failure=failure)
+
+    async def get(self, client, fallback, *, refresh=False, for_efforts=False):
         if self.static:
             return fallback, {"source": "builtin", "note": "static models configured"}
         try:
             region, endpoint, token, key = snapshot_client(client)
         except (ValueError, AttributeError, TypeError):
             return fallback, {"source": "builtin", "note": "account credentials unavailable"}
-        lock = self.locks.setdefault(key, asyncio.Lock())
-        async with lock:
-            cached = self.memory.get(key)
-            if cached is None:
-                cached = await asyncio.to_thread(self._read, key)
-                if cached:
-                    self.memory[key] = cached
+        shared = region == "global" and endpoint == "https://www.workbuddy.ai"
+        async with self.locks.setdefault(key, asyncio.Lock()):
+            record = self.memory.get(key)
+            if shared or record is None:
+                record = await asyncio.to_thread(self._snapshot, key, record)
+                self.memory[key] = record
+            state = record[1]
             now = time.time()
-            if cached and not refresh and now - cached[0] < self.ttl:
-                return cached[1], {"source": "cached", "fetched_at": cached[0], "stale": False}
-            if not refresh and now < self.retry_after.get(key, 0):
-                if cached:
-                    return cached[1], {"source": "cached", "fetched_at": cached[0], "stale": True, "note": "upstream unavailable"}
+            fresh = state.models is not None and now - state.fetched_at < self.ttl
+            due = now - state.failed_at >= FAILURE_RETRY_SECONDS if state.failure else not fresh
+            source = "cached"
+            if refresh or due:
+                models, failure = None, ""
+                # Only compared across overlapping requests on this host.
+                started_ns = time.perf_counter_ns()
+                try:
+                    models = await fetch_catalog(region, endpoint, token)
+                except (httpx.HTTPError, ValueError, TypeError, OSError) as exc:
+                    log.warning("WorkBuddy model catalog fetch failed: %s", type(exc).__name__)
+                    failure = _failure_kind(exc)
+                if shared or not failure:
+                    record = await asyncio.to_thread(self._publish, key, record, models, failure, started_ns)
+                else:
+                    record = record[0], self._updated(state, models, failure, started_ns)
+                self.memory[key] = record
+                state = record[1]
+                if not state.failure and state.models is models:
+                    source = "live"
+            if state.failure == "denied" or (for_efforts and state.failure == "invalid"):
+                return [], {"source": state.failure, "stale": True}
+            if state.models is None:
                 return fallback, {"source": "builtin", "stale": True, "note": "upstream unavailable"}
-            try:
-                models = await fetch_catalog(region, endpoint, token)
-            except (httpx.HTTPError, ValueError, TypeError, OSError) as exc:
-                log.warning("WorkBuddy model catalog fetch failed: %s", type(exc).__name__)
-                self.retry_after[key] = now + FAILURE_RETRY_SECONDS
-                if cached:
-                    return cached[1], {"source": "cached", "fetched_at": cached[0], "stale": True, "note": "upstream unavailable"}
-                return fallback, {"source": "builtin", "stale": True, "note": "upstream unavailable"}
-            stamp = time.time()
-            self.memory[key] = (stamp, models)
-            self.retry_after.pop(key, None)
-            try:
-                await asyncio.to_thread(self._write, key, stamp, models)
-            except OSError:
-                log.warning("WorkBuddy model catalog cache could not be saved")
-            return models, {"source": "live", "fetched_at": stamp, "stale": False}
+            return state.models, {"source": source, "fetched_at": state.fetched_at,
+                                  "stale": bool(state.failure)}

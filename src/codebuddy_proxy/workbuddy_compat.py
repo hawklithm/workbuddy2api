@@ -36,7 +36,8 @@ GLOBAL_EFFORTS = {
 }
 
 
-def normalize_deepseek(body: dict, backend: str, defaults: dict[str, str] | None = None) -> None:
+def normalize_deepseek(body: dict, backend: str, defaults: dict[str, str] | None = None,
+                       *, flash_effort: str | None = None) -> None:
     model = str(body.get("model") or "").strip()
     if not model.lower().startswith("deepseek"):
         configured = (defaults or {}).get(model)
@@ -60,7 +61,12 @@ def normalize_deepseek(body: dict, backend: str, defaults: dict[str, str] | None
         key = "reasoning_effort" if isinstance(body.get("reasoning_effort"), str) else "reasoningEffort"
         requested = body.get(key)
         supported = (GLOBAL_EFFORTS if backend == "global" else CN_EFFORTS).get(model, ())
-        if isinstance(requested, str) and requested.strip() in EFFORTS and supported:
+        if (backend == "global" and model == "deepseek-v4.1-flash"
+                and flash_effort in ("low", "high", "max")):
+            body[key] = flash_effort
+            if key == "reasoning_effort":
+                body.pop("reasoningEffort", None)
+        elif isinstance(requested, str) and requested.strip() in EFFORTS and supported:
             rank = EFFORTS.index(requested.strip())
             lower = [effort for effort in supported if EFFORTS.index(effort) <= rank]
             body[key] = max(lower, key=EFFORTS.index) if lower else min(supported, key=EFFORTS.index)
