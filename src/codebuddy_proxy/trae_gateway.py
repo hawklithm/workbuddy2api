@@ -68,7 +68,10 @@ def upstream_error(data, status=None):
                   '4008': 'Trae premium usage limit reached; check credits and usage limits'}.get(
                       str(code), 'Upstream did not provide an error reason')
     kind = safe_text(data.get('type') or data.get('error_type'), 128)
-    if str(code) == '4011' or (not kind and str(code) == '4008'):
+    from codebuddy_proxy.model_failover import trae_access_rejected
+    if trae_access_rejected(code, reason):
+        kind = 'permission_error'
+    elif str(code) == '4011' or (not kind and str(code) == '4008'):
         kind = 'rate_limit_error'
     label = f'Trae upstream error ({code})' if code is not None else 'Trae upstream error'
     logger.warning('Trae upstream error: code=%s', code)
@@ -365,7 +368,10 @@ async def _send_trae(body, upstream, token, device, machine):
         failure.error_type = failure.error_type or fallback.error_type
         if failure.message == 'Upstream request failed':
             failure.message = fallback.message
-        if str(error['code']) == '4011' and status not in (401, 403):
+        if str(error['code']) == '4011' and error['type'] == 'permission_error' and status != 401:
+            failure.status = status = 403
+            failure.error_type = error['type']
+        elif str(error['code']) == '4011' and status not in (401, 403):
             failure.status = status = 429
             failure.error_type = error['type']
         result = JSONResponse({'error': error}, status_code=status if status in (401, 403, 429) else 502,

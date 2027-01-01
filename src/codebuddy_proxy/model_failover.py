@@ -13,6 +13,10 @@ from codebuddy_proxy.reasoning import ReasoningLoopGuard
 from codebuddy_proxy.routing_diagnostics import error_fields, safe_text
 
 
+def trae_access_rejected(code, message):
+    return str(code) == '4011' and bool(re.search(r'\baccess_rejected\s*\[U002\]', message, re.I))
+
+
 def error_outcome(error, provider=None):
     if not isinstance(error, dict):
         return 'error'
@@ -23,6 +27,8 @@ def error_outcome(error, provider=None):
         return 'quota_window'
     if provider == 'workbuddy' and str(code) == '11140':
         return 'restricted'
+    if provider == 'trae' and trae_access_rejected(code, text):
+        return 'access_rejected'
     if provider == 'trae' and code == '4011':
         return 'temporary'
     if provider == 'dumate' and str(code) == 'user_rate_limit_exceeded':
@@ -44,7 +50,7 @@ def error_outcome(error, provider=None):
     return 'error'
 
 
-def no_candidate_response(response, attempted_count, candidate_count, reason, reason_code='no_remaining_candidate'):
+def no_candidate_response(response, attempted_count, candidate_count, reason, reason_code='no_remaining_candidate', *, retry_headers=None):
     from codebuddy_proxy.provider_policies import Failure
     failure = Failure.from_response(response)
     if failure is None:
@@ -52,6 +58,8 @@ def no_candidate_response(response, attempted_count, candidate_count, reason, re
     upstream = failure.error()
     error = {**upstream,'message':f'自动切换已尝试 {attempted_count} 个账号。{reason}。最后上游错误：{failure.message}'}
     headers = {key:value for key,value in response.headers.items() if key!='content-length'}
+    if retry_headers:
+        headers.update({key.lower(): value for key, value in retry_headers.items()})
     payload = {'error':error,'routing':{'reason':reason_code,'attempted_count':attempted_count,
                'candidate_count':candidate_count,'detail':reason,'upstream_error':upstream}}
     original = json.loads(response.body)
@@ -66,6 +74,12 @@ def cooldown_seconds(response, error, outcome):
 
 
 def cooldown_details(response, error, outcome):
+    if outcome == 'access_rejected':
+        from codebuddy_proxy.routing_limits import TRAE_ACCESS_COOLDOWN
+        from codebuddy_proxy.provider_policies import Failure
+        hint = Failure(403, 403, retry_after=response.headers.get('retry-after')).delay_hint()
+        return {'cooldown_seconds': max(TRAE_ACCESS_COOLDOWN, min(hint or 0, 86400)),
+                'cooldown_source': 'trae_access_rejected'}
     if outcome == 'temporary':
         from codebuddy_proxy.provider_policies import Failure
         delay = Failure(429, 429, retry_after=response.headers.get('retry-after')).delay_hint()
@@ -185,7 +199,7 @@ async def preflight_stream(response, provider, policy_matcher=None, only_policy=
                     from codebuddy_proxy.provider_policies import Failure
                     policy_failure = Failure.build(response.status_code,error,response.headers)
                     rule = policy_matcher(provider,policy_failure)
-                if rule is not None or (not only_policy and outcome in ('quota', 'quota_window', 'auth', 'restricted', 'temporary')):
+                if rule is not None or (not only_policy and outcome in ('quota', 'quota_window', 'auth', 'restricted', 'access_rejected', 'temporary')):
                     await iterator.aclose()
                     if rule is not None:
                         return policy_failure.response()

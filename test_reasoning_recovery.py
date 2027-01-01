@@ -470,3 +470,152 @@ def test_one_probe_owner_and_bounded_wait(tmp_path, monkeypatch, mode):
         assert len(calls) == (2 if mode == 'success' else 1)
         assert key not in state.gates or not state.gates[key]['probe']
     asyncio.run(run())
+
+@pytest.mark.parametrize('assigned', [True, False])
+def test_trae_rejections_open_circuit_then_recover(route, monkeypatch, assigned):
+    import time
+    from fastapi import HTTPException
+    from codebuddy_proxy import provider_health
+    from codebuddy_proxy.trae_gateway import upstream_error
+
+    clock = [1000.]
+    monkeypatch.setattr(time, 'time', lambda: clock[0])
+    health = provider_health.ProviderHealth(clock=lambda: clock[0])
+    monkeypatch.setattr(provider_health, 'provider_health', health)
+    route.targets[:] = [{'provider': 'trae', 'account_id': name} for name in 'abcd']
+    route.config.set('m', route.targets[0])
+    route.config.set_auto_assign('m', assigned)
+    error = upstream_error({'code': 4011, 'message': 'access_rejected [U002]'})
+    assert error['type'] == 'permission_error'
+
+    async def reject(*args):
+        route.calls.append(args[-1]['account_id'])
+        if clock[0] >= 1300:
+            return JSONResponse({'choices': []})
+        return JSONResponse({'error': error}, status_code=403)
+
+    monkeypatch.setattr(proxy, '_dispatch_routed_attempt', reject)
+    result = asyncio.run(route.send())
+    assert result.status_code == 403
+    assert result.headers['retry-after'] == '300'
+    payload = json.loads(result.body)
+    assert payload['routing']['reason'] == 'provider_circuit'
+    assert str(payload['error']['code']) == '4011' and 'U002' in payload['error']['message']
+    assert len(set(route.calls)) == 3
+    clock[0] += 25
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(route.send())
+    assert exc.value.status_code == 503 and exc.value.headers['Retry-After'] == '275'
+    assert len(route.calls) == 3
+    clock[0] = 1300
+    assert asyncio.run(route.send()).status_code == 200
+    assert len(route.calls) == 4
+
+
+@pytest.mark.parametrize('after_content', [False, True])
+def test_trae_access_rejected_stream_boundary(route, after_content):
+    route.targets[0]['provider'] = 'trae'
+    route.config.set('m', route.targets[0])
+    route.config.set_auto_assign('m', True)
+    route.sessions.resolve(session_key({}, route.state.inbound_headers), 'm', route.targets[:1])
+
+    async def stream():
+        if after_content:
+            yield frame(content='partial')
+        yield b'data: {"error":{"code":"4011","message":"access_rejected [U002]"}}\n\n'
+
+    route.stream = stream
+
+    async def run():
+        result = await route.send()
+        if after_content:
+            body = b''.join([part async for part in result.body_iterator])
+            assert b'partial' in body and b'U002' in body
+        else:
+            assert result.status_code == 200
+
+    asyncio.run(run())
+    assert route.calls == (['a'] if after_content else ['a', 'b'])
+    rows, _ = route.sessions.model_status('m')
+    assert next(item for item in rows if item['provider'] == 'trae')['reason'] == 'access_rejected'
+
+
+def test_workbuddy_both_accounts_blocked_retry_header(route, monkeypatch):
+    import time
+    from fastapi import HTTPException
+    clock = [1000.]
+    monkeypatch.setattr(time, 'time', lambda: clock[0])
+    for item in route.targets:
+        item['provider'] = 'workbuddy'
+    route.config.set_auto_assign('m', True)
+    route.sessions.record('m', route.targets[0], 'restricted', True, cooldown=3600)
+    route.sessions.record('m', route.targets[1], 'quota_window', True, cooldown=3602)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(route.send())
+    assert exc.value.status_code == 409 and exc.value.headers['Retry-After'] == '3600'
+    assert all(label in exc.value.detail for label in ('0/2', '账号受限', '额度窗口限制'))
+    assert not route.calls
+    clock[0] += 3600
+    assert asyncio.run(route.send()).status_code == 200
+    assert route.calls == ['a']
+
+
+def test_switch_limit_returns_remaining_time_and_expires_at_boundary(route, monkeypatch):
+    import time
+    from fastapi import HTTPException
+    clock = [1000.]
+    monkeypatch.setattr(time, 'time', lambda: clock[0])
+    route.targets[:] = [{'provider': 'loomy', 'account_id': name} for name in 'abcde']
+    route.config.set_auto_assign('m', True)
+    session = session_key({}, route.state.inbound_headers)
+    for _ in range(4):
+        target = route.sessions.resolve(session, 'm', route.targets)
+        route.sessions.record('m', target, 'quota', True, cooldown=3600)
+    clock[0] += 15.25
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(route.send())
+    assert exc.value.status_code == 409 and exc.value.headers['Retry-After'] == '45'
+    assert '额度不足' in exc.value.detail and not route.calls
+    clock[0] = 1060
+    assert asyncio.run(route.send()).status_code == 200
+    assert route.calls == ['e']
+
+
+def test_trae_u002_http_preserves_longer_retry_hint(monkeypatch):
+    import httpx
+    from codebuddy_proxy import trae_gateway
+    from codebuddy_proxy.model_failover import cooldown_seconds, error_outcome
+
+    def handler(request):
+        return httpx.Response(403, json={'error': {'code': 4011, 'message': 'access_rejected [U002]'}},
+                              headers={'Retry-After': '480'})
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(httpx, 'AsyncClient', lambda **kw: original(transport=httpx.MockTransport(handler), **kw))
+    result = asyncio.run(trae_gateway._send_trae({'model': 'm'}, {}, 'jwt', 'device', 'machine'))
+    error = json.loads(result.body)['error']
+    assert error['type'] == 'permission_error' and result.status_code == 403
+    assert error_outcome(error, 'trae') == 'access_rejected'
+    assert cooldown_seconds(result, error, 'access_rejected') == 480
+    assert error_outcome(error, 'loomy') == 'error'
+    assert error_outcome({'code': 4011, 'message': 'access_rejected [U003]'}, 'trae') == 'temporary'
+
+
+def test_trae_circuit_skips_fourth_account_and_keeps_other_provider(route, monkeypatch):
+    from codebuddy_proxy import provider_health
+    health = provider_health.ProviderHealth()
+    monkeypatch.setattr(provider_health, 'provider_health', health)
+    route.targets[:] = [{'provider': 'trae', 'account_id': name} for name in 'abcd'] + [route.targets[1]]
+    route.config.set('m', route.targets[0])
+    health.record(route.state.account_runtime.store.root, 'm', 'trae', 'previous', category='trae_4011_u002')
+
+    async def dispatch(*args):
+        provider = args[-1]['provider']
+        route.calls.append(provider)
+        if provider == 'trae':
+            return JSONResponse({'error': {'code': 4011, 'message': 'access_rejected [U002]'}}, status_code=403)
+        return JSONResponse({'choices': []})
+
+    monkeypatch.setattr(proxy, '_dispatch_routed_attempt', dispatch)
+    assert asyncio.run(route.send()).status_code == 200
+    assert route.calls == ['trae', 'trae', 'loomy']

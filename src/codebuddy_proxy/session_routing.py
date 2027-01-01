@@ -1,6 +1,7 @@
 """Durable session bindings and account/model availability."""
 import hashlib
 import logging
+import math
 import sqlite3
 import time
 from pathlib import Path
@@ -15,8 +16,20 @@ ACTIVE_BINDING_SECONDS = 5 * 60
 
 class SessionRoutingError(ValueError):
     def __init__(self, message, *, retry_at=None):
+        self.headers = {}
+        if retry_at is not None:
+            seconds = max(1, math.ceil(retry_at - time.time()))
+            self.headers['Retry-After'] = str(seconds)
+            message += f'（{seconds} 秒后可重试）'
         super().__init__(message)
         self.retry_at = retry_at
+
+
+def cooldown_summary(reasons):
+    labels = {'quota_window': '额度窗口限制', 'quota': '额度不足', 'restricted': '账号受限',
+              'access_rejected': 'Trae 拒绝访问 (4011 U002)', 'auth': '认证失败',
+              'temporary': '临时限流', 'errors': '连续错误'}
+    return '、'.join(sorted({labels.get(reason, '冷却中') for reason in reasons}))
 
 
 def session_key(body, headers):
@@ -79,6 +92,7 @@ class SessionRouting:
                 'SELECT provider,account,blocked_until,reason FROM availability WHERE model=? AND blocked_until>?', (model, now))}
             blocked = set(blocked_details)
             excluded = {tuple(r) for r in db.execute('SELECT provider,account FROM assignment_exclusions WHERE model=?', (model,))}
+            allowed = eligible - excluded
             excluded.update(attempted or ())
             candidates = eligible - blocked - excluded
             can_rotate = row in candidates and len(candidates) > 1
@@ -108,16 +122,16 @@ class SessionRouting:
                                blocked_count=len(eligible & blocked), excluded_count=len(eligible & excluded),
                                catalog_incomplete=bool(failed_accounts),
                                previous_provider=row[0] if row else None, previous_account_id=row[1] if row else None)
-                if eligible - excluded:
-                    retry_at = min((blocked_details[pair][0] for pair in eligible - excluded
-                                    if blocked_details[pair][1] == 'temporary'), default=None)
-                    raise SessionRoutingError('该模型没有可用的候选账号：允许使用的账号均在冷却中，请稍后重试',
+                if allowed and allowed <= blocked:
+                    retry_at = min(blocked_details[pair][0] for pair in allowed)
+                    reasons = cooldown_summary(blocked_details[pair][1] for pair in allowed)
+                    raise SessionRoutingError(f'该模型没有可用的候选账号：允许使用的账号均在冷却中，可用 0/{len(allowed)}，{reasons}',
                                               retry_at=retry_at)
                 raise SessionRoutingError('该模型没有可用的候选账号')
             loads = {(p, a): count for p, a, count in db.execute('SELECT provider,account,COUNT(*) FROM bindings WHERE model=? AND updated>=? GROUP BY provider,account', (model, now - ACTIVE_BINDING_SECONDS))}
-            db.execute('DELETE FROM switch_events WHERE changed<?', (now - SWITCH_WINDOW_SECONDS,))
+            db.execute('DELETE FROM switch_events WHERE changed<=?', (now - SWITCH_WINDOW_SECONDS,))
             if row:
-                switches = db.execute('SELECT COUNT(*) FROM switch_events WHERE session=? AND model=?', (session, model)).fetchone()[0]
+                switches, oldest = db.execute('SELECT COUNT(*),MIN(changed) FROM switch_events WHERE session=? AND model=?', (session, model)).fetchone()
                 if switches >= MAX_SESSION_SWITCHES:
                     db.commit()
                     if rotate:
@@ -125,7 +139,13 @@ class SessionRouting:
                         return {'provider': row[0], 'account_id': row[1]}
                     self.log_event('session_assignment_failed', session_hash=session, model=model,
                                    reason='switch_budget', switches=switches, window_seconds=SWITCH_WINDOW_SECONDS)
-                    raise SessionRoutingError('会话账号切换过于频繁，请稍后重试')
+                    retry_at = oldest + SWITCH_WINDOW_SECONDS
+                    detail = ''
+                    if row in blocked and row in allowed:
+                        retry_at = min(retry_at, blocked_details[row][0])
+                        detail = '，当前账号' + cooldown_summary([blocked_details[row][1]])
+                    raise SessionRoutingError('会话账号切换过于频繁，请稍后重试' + detail,
+                                              retry_at=retry_at)
             ranks = {(item['provider'], item['account_id']): i for i, item in enumerate(switch_order or ())}
             live_loads = live_loads or {}
             def pressure(pair):
@@ -179,6 +199,9 @@ class SessionRouting:
                 failures, until, reason, window_start = 0, 0, None, 0
             elif outcome in ('quota', 'quota_window'):
                 failures, until, reason = 0, now + (cooldown if cooldown is not None else 3600), outcome
+            elif outcome == 'access_rejected' and switch_errors:
+                from codebuddy_proxy.routing_limits import TRAE_ACCESS_COOLDOWN
+                failures, until, reason = 0, now + (cooldown or TRAE_ACCESS_COOLDOWN), outcome
             elif outcome in ('auth', 'restricted') and switch_errors:
                 failures, until, reason = 0, now + (cooldown if cooldown is not None else (86400 if outcome == 'restricted' else 300)), outcome
             elif outcome == 'temporary' and switch_errors:

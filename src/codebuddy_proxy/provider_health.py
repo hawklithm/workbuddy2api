@@ -11,7 +11,7 @@ class ProviderHealth:
         self.failures = {}
         self.blocked = {}
 
-    def record(self, root, model, provider, account, category='upstream_5xx'):
+    def record(self, root, model, provider, account, category='upstream_5xx', *, cooldown=None):
         key = (str(root), model, provider)
         sample_key = (*key, category)
         now = self.clock()
@@ -19,7 +19,7 @@ class ProviderHealth:
             for old_key, old_samples in list(self.failures.items()):
                 if not any(now - stamp <= self.window for stamp in old_samples.values()):
                     self.failures.pop(old_key, None)
-            for old_key, until in list(self.blocked.items()):
+            for old_key, (until, _) in list(self.blocked.items()):
                 if until <= now:
                     self.blocked.pop(old_key, None)
             samples = self.failures.setdefault(sample_key, {})
@@ -27,19 +27,25 @@ class ProviderHealth:
             samples[account] = now
             self.failures[sample_key] = samples
             if len(samples) >= self.threshold:
-                self.blocked[key] = now + self.cooldown
+                delay = cooldown if cooldown is not None else self.cooldown
+                if now + delay >= self.blocked.get(key, (0, None))[0]:
+                    self.blocked[key] = (now + delay, category)
                 self.failures.pop(sample_key, None)
-                return self.cooldown
+                return self.blocked[key][0] - now
         return 0
 
     def remaining(self, root, model, provider):
+        return self.status(root, model, provider)[0]
+
+    def status(self, root, model, provider):
         key = (str(root), model, provider)
         with self.lock:
-            remaining = self.blocked.get(key, 0) - self.clock()
+            until, category = self.blocked.get(key, (0, None))
+            remaining = until - self.clock()
             if remaining <= 0:
                 self.blocked.pop(key, None)
-                return 0
-            return remaining
+                return 0, None
+            return remaining, category
 
 
 provider_health = ProviderHealth()
