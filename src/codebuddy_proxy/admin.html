@@ -106,6 +106,7 @@
     #mapping-list .routing-row, #zero-balance-list .routing-row { grid-template-columns: minmax(0, 1fr) auto; }
     .routing-toolbar { flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end; max-width: 100%; min-width: 0; }
     .routing-toolbar .button { white-space: normal; }
+    #loomy-reward-dialog .modal-card { max-height: 92vh; overflow: auto; }
     .loomy-dialog { max-width: 440px; padding: 28px; }
     .loomy-dialog-badge { display: inline-flex; margin-bottom: 14px; padding: 5px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 750; letter-spacing: .04em; }
     .loomy-form { display: grid; gap: 18px; margin-top: 24px; }
@@ -630,8 +631,12 @@
     <div id="loomy-reward-dialog" class="modal-backdrop" hidden>
       <div class="modal-card loomy-dialog" role="dialog" aria-modal="true" aria-labelledby="loomy-reward-title">
         <div class="modal-heading"><h2 id="loomy-reward-title">Loomy 安全验证</h2><button id="loomy-reward-close" class="modal-close" type="button" aria-label="关闭">×</button></div>
-        <p id="loomy-reward-status" class="loomy-status" role="status">请完成安全验证</p>
-        <iframe id="loomy-reward-frame" title="Loomy 安全验证" sandbox="allow-scripts allow-forms" style="width:100%;height:360px;border:0"></iframe>
+        <div style="display:flex;align-items:center;gap:8px">
+          <span id="loomy-reward-spinner" class="spinner" aria-hidden="true"></span>
+          <p id="loomy-reward-status" class="loomy-status" role="status">请完成安全验证</p>
+        </div>
+        <button type="button" class="button small" id="loomy-reward-retry" hidden>重新加载验证</button>
+        <iframe id="loomy-reward-frame" title="Loomy 安全验证" sandbox="allow-scripts allow-forms" style="width:100%;height:420px;border:0"></iframe>
       </div>
     </div>
   </main>
@@ -3878,40 +3883,157 @@
       const loomyCheckins = new Map();
       const loomyEvidence = new Map();
       let loomySandboxAvailable = null;
-      function closeLoomyReward(cancel = true) {
-        const current = loomyReward; loomyReward = null;
-        loomyRewardDialog.hidden = true; loomyRewardFrame.srcdoc = '';
-        if (cancel && current) void request(current.base, {method:'DELETE', write:true}).catch(() => {});
+      const rewardRetry = document.getElementById('loomy-reward-retry');
+      const rewardSpinner = document.getElementById('loomy-reward-spinner');
+
+      function rewardCard(account, status, message) {
+        loomyCheckins.set(account.id, {busy:false, status, message});
+        renderLoomy();
+      }
+      function closeLoomyReward() {
+        const current = loomyReward;
+        if (!current || current.submitting) return;
+        // Dismiss only this view. The server keeps the account-bound reservation until expiry.
+        loomyReward = null;
+        clearTimeout(current.timer);
+        clearTimeout(current.expiry);
+        current.controller.abort();
+        loomyRewardFrame.srcdoc = '';
+        loomyRewardDialog.hidden = true;
+        loomyRewardClose.disabled = false;
+      }
+      function rewardFailure(current, message, stage) {
+        if (loomyReward !== current || current.submitting || current.failed) return;
+        current.failed = true;
+        clearTimeout(current.timer);
+        current.controller.abort();
+        console.warn('loomy_reward_verification', stage);
+        loomyRewardFrame.srcdoc = '';
+        loomyRewardFrame.hidden = rewardSpinner.hidden = true;
+        rewardRetry.hidden = false;
+        loomyRewardStatus.textContent = message;
+        rewardCard(current.account, 'verification_required', message);
+      }
+      function endReward(current, status, message) {
+        if (loomyReward !== current) return;
+        current.submitting = false;
+        closeLoomyReward();
+        rewardCard(current.account, status, message);
+      }
+
+      // Serialized into an opaque-origin iframe. Never pass account/session data into the SDK.
+      function rewardWidget(config) {
+        const send = (type, materials) => parent.postMessage({type, nonce:config.nonce, materials}, config.origin);
+        const fail = () => send('error');
+        window.addEventListener('error', fail);
+        window.addEventListener('unhandledrejection', fail);
+        document.addEventListener('securitypolicyviolation', () => send('blocked'));
+        const script = document.createElement('script');
+        script.src = 'https://static.geetest.com/v4/gt4.js';
+        script.referrerPolicy = 'no-referrer';
+        script.onerror = fail;
+        script.onload = () => {
+          window.initGeetest4({
+            captchaId:config.captchaId, product:'bind', language:'zho', https:true,
+            apiServers:['gcaptcha4.geetest.com'], onError:fail
+          }, widget => {
+            widget.onError(fail);
+            widget.onClose(() => send('cancel'));
+            widget.onSuccess(() => {
+              const v = widget.getValidate();
+              if (!v) return fail();
+              send('success', {lot_number:v.lot_number, captcha_output:v.captcha_output,
+                               pass_token:v.pass_token, gen_time:String(v.gen_time ?? '')});
+            });
+            widget.onReady(() => {
+              widget.showCaptcha();
+              send('ready');
+            });
+          });
+        };
+        document.head.append(script);
       }
       async function openLoomyReward(account) {
-        if (loomyReward?.account.id === account.id) return;
+        if (loomyReward?.submitting) return;
         closeLoomyReward();
         const base = '/loomy/accounts/' + encodeURIComponent(account.id) + '/reward-verification';
+        const current = loomyReward = {base, account, controller:new AbortController()};
+        loomyRewardDialog.hidden = rewardSpinner.hidden = false;
+        rewardRetry.hidden = loomyRewardFrame.hidden = true;
+        loomyRewardStatus.textContent = '正在加载安全验证…';
+        current.timer = setTimeout(() => rewardFailure(current, '验证加载超时，请检查网络后重新加载', 'timeout'), 15000);
         try {
-          const challenge = await request(base);
-          if (challenge.status !== 'pending' || !/^[A-Za-z0-9_-]{1,128}$/.test(challenge.captcha_id)) throw new Error('验证已过期，请重新签到');
-          const nonce = Array.from(window.crypto.getRandomValues(new Uint8Array(24)), b => b.toString(16).padStart(2,'0')).join('');
-          loomyReward = {base, account, nonce}; loomyRewardStatus.textContent = '请完成安全验证'; loomyRewardDialog.hidden = false;
-          const config = JSON.stringify({captchaId:challenge.captcha_id, nonce, origin:window.location.origin}).replace(/</g, '\\u003c');
-          const script = `const c=${config};const send=(type,materials)=>parent.postMessage({type,nonce:c.nonce,materials},c.origin);const s=document.createElement('script');s.src='https://static.geetest.com/v4/gt4.js';s.referrerPolicy='no-referrer';s.onerror=()=>send('error');s.onload=()=>{try{window.initGeetest4({captchaId:c.captchaId,product:'bind',language:'zho',https:true,apiServers:['gcaptcha4.geetest.com']},g=>{g.onReady(()=>g.showCaptcha());g.onSuccess(()=>{const v=g.getValidate();send('success',{lot_number:v?.lot_number,captcha_output:v?.captcha_output,pass_token:v?.pass_token,gen_time:String(v?.gen_time??'')})});g.onError(()=>send('error'));g.onClose(()=>send('cancel'));g.appendTo('#captcha')})}catch(e){send('error')}};document.head.append(s);`;
-          loomyRewardFrame.srcdoc = '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\' https://static.geetest.com https://gcaptcha4.geetest.com; connect-src https://static.geetest.com https://gcaptcha4.geetest.com; img-src data: blob: https://static.geetest.com https://gcaptcha4.geetest.com; style-src \'unsafe-inline\' https://static.geetest.com https://gcaptcha4.geetest.com; font-src https://static.geetest.com https://gcaptcha4.geetest.com; frame-src https://static.geetest.com https://gcaptcha4.geetest.com"><div id="captcha"></div><scr'+'ipt>'+script+'</scr'+'ipt>';
-        } catch (error) { showErrorNotice(error); }
+          const challenge = await request(base, {signal:current.controller.signal});
+          if (loomyReward !== current || current.failed) return;
+          const remaining = challenge?.expires_at - Date.now();
+          if (challenge?.status !== 'pending' || !Number.isFinite(remaining) || remaining <= 0) {
+            endReward(current, 'unknown', '验证已失效，请查询每日积分状态后重新签到');
+            return;
+          }
+          if (typeof challenge.captcha_id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(challenge.captcha_id)) throw new Error('验证配置无效');
+          current.expiry = setTimeout(() => {
+            if (!current.submitting) endReward(current, 'unknown', '验证已过期，请重新签到');
+          }, remaining);
+          current.nonce = Array.from(window.crypto.getRandomValues(new Uint8Array(24)), b => b.toString(16).padStart(2,'0')).join('');
+          const config = JSON.stringify({captchaId:challenge.captcha_id, nonce:current.nonce, origin:window.location.origin}).replace(/</g, '\\u003c');
+          const hosts = 'https://static.geetest.com https://gcaptcha4.geetest.com https://static.geevisit.com https://gcaptcha4.geevisit.com';
+          const policy = "default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'unsafe-inline' " + hosts +
+            '; connect-src ' + hosts + '; img-src data: blob: ' + hosts + "; style-src 'unsafe-inline' " + hosts +
+            '; font-src ' + hosts + '; frame-src ' + hosts;
+          loomyRewardFrame.hidden = false;
+          loomyRewardFrame.srcdoc = '<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">' +
+            '<meta http-equiv="Content-Security-Policy" content="' + policy + '"><body><scr' +
+            'ipt>(' + rewardWidget.toString() + ')(' + config + ')</scr' + 'ipt></body>';
+        } catch (error) { rewardFailure(current, error.message, 'load_error'); }
       }
-      loomyRewardClose.addEventListener('click', () => closeLoomyReward());
+      loomyRewardClose.addEventListener('click', closeLoomyReward);
+      rewardRetry.addEventListener('click', () => { if (loomyReward) void openLoomyReward(loomyReward.account); });
       window.addEventListener('message', async event => {
         const current = loomyReward;
-        if (!current || event.source !== loomyRewardFrame.contentWindow || event.origin !== 'null' || event.data?.nonce !== current.nonce) return;
-        if (event.data.type !== 'success') { loomyRewardStatus.textContent = '安全验证未完成，请关闭后重试'; return; }
-        if (current.submitting) return;
+        if (!current?.nonce || current.failed || current.submitting || event.source !== loomyRewardFrame.contentWindow ||
+            event.origin !== 'null' || event.data?.nonce !== current.nonce) return;
+        const type = event.data.type;
+        clearTimeout(current.timer);
+        rewardSpinner.hidden = true;
+        if (type === 'ready') {
+          loomyRewardStatus.textContent = '请完成安全验证。若未显示，请重新加载。';
+          rewardRetry.hidden = false;
+          return;
+        }
+        if (type !== 'success') {
+          rewardFailure(current, type === 'cancel' ? '已关闭验证，可重新加载' : '验证组件加载失败，请检查网络后重新加载',
+                        ['cancel','blocked'].includes(type) ? type : 'sdk_error');
+          return;
+        }
         current.submitting = true;
+        loomyRewardClose.disabled = true;
+        rewardRetry.hidden = loomyRewardFrame.hidden = true;
+        rewardSpinner.hidden = false;
         loomyRewardStatus.textContent = '正在确认签到…';
+        clearTimeout(current.expiry);
+        current.timer = setTimeout(() => {
+          endReward(current, 'unknown', '签到确认超时，请先查询每日积分状态，避免重复签到');
+        }, 90000);
         try {
-          const result = await request(current.base, {method:'POST', write:true, body:event.data.materials});
+          const result = await request(current.base, {method:'POST', write:true, body:event.data.materials,
+                                                      signal:current.controller.signal});
           if (loomyReward !== current) return;
-          const checkin = loomyCheckins.get(current.account.id) || {busy:false};
-          checkin.status = result.status; checkin.message = result.message || '签到完成'; loomyCheckins.set(current.account.id, checkin);
-          creditViews.delete(`loomy:${current.account.id}`); closeLoomyReward(false); renderLoomy();
-        } catch (error) { if (loomyReward === current) { current.submitting = false; loomyRewardStatus.textContent = error.message; } }
+          creditViews.delete('loomy:' + current.account.id);
+          endReward(current, result.status, result.message || '签到完成');
+        } catch (error) {
+          // Recheck the reservation, never replay a submission with an uncertain outcome.
+          if (loomyReward !== current) return;
+          const pending = await request(current.base, {signal:current.controller.signal}).catch(() => null);
+          if (loomyReward !== current) return;
+          current.submitting = loomyRewardClose.disabled = false;
+          if (pending?.status === 'pending' && pending.expires_at > Date.now()) {
+            current.expiry = setTimeout(() => endReward(current, 'unknown', '验证已过期，请重新签到'),
+                                        pending.expires_at - Date.now());
+            rewardFailure(current, error.message, 'verify_error');
+          } else {
+            endReward(current, 'unknown', error.message + '，请查询每日积分状态');
+          }
+        }
       });
       function loomyMessage(message, error = false) {
         loomyStatus.textContent = message;
@@ -4020,7 +4142,7 @@
                 checkin.status = result?.status;
                 checkin.message = result?.message || '查询完成，状态未知';
                 if (claim) creditViews.delete(`loomy:${account.id}`);
-                if (result?.status === 'verification_required') await openLoomyReward(account);
+                if (claim && result?.status === 'verification_required') await openLoomyReward(account);
               } catch (error) { checkin.message = error.message || '积分查询失败，请稍后重试'; }
               finally { checkin.busy = false; renderLoomy(); }
             };

@@ -651,6 +651,7 @@ def test_reward_verification_holds_reservation_and_claims_once(tmp_path, monkeyp
     monkeypatch.setattr(store.device_evidence, 'for_grant', no_evidence)
     async def run():
         assert (await store.checkin('a'))['status'] == 'verification_required'
+        assert (await store.checkin_status('a'))['status'] == 'verification_required'
         pending = await store.reward_challenge('a')
         assert pending['status'] == 'pending' and pending['captcha_id'] == 'captcha-123'
         assert 'verification-123' not in str(pending)
@@ -677,3 +678,36 @@ def test_expired_reward_reservation_can_only_be_recovered_manually(tmp_path):
         db.execute('UPDATE attempts SET created_at=?', (time.time()-1,))
     assert store._reserve_checkin('a', '2026-12-08', auto=True) is None
     assert store._reserve_checkin('a', '2026-12-08', auto=False)
+
+
+def test_reward_snapshot_hides_missing_expired_and_cancelled_challenges(tmp_path):
+    import hashlib
+    import time
+    from buddy_agent_auth.providers.codebuddy.account_store import _atomic_json
+    store = LoomyAccounts(tmp_path)
+    _atomic_json(store.path, [{'id':'a','uid':'u','phone':'13800138000','session':'example'}])
+    events = []
+    store.logger = lambda name, **fields: events.append((name, fields))
+
+    async def status():
+        return (await store.snapshot())['accounts'][0]['checkin']['status']
+
+    async def run():
+        await store._record_checkin('a', {'status':'verification_required'})
+        assert await status() == 'unknown'
+        challenge = {'identity':hashlib.sha256(b'example').digest(), 'expires':time.time()+90,
+                     'cycle':'day', 'nonce':None, 'captcha_id':'private-value'}
+        store.reward_challenges['a'] = challenge
+        assert await status() == 'verification_required'
+        assert (await store.reward_challenge('a'))['status'] == 'pending'
+        challenge['expires'] = time.time()-1
+        assert await status() == 'unknown'
+        assert (await store.reward_challenge('a'))['status'] == 'expired'
+        store.reward_challenges['a'] = dict(challenge, expires=time.time()+90)
+        await store.cancel_reward('a')
+        assert await status() == 'unknown'
+        assert (await store.reward_challenge('a'))['status'] == 'empty'
+        assert [data['stage'] for name, data in events if name == 'loomy_reward_verification'] == [
+            'opened', 'expired', 'cancelled', 'empty']
+        assert 'private-value' not in str(events) and 'example' not in str(events)
+    asyncio.run(run())

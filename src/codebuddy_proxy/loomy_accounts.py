@@ -186,11 +186,34 @@ class LoomyAccounts:
             except (OSError, ValueError, TypeError):
                 raise AccountManagerError('Loomy 账号数据损坏，未进行凭据迁移', status_code=503) from None
 
+    def _visible_checkin(self, account, state):
+        saved = state['accounts'].get(account['id'])
+        if not isinstance(saved, dict) or saved.get('status') != 'verification_required':
+            return saved
+        pending = self.reward_challenges.get(account['id'])
+        if not pending or not self._reward_valid(account, pending):
+            return {'status': 'unknown', 'message': '验证已失效，请查询每日积分状态后重新签到'}
+        return saved
+
+    @staticmethod
+    def _reward_valid(account, challenge):
+        identity = hashlib.sha256((account.get('website_cookie') or account['session']).encode()).digest()
+        return challenge['expires'] > time.time() and challenge['identity'] == identity
+
+    def _reward_event(self, account_id, stage):
+        # 1. 仅记录可关联的摘要，日志故障不能中断验证。
+        if self.logger:
+            try:
+                ref = hashlib.sha256(str(account_id).encode()).hexdigest()[:12]
+                self.logger('loomy_reward_verification', account_ref=ref, stage=stage)
+            except Exception:
+                pass
+
     async def snapshot(self):
         async with self.lock:
             state = self._runtime()
             return {'sandbox_available': sandbox_browser.available(),
-                    'accounts': [{'id': a['id'], 'uid': a['uid'], 'phone': a['phone'][:3] + '****' + a['phone'][-4:], 'checkin': state['accounts'].get(a['id']),
+                    'accounts': [{'id': a['id'], 'uid': a['uid'], 'phone': a['phone'][:3] + '****' + a['phone'][-4:], 'checkin': self._visible_checkin(a, state),
                                   'website_session_present': bool(a.get('website_cookie')),
                                   'model_session_expires_at': a.get('expires_at'),
                                   'device_evidence': 'ready' if self.device_evidence.headers(a) else 'empty'} for a in self._load()],
@@ -543,6 +566,10 @@ class LoomyAccounts:
             status, day = state['status'], state['businessDate']
             if status not in ('available', 'claimed', 'inactive') or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', day):
                 raise ValueError()
+            challenge = self.reward_challenges.get(account_id)
+            if status == 'available' and challenge and challenge['cycle'] == day and self._reward_valid(account, challenge):
+                return await self._record_checkin(account_id, {'status': 'verification_required', 'cycle_date': day,
+                                                               'message': '签到需要完成人机验证'})
             return await self._record_checkin(account_id, {'status': status, 'cycle_date': day, 'message': {'available': '今日可签到', 'claimed': '今日已签到', 'inactive': '当前不可签到'}[status]})
         except protocol.LoomyError as exc:
             raise AccountManagerError(str(exc), status_code=exc.status_code) from None
@@ -633,16 +660,18 @@ class LoomyAccounts:
         return {'verification_id': verification, 'captcha_id': captcha, 'expires': deadline}
 
     async def reward_challenge(self, account_id):
-        account = await self.get(account_id)
         async with self.checkin_lock:
+            account = await self.get(account_id)
             challenge = self.reward_challenges.get(account_id)
-            identity = hashlib.sha256((account.get('website_cookie') or account['session']).encode()).digest()
             if not challenge:
+                self._reward_event(account_id, 'empty')
                 return {'status': 'empty'}
-            if challenge['expires'] <= time.time() or challenge['identity'] != identity:
+            if not self._reward_valid(account, challenge):
                 self.reward_challenges.pop(account_id, None)
                 await asyncio.to_thread(self._finish_checkin_attempt, account_id, challenge['cycle'], challenge['nonce'], 'rejected')
+                self._reward_event(account_id, 'expired')
                 return {'status': 'expired'}
+            self._reward_event(account_id, 'opened')
             return {'status': 'pending', 'captcha_id': challenge['captcha_id'], 'expires_at': int(challenge['expires'] * 1000)}
 
     async def verify_reward(self, account_id, materials):
@@ -652,12 +681,13 @@ class LoomyAccounts:
         async with self.checkin_lock:
             account = await self.get(account_id)
             challenge = self.reward_challenges.get(account_id)
-            identity = hashlib.sha256((account.get('website_cookie') or account['session']).encode()).digest()
-            if not challenge or challenge['expires'] <= time.time() or challenge['identity'] != identity:
+            if not challenge or not self._reward_valid(account, challenge):
+                self._reward_event(account_id, 'expired')
                 raise AccountManagerError('安全验证已过期，请重新签到', status_code=409)
             if challenge['attempts'] >= 3:
                 raise AccountManagerError('安全验证次数已用尽，请重新签到', status_code=409)
             challenge['attempts'] += 1
+            self._reward_event(account_id, 'submitted')
             cookie = account.get('website_cookie')
             stage = 'verify'
             try:
@@ -695,6 +725,7 @@ class LoomyAccounts:
     async def cancel_reward(self, account_id):
         async with self.checkin_lock:
             challenge = self.reward_challenges.pop(account_id, None)
+            self._reward_event(account_id, 'cancelled')
             if challenge:
                 await asyncio.to_thread(self._finish_checkin_attempt, account_id, challenge['cycle'], challenge['nonce'], 'rejected')
         return {'ok': True}
