@@ -151,7 +151,7 @@ function makePageElements() {
     'retry-button', 'manual-auth-link', 'auto-switch-toggle', 'settings-status',
     'auto-checkin-toggle', 'checkin-settings-status', 'travel-auto', 'travel-message', 'sync-status', 'language-select',
     'trae-list', 'trae-message', 'trae-login-status', 'trae-login-link', 'trae-cancel',
-    'trae-auto', 'trae-add', 'qoder-add', 'qoder-global-add', 'qoder-list', 'qoder-login-status', 'qoder-login-link', 'qoder-cancel', 'loomy-list', 'loomy-login', 'loomy-close', 'loomy-status', 'loomy-verification', 'loomy-phone', 'loomy-code', 'loomy-add', 'loomy-send', 'loomy-submit', 'loomy-reward-dialog', 'loomy-reward-close', 'loomy-reward-status', 'loomy-reward-frame', 'dumate-add', 'dumate-list', 'dumate-login', 'dumate-profile', 'dumate-status', 'dumate-submit', 'dumate-close', 'dumate-web-start', 'dumate-web-cancel', 'codearts-add', 'codearts-list', 'codearts-login', 'codearts-profile', 'codearts-status', 'codearts-submit', 'codearts-close', 'codearts-oauth-start', 'codearts-oauth-link', 'codearts-oauth-cancel', 'add-account-button', 'add-account-dialog', 'add-dialog-close', 'add-workbuddy-global',
+    'trae-auto', 'trae-add', 'trae-global-add', 'qoder-add', 'qoder-global-add', 'qoder-list', 'qoder-login-status', 'qoder-login-link', 'qoder-cancel', 'loomy-list', 'loomy-login', 'loomy-close', 'loomy-status', 'loomy-verification', 'loomy-phone', 'loomy-code', 'loomy-add', 'loomy-send', 'loomy-submit', 'loomy-reward-dialog', 'loomy-reward-close', 'loomy-reward-status', 'loomy-reward-frame', 'loomy-reward-retry', 'loomy-reward-spinner', 'dumate-add', 'dumate-list', 'dumate-login', 'dumate-profile', 'dumate-status', 'dumate-submit', 'dumate-close', 'dumate-web-start', 'dumate-web-cancel', 'codearts-add', 'codearts-list', 'codearts-login', 'codearts-profile', 'codearts-status', 'codearts-submit', 'codearts-close', 'codearts-oauth-start', 'codearts-oauth-link', 'codearts-oauth-cancel', 'add-account-button', 'add-account-dialog', 'add-dialog-close', 'add-workbuddy-global',
     'accounts-tab', 'routing-tab', 'accounts-panel', 'routing-panel', 'routing-refresh', 'routing-status', 'routing-list', 'routing-default-account', 'routing-default-trae',
     'switch-order-popover', 'switch-order-title', 'switch-order-close', 'switch-order-list', 'switch-order-status', 'switch-order-save', 'switch-order-reset',
     'mapping-open', 'mapping-dialog', 'mapping-close', 'mapping-scope', 'mapping-upstream', 'mapping-name', 'mapping-save', 'mapping-status', 'mapping-list',
@@ -541,7 +541,7 @@ async function verifyModelRoutingTab() {
 }
 
 async function verifyUnifiedAddDialog() {
-  for (const [choice, expected] of [['associate-button', 'domestic'], ['add-workbuddy-global', 'global'], ['trae-add', 'trae']]) {
+  for (const [choice, expected] of [['associate-button', 'domestic'], ['add-workbuddy-global', 'global'], ['trae-add', 'trae'], ['trae-global-add', 'trae-global']]) {
     const elements = makePageElements();
     const document = makeDocument(elements);
     const { window, popup } = makeWindow(makeTimers());
@@ -557,6 +557,11 @@ async function verifyUnifiedAddDialog() {
       return jsonResponse({});
     }
     fetch.trae = async (url, options) => {
+      if (url.endsWith('/logins?region=global') && options.method === 'POST') {
+        writes.push({provider:'trae-global'});
+        return jsonResponse({id:'g'});
+      }
+      if (url.endsWith('/logins/g?region=global')) return jsonResponse({status:'cancelled'});
       if (url.endsWith('/logins') && options.method === 'POST') {
         writes.push({provider:'trae'});
         return jsonResponse({id:'trae-job', status:'cancelled'});
@@ -573,7 +578,7 @@ async function verifyUnifiedAddDialog() {
     await flush(); await flush();
     assert.equal(elements['add-account-dialog'].hidden, true);
     assert.equal(opened.length, 1);
-    assert.equal(expected === 'trae' ? writes[0].provider : writes[0].backend, expected);
+    assert.equal(expected.startsWith('trae') ? writes[0].provider : writes[0].backend, expected);
   }
 }
 

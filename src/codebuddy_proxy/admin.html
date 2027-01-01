@@ -573,6 +573,7 @@
         <div class="provider-options">
           <button id="associate-button" class="provider-option" type="button"><span>WorkBuddy 国内</span><small data-i18n="unified.cnDescription">国内版账号</small></button>
           <button id="add-workbuddy-global" class="provider-option" type="button"><span data-i18n="unified.global">WorkBuddy Global</span><small data-i18n="unified.globalDescription">国际版账号</small></button>
+          <button id="trae-global-add" class="provider-option" type="button"><span>Trae Global</span><small>Trae 国际版账号</small></button>
           <button id="trae-add" class="provider-option" type="button"><span data-i18n="unified.trae">Trae CN</span><small data-i18n="unified.traeDescription">Trae 中国版账号</small></button>
           <button id="qoder-add" class="provider-option" type="button"><span>Qoder CN</span></button>
           <button id="qoder-global-add" class="provider-option" type="button"><span>Qoder Global</span></button>
@@ -2578,7 +2579,7 @@
           els.accountList.append(failed);
           return;
         }
-        if (state.accounts.length === 0 && traeAccounts && traeAccounts.length) return;
+        if (state.accounts.length === 0 && (traeAccounts?.length || globalTrae.accounts?.length)) return;
         if (state.accounts.length === 0) {
           const empty = document.createElement("div");
           empty.className = "empty";
@@ -3189,6 +3190,8 @@
       const traeCancel = document.getElementById("trae-cancel");
       const traeAuto = document.getElementById("trae-auto");
       let traeJob = null;
+      let globalTrae = {accounts: []};
+      const internationalQuery = "?region=global";
       let traePopup = null;
       let traeAccounts = null;
       let traeActiveAccountId = null;
@@ -3199,6 +3202,39 @@
       function renderTrae() {
           if (!traeAccounts) return;
           traeList.replaceChildren();
+          // 1. 国际版只提供已实现的操作，不复用国内签到或余额接口。
+          for (const account of globalTrae.accounts || []) {
+            const card = document.createElement("div");
+            card.className = "account-card";
+            const info = document.createElement("div");
+            info.append(makeText("strong", "account-name", account.nickname || t("trae.defaultName")),
+                        makeText("span", "pill global", "Trae Global"));
+            const models = makeText("div", "account-meta", "trae-global/<模型 ID>");
+            info.append(models);
+            const actions = document.createElement("div");
+            actions.className = "checkin-actions";
+            const base = "/trae/accounts/" + encodeURIComponent(account.id);
+            async function update(path, method) {
+              try {
+                await request(path + internationalQuery, {method, write:true});
+                await refreshTrae();
+              } catch (error) { models.textContent = error.message; }
+            }
+            if (account.id === globalTrae.active_account_id) info.append(makeText("span", "pill", "当前账号"));
+            else actions.append(makeButton("设为当前", "button small", () => update(base + "/activate", "POST")));
+            actions.append(makeButton("模型列表", "button small", async () => {
+              try {
+                const result = await request("/trae-global/v1/models", {root:true, headers:{"X-Trae-Account-Id":account.id}});
+                models.textContent = result.data.map(m => "trae-global/" + m.id).join(" · ") || "暂无客户端缓存，可指定模型 ID";
+              } catch (error) { models.textContent = error.message; }
+            }));
+            actions.append(makeButton(t("button.relogin"), "button small", () => startTraeLogin(account.id, internationalQuery)));
+            actions.append(makeButton(t("button.delete"), "button small", () => {
+              if (window.confirm(t("trae.deleteConfirm"))) return update(base, "DELETE");
+            }));
+            card.append(info, actions);
+            traeList.append(card);
+          }
           for (const account of traeAccounts) {
             const card = document.createElement("div"); card.className = "account-card"; card.dataset.accountId = String(account.id);
             const info = document.createElement("div");
@@ -3225,35 +3261,45 @@
       }
       async function refreshTrae() {
         try {
-          const data = await request("/trae/accounts");
-          traeAuto.checked = data.auto_checkin_enabled === true;
-          traeAccounts = data.accounts;
-          traeActiveAccountId = data.active_account_id || null;
+          // 1. 两个区域独立加载，单区损坏时另一区仍可管理。
+          const [cn, intl] = await Promise.allSettled([
+            request("/trae/accounts"), request("/trae/accounts" + internationalQuery)
+          ]);
+          if (cn.status === "fulfilled") {
+            traeAuto.checked = cn.value.auto_checkin_enabled === true;
+            traeAccounts = cn.value.accounts;
+            traeActiveAccountId = cn.value.active_account_id || null;
+          } else { traeAccounts = []; }
+          globalTrae = intl.status === "fulfilled" ? intl.value : {accounts: []};
+          const failure = [cn, intl].find(item => item.status === "rejected");
+          if (failure) { traeMessageKey = null; traeMessage.textContent = failure.reason.message; }
           renderTrae();
           renderAccounts();
         } catch (error) { traeMessageKey = null; traeMessage.textContent = error.message; }
       }
-      async function startTraeLogin(accountId = null) {
+      async function startTraeLogin(accountId = null, query = "") {
+        // 1. 创建、轮询和取消始终绑定同一区域，避免连点创建两个任务。
         if (traeJob) return;
+        traeJob = {query};
         traePopup = window.open("about:blank", "trae-account-login", "popup=yes,width=560,height=760,resizable=yes,scrollbars=yes");
         if (traePopup) {
           try {
             traePopup.opener = null;
-            traePopup.document.title = "Trae CN";
+            traePopup.document.title = query ? "Trae Global" : "Trae CN";
             traePopup.document.body.textContent = t("trae.popupPreparing");
           } catch (_) { /* The management page retains the status. */ }
         }
         setTraeStatus("trae.preparing"); traeLink.hidden = true;
         try {
-          const job = await request("/trae/logins", {method:"POST", write:true, body:accountId ? {account_id:accountId} : {}});
-          traeJob = job.id; traeCancel.hidden = false;
+          const job = await request("/trae/logins" + query, {method:"POST", write:true, body:accountId ? {account_id:accountId} : {}});
+          traeJob = {id:job.id, query}; traeCancel.hidden = false;
           async function poll() {
-            if (traeJob !== job.id) return;
+            if (traeJob?.id !== job.id) return;
             try {
-              const current = await request(`/trae/logins/${encodeURIComponent(job.id)}`);
+              const current = await request("/trae/logins/" + encodeURIComponent(job.id) + query);
               if (current.auth_url && traeLink.hidden) {
                 const url = new URL(current.auth_url);
-                if (url.protocol !== "https:" || url.username || url.password) throw new Error(t("trae.invalidUrl"));
+                if (url.protocol !== "https:" || url.username || url.password || (query && url.origin !== "https://www.trae.ai")) throw new Error(t("trae.invalidUrl"));
                 traeLink.href = url.href; traeLink.hidden = false;
                 if (traePopup && !traePopup.closed) traePopup.location.href = url.href;
                 setTraeStatus("trae.authorize");
@@ -3276,6 +3322,7 @@
           }
           void poll();
         } catch (error) {
+          traeJob = null;
           if (traePopup && !traePopup.closed) {
             try { traePopup.document.body.textContent = t("trae.popupFailed"); }
             catch (_) { /* The provider page may be cross-origin. */ }
@@ -3294,14 +3341,18 @@
         if (event.key === "Escape") { closeAddDialog(); return; }
         if (event.key !== "Tab") return;
         const choices = [document.getElementById("add-dialog-close"), els.associate,
-          document.getElementById("add-workbuddy-global"), document.getElementById("trae-add"), document.getElementById("qoder-add"), document.getElementById("qoder-global-add"), document.getElementById("loomy-add"), document.getElementById("dumate-add"), document.getElementById("codearts-add")].filter((el) => !el.disabled);
+          document.getElementById("add-workbuddy-global"), document.getElementById("trae-add"), document.getElementById("trae-global-add"), document.getElementById("qoder-add"), document.getElementById("qoder-global-add"), document.getElementById("loomy-add"), document.getElementById("dumate-add"), document.getElementById("codearts-add")].filter((el) => !el.disabled);
         const first = choices[0], last = choices[choices.length - 1];
         if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
         else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
       });
+      document.getElementById("trae-global-add").addEventListener("click", () => {
+        closeAddDialog();
+        return startTraeLogin(null, internationalQuery);
+      });
       document.getElementById("trae-add").addEventListener("click", () => { closeAddDialog(); return startTraeLogin(); });
       document.getElementById("add-workbuddy-global").addEventListener("click", () => { closeAddDialog(); setSelectedBackend("global"); return startLogin(); });
-      traeCancel.addEventListener("click", async () => { if (!traeJob) return; try { await request(`/trae/logins/${encodeURIComponent(traeJob)}`, {method:"DELETE", write:true}); } catch (error) { traeStatusKey = null; traeStatus.textContent = error.message; } });
+      traeCancel.addEventListener("click", async () => { if (!traeJob?.id) return; try { await request("/trae/logins/" + encodeURIComponent(traeJob.id) + traeJob.query, {method:"DELETE", write:true}); } catch (error) { traeStatusKey = null; traeStatus.textContent = error.message; } });
       traeAuto.addEventListener("change", async () => {
         try { await request("/trae/settings", {method:"PATCH", write:true, body:{auto_checkin_enabled:traeAuto.checked}}); setTraeMessage("trae.settingSaved"); }
         catch (error) { traeMessageKey = null; traeMessage.textContent = error.message; await refreshTrae(); }
