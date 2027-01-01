@@ -71,7 +71,7 @@ def test_ambiguous_refresh_keeps_unexpired_credentials_then_requires_relogin(tmp
         job = await manager.start_login()
         flow = manager.login_jobs[job['job_id']]
         record = {'accessKey':'ak', 'secretKey':'sk', 'securitytoken':'sts', 'domainId':'d',
-                  'account':{'id':'u'}, 'expires_at':(datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat(),
+                  'account':{'id':'u'}, 'expires_at':(datetime.now(timezone.utc) + timedelta(seconds=30)).isoformat(),
                   'refresh_token':'rt', 'verifier':flow.verifier, 'private':flow.private}
         account_id = await flow.on_success(record, 'd', 'u', 'Name')
         assert (await manager.credentials(account_id))['accessKey'] == 'ak'
