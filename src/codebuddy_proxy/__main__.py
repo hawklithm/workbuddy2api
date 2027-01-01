@@ -373,7 +373,7 @@ async def pin_account_at_request_entry(request: Request, call_next):
 async def trace_routed_request(request: Request, call_next):
     if request.method != 'POST' or request.url.path not in (
         '/v1/chat/completions', '/v1/responses', '/v1/messages',
-        '/trae/v1/chat/completions', '/loomy/v1/chat/completions',
+        '/trae/v1/chat/completions', '/trae-global/v1/chat/completions', '/loomy/v1/chat/completions',
     ):
         return await call_next(request)
     trace = RouteTrace(getattr(proxy_state, 'write_log', None), method=request.method,
@@ -418,6 +418,14 @@ async def start_account_checkin() -> None:
             except Exception:
                 pass
             logging.getLogger(__name__).warning("Trae account automation could not start")
+        # 1. 独立初始化，国际账号目录异常不能中断国内自动签到。
+        try:
+            from codebuddy_proxy.trae_official import GlobalAccounts
+            manager = proxy_state.account_manager
+            if getattr(manager, "trae_global_accounts", None) is None and hasattr(manager, "store"):
+                manager.trae_global_accounts = GlobalAccounts(manager.store.root)
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Trae Global init failed type=%s", type(exc).__name__)
 
 
 app.router.add_event_handler("startup", start_account_checkin)
@@ -548,6 +556,9 @@ async def close_account_manager() -> None:
         trae_accounts = getattr(proxy_state.account_manager, "trae_accounts", None)
         if trae_accounts is not None:
             await trae_accounts.close()
+        global_accounts = getattr(proxy_state.account_manager, "trae_global_accounts", None)
+        if global_accounts is not None:
+            await global_accounts.close()
         travel = getattr(proxy_state.account_manager, "travel", None)
         if travel is not None:
             await travel.close()
@@ -1255,6 +1266,11 @@ async def list_models(refresh: bool = False):
                     known[name] = len(result['models'])
                     result['models'].append(entry)
 
+    global_accounts = getattr(manager, "trae_global_accounts", None)
+    for name in await asyncio.to_thread(trae_global.model_ids, global_accounts):
+        public = trae_global.PREFIX + name
+        if not any(item.get('id') == public for item in result['models']):
+            result['models'].append(model_to_codex_format({'id': public, 'name': public, 'vendor': 'trae-global'}))
     # 记录模型列表请求
     diagnostic(
         "models_list_request",
@@ -1294,6 +1310,7 @@ async def parse_request_body(request: Request) -> dict[str, Any]:
 
 # Register separately so Trae never shares WorkBuddy's model routing or account state.
 from codebuddy_proxy.trae_gateway import router as trae_gateway_router
+from codebuddy_proxy import trae_global
 import codebuddy_proxy.trae_models  # noqa: F401 - registers model routes on the same router
 app.state.trae_parse_request_body = parse_request_body
 app.state.trae_get_account_manager = get_account_manager
@@ -1309,6 +1326,16 @@ async def route_model_chat(body, protocol, original=None):
         session_hash=session_hash(original if isinstance(original, dict) else body, getattr(state, 'inbound_headers', {})))
     token = current_trace.set(trace)
     try:
+        name = body.get('model')
+        if isinstance(name, str) and name.startswith(trae_global.PREFIX):
+            from codebuddy_proxy.model_failover import expose_model, observe_response
+            upstream = name[len(trae_global.PREFIX):]
+            manager = getattr(state, 'account_runtime', None)
+            result = await trae_global.forward_global({**body, 'model': upstream},
+                                                       getattr(manager, 'trae_global_accounts', None))
+            result = observe_response(result, None, name, {}, {'provider': 'trae-global'}, [],
+                                      recorder=lambda outcome: None, trace=trace.bind(provider='trae-global'))
+            return _format_provider_response(expose_model(result, upstream, name), protocol, original, body)
         return await _route_model_chat(body, protocol, original)
     except HTTPException as exc:
         trace.emit('model_route_failed', http_status=exc.status_code,
@@ -1389,7 +1416,7 @@ async def _route_model_chat(body, protocol, original=None):
     from codebuddy_proxy.model_failover import (
         observe_response, error_outcome, preflight_stream, expose_model, no_candidate_response,
     )
-    from codebuddy_proxy.session_routing import SessionRouting, SessionRoutingError, session_key, cooldown_summary
+    from codebuddy_proxy.session_routing import SessionRouting, SessionRoutingError, SessionAccessRejected, session_key, cooldown_summary
     state = get_request_state()
     trace = current_trace.get()
     manager = getattr(state, 'account_runtime', None)
@@ -1398,7 +1425,7 @@ async def _route_model_chat(body, protocol, original=None):
         return await forward_chat(body, protocol, original=original)
     from codebuddy_proxy.provider_policies import ProviderPolicies, PolicyRunner, PolicyError, fetch_balance
     from codebuddy_proxy.provider_health import provider_health
-    from codebuddy_proxy.routing_limits import MAX_REQUEST_ACCOUNTS, TRAE_ACCESS_COOLDOWN
+    from codebuddy_proxy.routing_limits import MAX_REQUEST_ACCOUNTS
     from codebuddy_proxy.dsh_compact import wait_for_temporary_route
     headers = getattr(state, 'inbound_headers', {})
     harness = headers.get('x-deepseek-harness-session-id')
@@ -1433,20 +1460,20 @@ async def _route_model_chat(body, protocol, original=None):
         return SessionRoutingError(f'该模型的候选账号均在冷却中，可用 0/{len(eligible)}，{reasons}',
                                    retry_at=min(item['blocked_until'] for item in cooling))
 
-    def healthy_candidates(options):
+    def healthy_candidates(options, circuits=None):
         statuses = {provider: provider_health.status(root, name, provider)
                     for provider in {item['provider'] for item in options}}
         blocked = {provider: delay for provider, (delay, _) in statuses.items() if delay > 0}
         if not blocked:
             return options
         usable = [item for item in options if item['provider'] not in blocked]
+        if circuits is not None:
+            circuits.update({provider: time.time() + delay for provider, delay in blocked.items()})
         trace.emit('provider_circuit_filter', providers=list(blocked), candidate_count=len(options),
                    remaining_seconds=max(blocked.values()), usable_count=len(usable))
         if options and not usable:
             seconds = math.ceil(min(blocked.values()))
-            cause = '，Trae 拒绝访问 (4011 U002)' if any(
-                category == 'trae_4011_u002' for _, category in statuses.values()) else ''
-            raise HTTPException(503, f'模型供应商暂时不可用{cause}，可用 0/{len(options)}，{seconds} 秒后可重试',
+            raise HTTPException(503, f'模型供应商暂时不可用，可用 0/{len(options)}，{seconds} 秒后可重试',
                                 headers={'Retry-After': str(seconds)})
         return usable
 
@@ -1498,6 +1525,19 @@ async def _route_model_chat(body, protocol, original=None):
     if auto_assign:
         try:
             session = session_key(original if isinstance(original, dict) else body, getattr(state, 'inbound_headers', {}))
+            session_routes = SessionRouting(root, event_logger=trace.emit)
+
+            def cached_denial(exc):
+                # 1. 这是本地抑制的重复请求，日志中不虚构上游状态。
+                remaining = exc.args[0]
+                trace.emit('model_route_response', stage='session_denial', outcome='access_rejected',
+                           http_status=403, action='suppress_repeat', cooldown_seconds=remaining)
+                return JSONResponse({'error': {'code': 4011, 'type': 'permission_error',
+                    'message': f'Trae access_rejected [U002]，本会话暂停该模型 {remaining} 秒，本次未发送至上游'}},
+                    status_code=403)
+
+            # 2. 在查询目录和余额前拦截重复请求，分配事务中还需复查并发拒绝。
+            await asyncio.to_thread(session_routes.check_denial, session, name)
             failed_accounts = set()
             all_candidates, failed = await list_candidates(app, manager, mappings=mappings, failed_accounts=failed_accounts)
             from codebuddy_proxy.routing_diagnostics import catalog_failures
@@ -1511,12 +1551,13 @@ async def _route_model_chat(body, protocol, original=None):
                            failed_accounts=[{'provider': p, 'account_id': a} for p, a in sorted(failed_accounts)[:20]])
             options = all_candidates.get(name, [])
             failed_accounts.difference_update(('workbuddy', account) for account in relogin)
+            circuits = {}
+            total = len(options)
             if auto_switch:
-                options = healthy_candidates(options)
-            options, _ = await balance_candidates(options)
+                options = healthy_candidates(options, circuits)
+            filtered = total - len(options)
+            options, empty = await balance_candidates(options)
             switch_priority = routing.order_candidates(name, options, configured_target) if auto_switch else None
-            session_routes = SessionRouting(root, event_logger=trace.emit)
-
             async def resolve_session(attempted=None):
                 return await asyncio.to_thread(
                     session_routes.resolve, session, name, options,
@@ -1532,7 +1573,21 @@ async def _route_model_chat(body, protocol, original=None):
                 target = await resolve_session()
         except HTTPException:
             raise
+        except SessionAccessRejected as exc:
+            return cached_denial(exc)
         except SessionRoutingError as exc:
+            if exc.excluded_count is not None:
+                reasons = []
+                if circuits:
+                    reasons.append(f"{', '.join(sorted(circuits))} 熔断 {filtered} 个")
+                if empty:
+                    reasons.append(f'余额不足 {len(empty)} 个')
+                if exc.excluded_count:
+                    reasons.append(f'自动分配已排除 {exc.excluded_count} 个，请检查模型详情中的账号设置')
+                if failed_accounts:
+                    reasons.append(f'{len(failed_accounts)} 个账号的模型目录未确认')
+                detail = '，'.join([str(exc), f'可用 0/{total}', *reasons])
+                exc = SessionRoutingError(detail, retry_at=min(circuits.values(), default=None))
             raise HTTPException(409, str(exc), headers=exc.headers) from None
         except Exception:
             raise HTTPException(503, '无法分配会话账号或获取模型列表') from None
@@ -1634,14 +1689,10 @@ async def _route_model_chat(body, protocol, original=None):
                 attempt_trace.emit('dsh_compact_skipped', reason='target_record_error', error_type=type(exc).__name__)
 
         def record_outcome(outcome, cooldown=None, *, target=target, candidate=candidate, attempt_trace=attempt_trace):
-            if auto_switch and outcome == 'access_rejected':
-                cooldown = cooldown or TRAE_ACCESS_COOLDOWN
-                opened = provider_health.record(root, name, target['provider'], target['account_id'],
-                                                category='trae_4011_u002', cooldown=TRAE_ACCESS_COOLDOWN)
-                if opened:
-                    attempt_trace.emit('provider_circuit_opened', cooldown_seconds=opened,
-                                       reason='trae_4011_u002')
-            if outcome == 'policy_handled':
+            denied = outcome == 'access_rejected'
+            if denied and (not auto_assign or target['provider'] != 'trae'):
+                return False
+            if outcome in ('policy_handled', 'bad_request'):
                 return
             # A single stalled stream can outlast the entire generic error window.
             # Block only future requests and keep the existing auto-switch opt-in.
@@ -1662,6 +1713,12 @@ async def _route_model_chat(body, protocol, original=None):
                     attempt_trace.emit('model_account_outcome', outcome=outcome,
                                        state_update_applied=False, state_update_reason='mapping_changed')
                     return
+                # 1. HTTP 和流中途拒绝共用条件解绑，不写入账号级冷却。
+                if denied:
+                    changed = session_routes.reject_binding(session, name, target)
+                    attempt_trace.emit('model_account_outcome', outcome=outcome, state_update_applied=changed,
+                                       action='release_binding' if changed else 'ignore_stale_denial')
+                    return changed
                 details = {}
                 if auto_assign:
                     session_routes.record(name, target, outcome, auto_switch, session=session, cooldown=cooldown)
@@ -1697,7 +1754,7 @@ async def _route_model_chat(body, protocol, original=None):
                 if opened:
                     attempt_trace.emit('provider_circuit_opened', cooldown_seconds=opened,
                                        reason='distinct_account_upstream_failures')
-            if not auto_switch or outcome not in ('quota', 'quota_window', 'auth', 'restricted', 'access_rejected'):
+            if not auto_switch or outcome not in ('quota', 'quota_window', 'auth', 'restricted'):
                 if (auto_switch or auto_assign) and (exc.status_code in (401, 403, 429) or exc.status_code >= 500):
                     record_outcome('error' if outcome == 'temporary' else outcome)
                 raise
@@ -1759,14 +1816,23 @@ async def _route_model_chat(body, protocol, original=None):
                                        reason='distinct_account_upstream_failures')
 
         explicit_limit = (target['provider'], error_fields(error).get('upstream_code')) in (
-            ('dumate', 'user_rate_limit_exceeded'), ('trae', '4011'))
+            ('dumate', 'user_rate_limit_exceeded'), ('trae', '4011'), ('trae', '4008'))
         if auto_switch and outcome == 'temporary' and not hasattr(response, 'policy_switch_outcome') and not explicit_limit:
             attempt_trace.emit('model_route_retry_decision', outcome=outcome, action='retain_binding',
                                reason='temporary_failure_without_explicit_switch_policy')
             record_outcome('error')
             return response
 
-        if auto_switch and outcome in ('quota', 'quota_window', 'auth', 'restricted', 'access_rejected', 'temporary'):
+        if outcome in ('access_rejected', 'bad_request'):
+            failure = getattr(response, 'provider_failure', None)
+            changed = bool(record_outcome(outcome))
+            attempt_trace.emit('model_route_response', stage='upstream_rejected', outcome=outcome,
+                               http_status=response.status_code,
+                               upstream_status=getattr(failure, 'transport_status', response.status_code),
+                               action='return_error', state_update_applied=changed, **error_fields(error))
+            return response
+
+        if auto_switch and outcome in ('quota', 'quota_window', 'auth', 'restricted', 'temporary'):
             from codebuddy_proxy.model_failover import cooldown_details
             cooldown_info = ({'cooldown_seconds':response.policy_cooldown,'cooldown_source':'provider_policy'}
                              if hasattr(response,'policy_cooldown') else cooldown_details(response, error, outcome))
@@ -1775,18 +1841,6 @@ async def _route_model_chat(body, protocol, original=None):
             attempt_trace.emit('model_route_retry_decision', outcome=outcome,
                                http_status=response.status_code, **error_fields(error), **cooldown_info)
             record_outcome(outcome, cooldown_info['cooldown_seconds'])
-            if outcome == 'access_rejected':
-                remaining = provider_health.remaining(root, name, target['provider'])
-                if remaining:
-                    alternatives = [item for item in options if item['provider'] != target['provider']]
-                    if not alternatives:
-                        seconds = math.ceil(remaining)
-                        attempt_trace.emit('model_route_unavailable', reason='provider_circuit', outcome=outcome,
-                                           attempted_count=len(attempted), candidate_count=candidate_count)
-                        return no_candidate_response(response, len(attempted), len(options),
-                                                     f'Trae 连续拒绝访问，可用 0/{len(options)}，{seconds} 秒后可重试',
-                                                     'provider_circuit', retry_headers={'Retry-After': str(seconds)})
-                    options = alternatives
             if len(attempted) >= MAX_REQUEST_ACCOUNTS:
                 attempt_trace.emit('model_route_unavailable', reason='attempt_budget', outcome=outcome,
                                    attempted_count=len(attempted), candidate_count=candidate_count)
@@ -1798,6 +1852,8 @@ async def _route_model_chat(body, protocol, original=None):
             if auto_assign:
                 try:
                     next_target = await resolve_session(attempted)
+                except SessionAccessRejected as exc:
+                    return cached_denial(exc)
                 except SessionRoutingError as exc:
                     unavailable_reason = str(exc)
                     retry_headers = exc.headers
@@ -1826,13 +1882,20 @@ async def _route_model_chat(body, protocol, original=None):
         if target['provider'] == 'workbuddy':
             return response
         break
+    return _format_provider_response(response, protocol, original, body)
+
+
+def _format_provider_response(response, protocol, original, body):
     if protocol == 'openai':
         return response
     if isinstance(response, JSONResponse):
         if response.status_code >= 400:
             return response
         data = json.loads(response.body)
-        return JSONResponse(format_nonstream_response(data, protocol, original, lambda: int(time.time())))
+        formatted = format_nonstream_response(data, protocol, original, lambda: int(time.time()))
+        if protocol == 'responses' and str(body.get('model', '')).startswith(trae_global.PREFIX):
+            formatted.setdefault('model', body['model'])
+        return JSONResponse(formatted)
     converter = (ResponsesStreamConverter(model=body.get('model', 'auto'), original=original)
                  if protocol == 'responses' else AnthropicStreamConverter((original or {}).get('model', 'default')))
     async def converted_stream():

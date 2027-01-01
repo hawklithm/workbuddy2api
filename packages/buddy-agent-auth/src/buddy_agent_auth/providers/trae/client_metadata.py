@@ -18,6 +18,7 @@ class InstalledClient:
     ug_url: str = "https://api.trae.cn"  # 客户端服务地址
     telemetry_enabled: bool = True  # 是否启用遥测
     build_version: str = "local"  # 构建版本标识
+    version_code: str = ""  # 产品版本编号，缺失时省略
 
 
 def installed_client() -> InstalledClient:
@@ -28,6 +29,12 @@ def installed_client() -> InstalledClient:
         paths.append(Path(os.environ["LOCALAPPDATA"]) / "Programs/Trae CN/resources/app/product.json")
     # Python is often installed in the same per-user Programs directory.
     paths.append(Path(sys.base_prefix).parent.parent / "Trae CN/resources/app/product.json")
+    return read_product(paths) or InstalledClient()
+
+
+def read_product(paths):
+    """读取候选安装目录的公开版本信息。"""
+    # 1. 跳过不存在或损坏的安装。
     for path in paths:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -45,10 +52,11 @@ def installed_client() -> InstalledClient:
                 return InstalledClient(value, editor, name if isinstance(name, str) and name else "Trae CN",
                                        ug if isinstance(ug, str) and ug else "https://api.trae.cn",
                                        data.get("enableTelemetry") is not False,
-                                       data.get("tronBuildVersion") or "local")
+                                       data.get("tronBuildVersion") or "local",
+                                       str(data.get("traeVersionCode") or ""))
         except (OSError, ValueError):
             continue
-    return InstalledClient()
+    return None
 
 
 def installed_version() -> str:

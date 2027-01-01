@@ -12,10 +12,16 @@ from codebuddy_proxy.routing_limits import ERROR_THRESHOLD, ERROR_WINDOW_SECONDS
 
 INACTIVE_BINDING_SECONDS = 30 * 24 * 3600
 ACTIVE_BINDING_SECONDS = 5 * 60
+DENIAL_SECONDS = 60
+
+
+class SessionAccessRejected(Exception):
+    """同一会话的短时拒绝，不进入候选切换或等待重试逻辑。"""
 
 
 class SessionRoutingError(ValueError):
-    def __init__(self, message, *, retry_at=None):
+    def __init__(self, message, *, retry_at=None, excluded_count=None):
+        self.excluded_count = excluded_count
         self.headers = {}
         if retry_at is not None:
             seconds = max(1, math.ceil(retry_at - time.time()))
@@ -74,8 +80,26 @@ class SessionRouting:
         for operation, trigger in (('DELETE', 'unbind'), ('UPDATE OF provider,account', 'rebind')):
             db.execute(f"""CREATE TRIGGER IF NOT EXISTS loop_{trigger} AFTER {operation} ON bindings
                 BEGIN DELETE FROM loop_rotation WHERE session=OLD.session AND model=OLD.model; END""")
+        db.execute("""CREATE TABLE IF NOT EXISTS session_denials (
+            session TEXT, model TEXT, provider TEXT, account TEXT, expires REAL NOT NULL,
+            PRIMARY KEY(session, model))""")
+        db.execute("CREATE INDEX IF NOT EXISTS session_denial_expiry ON session_denials(expires)")
         ensure_schema(db)
         return db
+
+    def check_denial(self, session, model, connection=None):
+        """目录查询前快速检查，也支持在绑定事务内复查。"""
+        # 1. 只读检查不会延长截止时间。
+        db = connection if connection is not None else self.connect()
+        try:
+            row = db.execute('SELECT expires FROM session_denials WHERE session=? AND model=?',
+                             (session, model)).fetchone()
+            remaining = math.ceil(row[0] - time.time()) if row else 0
+            if remaining > 0:
+                raise SessionAccessRejected(remaining)
+        finally:
+            if connection is None:
+                db.close()
 
     def resolve(self, session, model, options, *, failed_accounts=(), auto_switch=False, attempted=None,
                 switch_order=None, live_loads=None):
@@ -84,6 +108,9 @@ class SessionRouting:
         db = self.connect()
         try:
             db.execute('BEGIN IMMEDIATE')
+            # 1. 重复请求不延长拒绝窗口，也不重新分配账号。
+            db.execute('DELETE FROM session_denials WHERE expires<=?', (now,))
+            self.check_denial(session, model, db)
             db.execute('DELETE FROM bindings WHERE updated<?', (now - INACTIVE_BINDING_SECONDS,))
             # A new session assignment supersedes the last model-level attempt.
             db.execute('DELETE FROM compact_targets WHERE session=? AND model=?', (session, model))
@@ -127,7 +154,7 @@ class SessionRouting:
                     reasons = cooldown_summary(blocked_details[pair][1] for pair in allowed)
                     raise SessionRoutingError(f'该模型没有可用的候选账号：允许使用的账号均在冷却中，可用 0/{len(allowed)}，{reasons}',
                                               retry_at=retry_at)
-                raise SessionRoutingError('该模型没有可用的候选账号')
+                raise SessionRoutingError('该模型没有可用的候选账号', excluded_count=len(eligible & excluded))
             loads = {(p, a): count for p, a, count in db.execute('SELECT provider,account,COUNT(*) FROM bindings WHERE model=? AND updated>=? GROUP BY provider,account', (model, now - ACTIVE_BINDING_SECONDS))}
             db.execute('DELETE FROM switch_events WHERE changed<=?', (now - SWITCH_WINDOW_SECONDS,))
             if row:
@@ -172,6 +199,23 @@ class SessionRouting:
         finally:
             db.close()
 
+    def reject_binding(self, session, model, target):
+        """原子解除命中拒绝的绑定，其他会话及账号健康记录保持不变。"""
+        db = self.connect()
+        try:
+            # 1. 迟到的错误不能清除已经换到其他账号的绑定。
+            db.execute('BEGIN IMMEDIATE')
+            key = (session, model, target['provider'], target['account_id'])
+            removed = db.execute("""DELETE FROM bindings
+                WHERE session=? AND model=? AND provider=? AND account=?""", key).rowcount
+            if removed:
+                # 2. 只保存路由键和截止时间，不保存请求或上游原文。
+                db.execute('INSERT INTO session_denials VALUES (?,?,?,?,?)', (*key, time.time() + DENIAL_SECONDS))
+            db.commit()
+            return bool(removed)
+        finally:
+            db.close()
+
     def record(self, model, target, outcome, switch_errors, session=None, cooldown=None):
         provider, account, now = target['provider'], target['account_id'], time.time()
         db = self.connect()
@@ -199,9 +243,6 @@ class SessionRouting:
                 failures, until, reason, window_start = 0, 0, None, 0
             elif outcome in ('quota', 'quota_window'):
                 failures, until, reason = 0, now + (cooldown if cooldown is not None else 3600), outcome
-            elif outcome == 'access_rejected' and switch_errors:
-                from codebuddy_proxy.routing_limits import TRAE_ACCESS_COOLDOWN
-                failures, until, reason = 0, now + (cooldown or TRAE_ACCESS_COOLDOWN), outcome
             elif outcome in ('auth', 'restricted') and switch_errors:
                 failures, until, reason = 0, now + (cooldown if cooldown is not None else (86400 if outcome == 'restricted' else 300)), outcome
             elif outcome == 'temporary' and switch_errors:
@@ -311,6 +352,7 @@ class SessionRouting:
         try:
             db.execute('BEGIN IMMEDIATE')
             db.execute('DELETE FROM switch_events WHERE model=?', (model,))
+            db.execute('DELETE FROM session_denials WHERE model=?', (model,))
             db.execute('DELETE FROM bindings WHERE model=?', (model,))
             db.execute('DELETE FROM compact_targets WHERE model=?', (model,))
             db.commit()
@@ -327,6 +369,7 @@ class SessionRouting:
                 for account in accounts:
                     db.execute('DELETE FROM switch_events WHERE model=? AND session IN (SELECT session FROM bindings WHERE model=? AND provider=? AND account=?)', (model, model, provider, account))
                     db.execute('DELETE FROM bindings WHERE model=? AND provider=? AND account=?', (model, provider, account))
+                    db.execute('DELETE FROM session_denials WHERE model=? AND provider=? AND account=?', (model, provider, account))
                     db.execute('DELETE FROM compact_targets WHERE model=? AND provider=? AND account=?', (model, provider, account))
                     db.execute('DELETE FROM availability WHERE model=? AND provider=? AND account=?', (model, provider, account))
             db.commit()

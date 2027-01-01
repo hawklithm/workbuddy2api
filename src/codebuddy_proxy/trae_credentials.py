@@ -15,9 +15,22 @@ class TraeAccountUnavailable(ValueError):
     pass
 
 
+def validate_host(accounts, auth):
+    """每次读盘后校验区域，续期前也不能信任被替换的凭据文件。"""
+    # 1. 仅允许本区域账号服务接收令牌。
+    expected = getattr(accounts, 'account_host', None)
+    host = getattr(auth.creds, 'host', None)
+    region = str(getattr(auth.creds, 'region', '')).upper()
+    if (expected and (host != expected or region == 'CN')) or (not expected and host == 'https://grow-normal.trae.ai'):
+        raise TraeAccountUnavailable('Trae account region mismatch')
+
+
 def clear_auth_state(accounts, account_id):
     from codebuddy_proxy.session_routing import SessionRouting
     from codebuddy_proxy.model_routing import failover_state
+    # 1. 国际账号独立选路，无国内冷却状态需要恢复。
+    if getattr(accounts, 'directory', None) == 'trae-global':
+        return
     SessionRouting(accounts.root.parent).clear_auth('trae', account_id)
     failover_state.clear_auth(accounts.root.parent, 'trae', account_id)
 
@@ -55,6 +68,7 @@ def renew_owned_account(accounts, record, auth):
         db.execute('CREATE TABLE IF NOT EXISTS refresh_lock (id INTEGER PRIMARY KEY)')
         db.execute('BEGIN IMMEDIATE')
         auth.load()
+        validate_host(accounts, auth)
         if auth.creds.user_id != record['uid']:
             raise TraeAccountUnavailable('账号身份不一致，请重新登录')
         if marker.exists():
@@ -72,10 +86,10 @@ def renew_owned_account(accounts, record, auth):
                 try:
                     clear_auth_state(accounts, record['id'])
                 except Exception as exc:
-                    logger.warning('Trae routing recovery failed: account_id=%s error_type=%s', record['id'], type(exc).__name__)
+                    logger.warning('Trae routing recovery failed: account_id=%.8s error_type=%s', record['id'], type(exc).__name__)
                 return token
             except Exception as exc:
-                logger.warning('Trae JWT renewal failed: account_id=%s error_type=%s', record['id'], type(exc).__name__)
+                logger.warning('Trae JWT renewal failed: account_id=%.8s error_type=%s', record['id'], type(exc).__name__)
                 if auth.token_valid(margin_sec=0):
                     return auth.creds.jwt
                 raise TraeAccountUnavailable('Trae JWT 暂时不可用') from None
@@ -114,15 +128,15 @@ def renew_owned_account(accounts, record, auth):
             try:
                 clear_auth_state(accounts, record['id'])
             except Exception as exc:
-                logger.warning('Trae routing recovery failed: account_id=%s error_type=%s', record['id'], type(exc).__name__)
-            logger.info('Trae credentials renewed: account_id=%s', record['id'])
+                logger.warning('Trae routing recovery failed: account_id=%.8s error_type=%s', record['id'], type(exc).__name__)
+            logger.info('Trae credentials renewed: account_id=%.8s', record['id'])
             return auth.creds.jwt
         except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
             marker.unlink(missing_ok=True)
-            logger.warning('Trae renewal connection failed: account_id=%s', record['id'])
+            logger.warning('Trae renewal connection failed: account_id=%.8s', record['id'])
             if auth.token_valid(margin_sec=0):
                 return auth.creds.jwt
             raise TraeAccountUnavailable('Trae 续期连接失败，暂时无法使用该账号') from None
         except Exception as exc:
-            logger.warning('Trae renewal result uncertain: account_id=%s error_type=%s', record['id'], type(exc).__name__)
+            logger.warning('Trae renewal result uncertain: account_id=%.8s error_type=%s', record['id'], type(exc).__name__)
             raise TraeAccountUnavailable('Trae 续期结果未确认，请重新登录') from None

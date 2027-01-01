@@ -37,7 +37,7 @@ import webbrowser
 from dataclasses import asdict, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.parse import parse_qs, unquote, urlencode, urlparse
 
 import httpx
 
@@ -69,6 +69,8 @@ def default_credentials_file() -> Path:
 
 
 class TraeLoginFlow:
+    default_region = "CN"
+
     def __init__(
         self,
         client_id: str = DEFAULT_CLIENT_ID,
@@ -77,6 +79,7 @@ class TraeLoginFlow:
         creds_file: str | os.PathLike | None = None,
         device_name: str | None = None,
         http: httpx.Client | None = None,
+        product=None,
     ) -> None:
         self.client_id = client_id
         self.console_host = console_host.rstrip("/")
@@ -92,14 +95,14 @@ class TraeLoginFlow:
         self.device_id = self.identity.device_id
         self.machine_id = self.identity.machine_id
         self.device_name = device_name or f"{os.environ.get('USERNAME') or os.environ.get('USER') or 'trae'}2api"
-        self.client_version = client_version("3.4.20")
+        self.client_version = product.app_version if product else client_version("3.4.20")
         self.device_model = device_model()
         self.device_brand = manufacturer()
         self.os_name, self.os_version = os_metadata()
         self.device_cpu = cpu_brand()
         self.private_key_pem = self.identity.private_key_pem
         self.public_key_pem = self.identity.public_key_pem
-        product = installed_client()
+        product = product or installed_client()
         self.user_agent = f"VSCode {product.editor_version} ({product.name})"
         self.plugin_version = product.build_version
         self.http.headers["User-Agent"] = self.user_agent
@@ -162,15 +165,27 @@ class TraeLoginFlow:
                 parsed = urlparse(self.path)
                 qs = {k: v[0] for k, v in parse_qs(parsed.query).items()}
                 if parsed.path == "/authorize":
+                    # 1. 校验回传的登录标识，拒绝串到其他窗口的回调。
+                    trace = qs.get("loginTraceID") or qs.get("login_trace_id")
+                    if trace and not secrets.compare_digest(trace.encode(), flow.login_trace_id.encode()):
+                        self._respond("Invalid login trace", 400)
+                        return
                     err = qs.get("error_code")
                     if err:
                         flow.error_code = err
                     auth_info_raw = qs.get("authCodeInfo", "")
+                    # 2. 部分浏览器会对授权 JSON 二次编码。
+                    for _ in range(2):
+                        if not auth_info_raw.startswith("%"):
+                            break
+                        auth_info_raw = unquote(auth_info_raw)
                     try:
                         auth_info = json.loads(auth_info_raw) if auth_info_raw else {}
                     except json.JSONDecodeError:
                         auth_info = {}
                     auth_code = auth_info.get("AuthCode", "") if isinstance(auth_info, dict) else ""
+                    if not auth_info_raw and not err:
+                        auth_code = qs.get("code", "")
                     if isinstance(auth_code, str) and auth_code:
                         flow.result["AuthCode"] = auth_code
                         flow.result["userInfo"] = qs.get("userInfo", "")
@@ -350,7 +365,7 @@ class TraeLoginFlow:
         auth.creds.token_release_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         auth.creds.user_id = str(profile.get("UserID") or result.get("UserID") or "")
         auth.creds.host = self.api_host
-        auth.creds.region = profile.get("AIRegion") or profile.get("Region") or "CN"
+        auth.creds.region = profile.get("AIRegion") or profile.get("Region") or self.default_region
         auth.creds.username = profile.get("ScreenName", "")
         auth.creds.jwt = result["Token"]
         from .auth import _jwt_exp

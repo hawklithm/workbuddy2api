@@ -995,9 +995,17 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
         except Exception as exc:
             _raise_manager_error(exc)
 
-    def trae_manager():
+    def trae_manager(region="cn"):
         manager = get_manager()
+        # 1. 区域仅影响账号管理，签到和余额接口仍限定国内版。
+        if region not in ("cn", "global"):
+            raise ValueError("无效的 Trae 区域")
         with manager._lock:
+            if region == "global":
+                from codebuddy_proxy.trae_official import GlobalAccounts
+                if getattr(manager, "trae_global_accounts", None) is None:
+                    manager.trae_global_accounts = GlobalAccounts(manager.store.root)
+                return manager.trae_global_accounts
             result = getattr(manager, "trae_accounts", None)
             if result is None:
                 from codebuddy_proxy.trae_accounts import TraeAccounts
@@ -1006,17 +1014,17 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
             return result
 
     @router.get("/admin/api/trae/accounts")
-    async def trae_list():
+    async def trae_list(region: str = "cn"):
         try:
-            return trae_manager().snapshot()
+            return trae_manager(region).snapshot()
         except Exception as exc:
             _raise_manager_error(exc)
 
     @router.post("/admin/api/trae/accounts/{account_id}/activate")
-    async def trae_activate(account_id: str, request: Request):
+    async def trae_activate(account_id: str, request: Request, region: str = "cn"):
         _require_write_header(request)
         try:
-            return trae_manager().activate(account_id)
+            return trae_manager(region).activate(account_id)
         except Exception as exc:
             _raise_manager_error(exc)
 
@@ -1036,40 +1044,40 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
             return JSONResponse({'error': 'query_failed'}, status_code=502)
 
     @router.post("/admin/api/trae/logins", status_code=202)
-    async def trae_login(request: Request):
+    async def trae_login(request: Request, region: str = "cn"):
         _require_write_header(request)
         payload = await _read_json_object(request, _MAX_LOGIN_BODY)
         if set(payload) - {"account_id"} or ("account_id" in payload and (not isinstance(payload["account_id"], str) or not payload["account_id"])):
             raise HTTPException(status_code=400, detail="请求参数无效")
         try:
-            return trae_manager().start_login(payload.get("account_id"))
+            return trae_manager(region).start_login(payload.get("account_id"))
         except Exception as exc:
             _raise_manager_error(exc)
 
     @router.get("/admin/api/trae/logins/{job_id}")
-    async def trae_login_status(job_id: str):
+    async def trae_login_status(job_id: str, region: str = "cn"):
         try:
-            manager = trae_manager()
+            manager = trae_manager(region)
             job = manager.job(job_id)
-            if job["status"] == "succeeded":
+            if region == "cn" and job["status"] == "succeeded":
                 await manager.ensure_scheduled(job["account_id"])
             return job
         except Exception as exc:
             _raise_manager_error(exc)
 
     @router.delete("/admin/api/trae/logins/{job_id}")
-    async def trae_cancel_login(job_id: str, request: Request):
+    async def trae_cancel_login(job_id: str, request: Request, region: str = "cn"):
         _require_write_header(request)
         try:
-            return trae_manager().job(job_id, cancel=True)
+            return trae_manager(region).job(job_id, cancel=True)
         except Exception as exc:
             _raise_manager_error(exc)
 
     @router.delete("/admin/api/trae/accounts/{account_id}")
-    async def trae_delete(account_id: str, request: Request):
+    async def trae_delete(account_id: str, request: Request, region: str = "cn"):
         _require_write_header(request)
         try:
-            await trae_manager().delete(account_id)
+            await trae_manager(region).delete(account_id)
             return {"ok": True}
         except Exception as exc:
             _raise_manager_error(exc)

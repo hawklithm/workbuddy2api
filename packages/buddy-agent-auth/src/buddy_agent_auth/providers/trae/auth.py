@@ -42,7 +42,7 @@ USER_AGENT = "trae-cn/3.4.4"
 DEFAULT_STORAGE = Path(os.environ.get("APPDATA", "")) / "Trae CN" / "User" / "globalStorage" / "storage.json"
 
 
-@dataclass
+@dataclass(repr=False)
 class DeviceInfo:
     """Defaults mirror the real Trae client fingerprint on this machine
     (observed in %APPDATA%/Trae CN/logs/.../completion.log)."""
@@ -76,7 +76,7 @@ class DeviceInfo:
         }
 
 
-@dataclass
+@dataclass(repr=False)
 class TraeCredentials:
     token: str = ""  # 访问令牌，禁止记录
     refresh_token: str = ""  # 续期令牌，禁止记录

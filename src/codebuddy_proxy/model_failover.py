@@ -13,22 +13,23 @@ from codebuddy_proxy.reasoning import ReasoningLoopGuard
 from codebuddy_proxy.routing_diagnostics import error_fields, safe_text
 
 
-def trae_access_rejected(code, message):
-    return str(code) == '4011' and bool(re.search(r'\baccess_rejected\s*\[U002\]', message, re.I))
-
-
 def error_outcome(error, provider=None):
     if not isinstance(error, dict):
         return 'error'
     fields = error_fields(error)
     code = fields.get('upstream_code')
     text = ' '.join(fields.get(key,'') for key in ('upstream_error_type','upstream_reason')).lower()
+    if provider in ('trae', 'trae-global'):
+        from codebuddy_proxy.trae_errors import terminal_kind
+        terminal = terminal_kind(code, text)
+        if terminal:
+            return terminal
     if (provider == 'workbuddy' and str(code) == '6004') or '超出频率限制' in text:
         return 'quota_window'
     if provider == 'workbuddy' and str(code) == '11140':
         return 'restricted'
-    if provider == 'trae' and trae_access_rejected(code, text):
-        return 'access_rejected'
+    if provider in ('trae', 'trae-global') and code in ('1001', '20101', '12153'):
+        return 'auth'
     if provider == 'trae' and code == '4011':
         return 'temporary'
     if provider == 'dumate' and str(code) == 'user_rate_limit_exceeded':
@@ -43,7 +44,16 @@ def error_outcome(error, provider=None):
             return 'temporary'
         if 'authentication_error' in text:
             return 'auth'
-    if ((provider == 'trae' and str(code) in ('4008', '1005'))
+    if provider == 'trae' and code == '4008':
+        # The gateway synthesizes rate_limit_error even for a bare 4008.
+        # Only an explicit burst-limit message justifies a short cooldown.
+        reason = fields.get('upstream_reason', '').lower()
+        burst = ('rate limit', 'too many requests', '请求过于频繁', '请求频率过高')
+        quota = ('quota', '额度', '余额不足', 'credits exhausted', 'premium usage limit')
+        if any(word in reason for word in burst) and not any(word in reason for word in quota):
+            return 'temporary'
+        return 'quota'
+    if ((provider == 'trae' and str(code) == '1005')
             or (provider == 'workbuddy' and str(code) == '14018')
             or any(word in text for word in ('insufficient_quota', 'quota exceeded', 'credits exhausted', '余额不足', '额度耗尽', '额度已用尽', '额度已用完', '积分不足'))):
         return 'quota'
@@ -74,12 +84,6 @@ def cooldown_seconds(response, error, outcome):
 
 
 def cooldown_details(response, error, outcome):
-    if outcome == 'access_rejected':
-        from codebuddy_proxy.routing_limits import TRAE_ACCESS_COOLDOWN
-        from codebuddy_proxy.provider_policies import Failure
-        hint = Failure(403, 403, retry_after=response.headers.get('retry-after')).delay_hint()
-        return {'cooldown_seconds': max(TRAE_ACCESS_COOLDOWN, min(hint or 0, 86400)),
-                'cooldown_source': 'trae_access_rejected'}
     if outcome == 'temporary':
         from codebuddy_proxy.provider_policies import Failure
         delay = Failure(429, 429, retry_after=response.headers.get('retry-after')).delay_hint()
@@ -194,12 +198,19 @@ async def preflight_stream(response, provider, policy_matcher=None, only_policy=
                 if not error and isinstance(data, dict) and data.get('type') == 'response.failed':
                     error = (data.get('response') or {}).get('error')
                 outcome = error_outcome(error, provider) if error else None
+                if outcome in ('access_rejected', 'bad_request'):
+                    await iterator.aclose()
+                    from codebuddy_proxy.provider_policies import Failure
+                    status = 403 if outcome == 'access_rejected' else 400
+                    result = JSONResponse({'error': error}, status_code=status)
+                    result.provider_failure = Failure.build(status, error, transport_status=response.status_code)
+                    return result
                 policy_failure, rule = None, None
                 if error and policy_matcher is not None:
                     from codebuddy_proxy.provider_policies import Failure
                     policy_failure = Failure.build(response.status_code,error,response.headers)
                     rule = policy_matcher(provider,policy_failure)
-                if rule is not None or (not only_policy and outcome in ('quota', 'quota_window', 'auth', 'restricted', 'access_rejected', 'temporary')):
+                if rule is not None or (not only_policy and outcome in ('quota', 'quota_window', 'auth', 'restricted', 'temporary')):
                     await iterator.aclose()
                     if rule is not None:
                         return policy_failure.response()
@@ -242,8 +253,14 @@ async def preflight_stream(response, provider, policy_matcher=None, only_policy=
 def observe_response(response, root, model, initial, target, options, recorder=None, trace=None, classifier=None):
     def record(outcome, error=None, stage='completed', error_type=None, **details):
         if trace is not None:
+            failure = getattr(response, 'provider_failure', None)
+            if failure:
+                details['upstream_status'] = failure.transport_status
             trace.emit('model_route_response', outcome=outcome, stage=stage,
                        http_status=response.status_code, error_type=error_type, **error_fields(error), **details)
+        # 1. 只有会话记录器能处理拒绝，禁止进入通用账号轮换。
+        if outcome == 'bad_request' or (outcome == 'access_rejected' and recorder is None):
+            return
         if recorder is not None:
             recorder(outcome)
         else:
@@ -324,7 +341,7 @@ def observe_response(response, root, model, initial, target, options, recorder=N
                         if found == 'error' and (fields.get('upstream_code') == '408'
                                                 or fields.get('upstream_error_type') == 'timeout_error'):
                             found = 'stream_timeout'
-                        elif found == 'temporary' and target['provider'] == 'trae' and fields.get('upstream_code') == '4011':
+                        elif found == 'temporary' and target['provider'] == 'trae' and fields.get('upstream_code') in ('4011', '4008'):
                             found = 'trae_rate_limit'
                         if outcome != 'quota':
                             outcome = found

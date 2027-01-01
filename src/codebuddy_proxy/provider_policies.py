@@ -110,10 +110,10 @@ class Failure:
     request_id: str | None = None  # 用于关联上游诊断的请求标识
 
     @classmethod
-    def build(cls, status, error, headers=None, transport_status=None):
+    def build(cls, status, error, headers=None, transport_status=None, *, secrets=()):
         if isinstance(error,dict) and isinstance(error.get('detail'),dict):
             error = error['detail']
-        fields = error_fields(error)
+        fields = error_fields(error, secrets=secrets)
         code, kind = fields.get('upstream_code'), fields.get('upstream_error_type')
         logical = status
         if status < 400:
@@ -176,19 +176,26 @@ class Failure:
 
 def confirmed_kind(provider, failure):
     kind, text = (failure.error_type or '').lower(), failure.message.lower()
+    if provider == 'trae' and failure.status != 401:
+        from codebuddy_proxy.trae_errors import terminal_kind
+        terminal = terminal_kind(failure.code, failure.message)
+        if terminal:
+            return terminal
     if provider == 'workbuddy' and failure.code == '11140':
         return 'restricted'
     if provider == 'workbuddy' and failure.code == '6004':
         return 'quota_window'
     if failure.status == 401 or kind == 'authentication_error':
         return 'auth'
-    if ((provider == 'trae' and failure.code == '4008') or (provider == 'workbuddy' and failure.code == '14018') or kind == 'insufficient_quota'
+    if ((provider == 'workbuddy' and failure.code == '14018') or kind == 'insufficient_quota'
             or any(word in text for word in ('余额不足','积分不足','额度耗尽','额度已用完','额度已用尽','usage quota exhausted','credits exhausted','insufficient balance'))):
         return 'quota'
     return None
 
 
 def match_rule(document, provider, failure):
+    if provider == 'trae' and confirmed_kind(provider, failure) in ('access_rejected', 'bad_request'):
+        return None
     rules = [rule for rule in document['rules'] if rule['enabled'] and rule['provider'] == provider]
     def matches(rule):
         values = {'http_status':failure.status,'business_code':failure.code,'error_type':failure.error_type}

@@ -44,8 +44,15 @@ def _login_error(exc, stage):
 
 
 class TraeAccountAuth:
+    directory = 'trae-cn'
+
+    def _new_login(self, credentials):
+        # 1. 登录任务与落盘事务共用，授权端点由区域实现选择。
+        from .login import TraeLoginFlow
+        return TraeLoginFlow(creds_file=credentials)
+
     def _init_trae_auth(self, root):
-        self.root = Path(root) / 'trae-cn'
+        self.root = Path(root) / self.directory
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.lock = threading.RLock()
         self.jobs = {}
@@ -131,8 +138,7 @@ class TraeAccountAuth:
                     hardware_file = source / 'credentials.hardware.secret'
                     if hardware_file.exists():
                         shutil.copyfile(hardware_file, directory / hardware_file.name)
-                from buddy_agent_auth.providers.trae.login import TraeLoginFlow
-                flow = TraeLoginFlow(creds_file=credentials)
+                flow = self._new_login(credentials)
                 with self.lock:
                     if job['status'] != 'pending' or self.closed:
                         flow.http.close()
@@ -171,7 +177,7 @@ class TraeAccountAuth:
                         if any(x['uid'] == uid for x in records):
                             raise _LoginFailure('该 Trae 账号已关联，请使用重新登录')
                     hardware_file = directory / 'credentials.hardware.secret'
-                    if hardware_file.exists():
+                    if self.directory == 'trae-cn' and hardware_file.exists():
                         from buddy_agent_auth.providers.trae.app_storage import bind_login_device
                         from buddy_agent_auth.providers.trae.device_hardware import Hardware
                         hardware = Hardware(**json.loads(hardware_file.read_text(encoding='utf-8')))
@@ -197,8 +203,8 @@ class TraeAccountAuth:
                 if job['status'] == 'pending':
                     # Provider exceptions can include tokens, URLs, or response bodies.
                     # Record only a fixed stage, exception type and source location.
-                    _LOG.warning('Trae login failed: stage=%s type=%s location=%s',
-                                 stage, type(exc).__name__, location)
+                    _LOG.warning('Trae login failed: region=%s stage=%s type=%s location=%s',
+                                 self.directory, stage, type(exc).__name__, location)
                     job.update(status='failed', error=_login_error(exc, stage), auth_url=None)
         finally:
             with self.lock:

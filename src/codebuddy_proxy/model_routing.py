@@ -204,7 +204,7 @@ class FailoverState:
                 state['counts'][pair] = 0
                 state.setdefault('error_window_start', {}).pop(pair, None)
                 return {'state_update_applied': True, 'failures': 0}
-            if outcome not in ('quota', 'quota_window', 'auth', 'restricted', 'access_rejected', 'error', 'temporary'):
+            if outcome not in ('quota', 'quota_window', 'auth', 'restricted', 'error', 'temporary'):
                 return {'state_update_applied': False, 'state_update_reason': 'unhandled_outcome'}
             if outcome == 'error':
                 from codebuddy_proxy.routing_limits import ERROR_WINDOW_SECONDS
@@ -218,9 +218,6 @@ class FailoverState:
             from codebuddy_proxy.routing_limits import ERROR_THRESHOLD
             if outcome == 'error' and state['counts'][pair] < ERROR_THRESHOLD:
                 return {'state_update_applied': True, 'failures': state['counts'][pair], 'blocked_until': None}
-            if outcome == 'access_rejected' and cooldown is None:
-                from codebuddy_proxy.routing_limits import TRAE_ACCESS_COOLDOWN
-                cooldown = TRAE_ACCESS_COOLDOWN
             delay = cooldown if cooldown is not None else 3600 if outcome in ('quota', 'quota_window') else 86400 if outcome == 'restricted' else 300 if outcome == 'auth' else 10 if outcome == 'temporary' else 60
             state['failed'][pair] = time.time() + delay
             for option in options:
