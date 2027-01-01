@@ -149,7 +149,7 @@ def test_current_activity_status_reports_already_signed_without_daily_post(
 
     assert seen
     assert {user for user, *_ in seen} == {uid}
-    expected_host = urlsplit((DOMESTIC_PROFILE if uid == "first" else GLOBAL_PROFILE).default_endpoint).hostname
+    expected_host = "www.codebuddy.cn" if uid == "first" else urlsplit(GLOBAL_PROFILE.default_endpoint).hostname
     assert {host for _, host, *_ in seen} == {expected_host}
     assert {path for _, _, path, *_ in seen} == {
         "/v2/billing/meter/checkin-activity-status"

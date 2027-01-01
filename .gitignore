@@ -57,6 +57,7 @@ build/
 !docs/session-account-routing.md
 !docs/loomy-integration.md
 !docs/proxy-overview.md
+!docs/workbuddy-credential-recovery.md
 !docs/qoder-provider-integration.md
 !docs/codearts-renewal.md
 !docs/browser-device-sandbox-research.md

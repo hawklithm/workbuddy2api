@@ -92,7 +92,7 @@ def test_connection_retry_recovers_once_without_duplicate_output(
     def handler(request):
         requests.append(json.loads(request.content))
         if len(requests) <= failure_count:
-            raise error_type("connection unavailable", request=request)
+            raise error_type("connection unavailable Bearer private-retry-token", request=request)
         return httpx.Response(200, content=SSE)
 
     harness.install(handler)
@@ -102,6 +102,7 @@ def test_connection_retry_recovers_once_without_duplicate_output(
     assert all(request == BODY for request in requests)
     assert b'"error"' not in output
     retries = events(harness, "upstream_connect_retry")
+    assert "private-retry-token" not in str(retries)
     assert [record["attempt"] for record in retries] == list(range(1, failure_count + 1))
     assert [call.args[0] for call in harness.sleep.await_args_list] == [0.5, 1.0][:failure_count]
     completed, = events(harness, "stream_completed")

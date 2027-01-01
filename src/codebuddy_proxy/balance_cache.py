@@ -3,8 +3,21 @@ import asyncio
 import logging
 import time
 from time import time_ns
+from pathlib import Path
 
+from codebuddy_proxy.account_store import _ACCOUNT_ID_RE
 from codebuddy_proxy.dsh_compact import CompactStore, complete_balance
+
+
+def _revision(root, provider, account):
+    """重新登录后旧凭据的查询结果不能覆盖新会话。"""
+    # 1. 沿用路由库的文件版本，不读取令牌内容。
+    if provider == "workbuddy" and isinstance(account, str) and _ACCOUNT_ID_RE.fullmatch(account) and root:
+        try:
+            return (Path(root) / f"account-{account}.json").stat().st_mtime_ns
+        except OSError:
+            return None
+    return None
 
 
 class BalanceCache:
@@ -13,7 +26,7 @@ class BalanceCache:
 
     def peek(self, root, provider, account):
         entry = self.entries.get((asyncio.get_running_loop(), str(root), provider, account))
-        if not entry or not entry['task'].done() or entry['task'].cancelled():
+        if not entry or entry.get('revision') != _revision(root, provider, account) or not entry['task'].done() or entry['task'].cancelled():
             return None, None
         try:
             value = entry['task'].result()
@@ -34,6 +47,9 @@ class BalanceCache:
     async def get(self, root, provider, account, fetch, *, refresh=False, max_age=60):
         key = (asyncio.get_running_loop(), str(root), provider, account)
         entry = self.entries.get(key)
+        revision = _revision(root, provider, account)
+        if entry and entry.get("revision") != revision:
+            entry = None
         now = time.monotonic()
         if entry and (not entry['task'].done() or (not refresh and now < entry['expires']
                                                    and now - entry['completed'] < max_age)):
@@ -47,7 +63,7 @@ class BalanceCache:
                     entry['completed'] = time.monotonic()
                     entry['expires'] = entry['completed'] + 5
                 raise
-            if self.entries.get(key) is entry:
+            if self.entries.get(key) is entry and revision == _revision(root, provider, account):
                 entry['completed'] = time.monotonic()
                 entry['expires'] = entry['completed'] + 60
                 remaining = complete_balance(value)
@@ -61,7 +77,7 @@ class BalanceCache:
                             provider, type(exc).__name__)
             return value
 
-        entry = {'expires': 0, 'completed': 0, 'observed_ns': time_ns()}
+        entry = {'expires': 0, 'completed': 0, 'observed_ns': time_ns(), 'revision': revision}
         entry['task'] = asyncio.create_task(query())
         entry['task'].add_done_callback(lambda task: task.exception() if not task.cancelled() else None)
         self.entries[key] = entry

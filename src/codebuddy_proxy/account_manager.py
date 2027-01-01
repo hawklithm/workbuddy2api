@@ -75,9 +75,9 @@ class AccountManager(WorkBuddyLoginJobs):
                               retained_job_limit=retained_job_limit,
                               job_ttl_seconds=job_ttl_seconds,
                               login_timeout=login_timeout, client_factory=client_factory)
-        from daily_checkin.workbuddy import AccountCheckinService
+        from codebuddy_proxy.workbuddy_checkin import WorkBuddyCheckins
 
-        self.checkins = AccountCheckinService(self)
+        self.checkins = WorkBuddyCheckins(self)
         try:
             from daily_checkin.workbuddy_travel import WorkBuddyTravelService
         except ModuleNotFoundError as exc:
@@ -93,6 +93,7 @@ class AccountManager(WorkBuddyLoginJobs):
             from codebuddy_proxy.session_routing import SessionRouting
             from codebuddy_proxy.model_routing import failover_state
             try:
+                self.checkins.login_completed(job.account_id)
                 SessionRouting(self.store.root).clear_auth('workbuddy', job.account_id)
                 failover_state.clear_auth(self.store.root, 'workbuddy', job.account_id)
             except Exception:
@@ -105,6 +106,13 @@ class AccountManager(WorkBuddyLoginJobs):
 
         with self._store_lock:
             return self.store.active_client()
+
+    def login_required(self):
+        """账号页和模型详情读取同一份与凭据版本绑定的登录状态。"""
+        # 1. 无持久化目录的宿主不使用路由库。
+        from codebuddy_proxy.session_routing import SessionRouting
+        root = getattr(self.store, "root", None)
+        return SessionRouting(root).login_required() if root else set()
 
     def snapshot(self) -> dict[str, Any]:
         """Return safe account metadata, cooldowns, settings, and server time."""
@@ -160,7 +168,10 @@ class AccountManager(WorkBuddyLoginJobs):
                     )
                     safe_accounts.append(safe)
                 settings = dict(self._settings)
+        required = self.login_required()
         for account in safe_accounts:
+            if account.get("id") in required:
+                account["login_required"] = True
             account_id = account.get("id")
             account["checkin"] = self.checkins.snapshot(
                 account_id if isinstance(account_id, str) else ""

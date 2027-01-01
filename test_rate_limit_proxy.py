@@ -648,7 +648,7 @@ def test_billing_429_preserves_status_body_and_retry_after_without_replay(
         assert response.headers.get("retry-after") == "45"
         assert response.headers.get("content-type") == "application/problem+json"
         assert seen == [
-            ("POST", "copilot.tencent.com", "Bearer token-domestic-a")
+            ("POST", "www.codebuddy.cn", "Bearer token-domestic-a")
         ]
         assert manager.store.active_account_id == account_ids["a"]
         limited = {a["uid"]: a for a in manager.snapshot()["accounts"]}

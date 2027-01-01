@@ -171,12 +171,13 @@ def test_billing_refresh_during_switch_stays_with_original_account(managed, monk
     refreshed = []
     real_client = httpx.AsyncClient
 
-    def refresh():
+    def refresh(authorization):
+        assert authorization == "Bearer token-domestic-same-uid"
         refreshed.append(old_client.profile.key)
         old_client._save_session({**old_client.session, "auth": {"accessToken": "refreshed-domestic"}})
         return True
 
-    monkeypatch.setattr(old_client, "refresh", refresh)
+    monkeypatch.setattr(old_client, "refresh_rejected", refresh)
 
     async def upstream(request):
         seen.append((request.url.host, request.headers["authorization"]))
@@ -191,8 +192,8 @@ def test_billing_refresh_during_switch_stays_with_original_account(managed, monk
     with TestClient(proxy.app) as app:
         assert app.post("/v1/checkin").status_code == 200
     assert refreshed == ["domestic"]
-    assert seen == [("copilot.tencent.com", "Bearer token-domestic-same-uid"),
-                    ("copilot.tencent.com", "Bearer refreshed-domestic")]
+    assert seen == [("www.codebuddy.cn", "Bearer token-domestic-same-uid"),
+                    ("www.codebuddy.cn", "Bearer refreshed-domestic")]
     assert state.client.profile.key == "global"
 
 

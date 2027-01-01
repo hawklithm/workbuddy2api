@@ -6,7 +6,9 @@
 
 > This README covers the `2.0.9` source tree. For [DeepSeek Harness low balance compaction](#deepseek-harness-low-balance-compaction), [run the proxy from source](#running-from-local-source) and install the included plugin. Published packages may differ.
 
-Login is provided by `buddy-agent-auth`; check-in and travel use `buddy-agent-checkin` (DailyCheckin). Python 3.10 or later is required. The current source requires authentication `>=0.1.2,<0.2` and check-in `>=0.1.4,<0.2`.
+Login is provided by `buddy-agent-auth`; check-in and travel use `buddy-agent-checkin` (DailyCheckin). Python 3.10 or later is required. The current source requires authentication `>=0.1.3,<0.2` and check-in `>=0.1.4,<0.2`.
+
+See [WorkBuddy credential recovery](docs/workbuddy-credential-recovery.md) for upgrade steps and verification.
 
 For unexplained Windows process exits, use the [independent process monitor](docs/external-process-monitor.md) to collect uv/Python exit codes, lifecycle, memory, health, and available Windows events without restarting the proxy.
 

@@ -10,9 +10,12 @@ from __future__ import annotations
 
 import base64
 import copy
+import hashlib
+import logging
 import json
 import os
 import pathlib
+import re
 import tempfile
 import threading
 import time
@@ -34,6 +37,28 @@ from .backend_profile import (
 
 class CodeBuddyError(RuntimeError):
     pass
+
+
+class LoginRequired(CodeBuddyError):
+    """当前刷新凭据已经失效或轮换结果无法确认。"""
+
+
+def revoked_grant(error):
+    """只认明确的授权撤销证据，普通 HTTP 401 不等于刷新凭据作废。"""
+    # 1. 服务端可能通过 HTTP 错误或成功响应里的业务码报告撤销。
+    if isinstance(error, dict):
+        if str(error.get("code")) == "12153":
+            return True
+        error = " ".join(str(error.get(k, "")) for k in ("error", "message", "msg", "error_description"))
+    reason = str(error).lower()
+    return ("invalid_grant" in reason or "refresh token revoked" in reason
+            or bool(re.search(r'"code"\s*:\s*"?12153\b', reason)))
+
+
+def _grant_id(auth):
+    # 1. 只持久化高熵凭据摘要，日志中不输出摘要或明文。
+    return hashlib.sha256((auth.get("refreshToken") or "").encode()).hexdigest()
+
 
 
 def _load_json_bytes(raw: bytes) -> Any:
@@ -134,7 +159,7 @@ class CodeBuddyClient:
         self._refresh_lock = directory_lock(self.session_file.parent / ".workbuddy-refresh" / self.session_file.name)
         self._session_lock = threading.RLock()
         self._auth_lock = threading.RLock()
-        self._next_rejection_refresh = 0.0
+        self._rotation_file = self._refresh_lock.path.parent / "rotation.json"
         self._session_generation = 0
         self._persistence_enabled = True
         self.session: dict[str, Any] = self._load_session()
@@ -354,14 +379,21 @@ class CodeBuddyClient:
                 content_type = response.headers.get("Content-Type", "")
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")
+            # 1. 刷新响应可能回显凭据，仅保留撤销分类和 HTTP 状态。
+            if path.endswith("/auth/token/refresh"):
+                detail = "invalid_grant" if revoked_grant(detail) else "refresh rejected"
             raise CodeBuddyError(f"HTTP {exc.code} {path}: {detail[:1000]}") from exc
         except urllib.error.URLError as exc:
+            if path.endswith("/auth/token/refresh"):
+                raise CodeBuddyError("刷新连接失败") from exc
             raise CodeBuddyError(f"请求失败 {path}: {exc.reason}") from exc
         if "json" not in content_type and not raw:
             return None
         try:
             return _load_json_bytes(raw)
         except json.JSONDecodeError as exc:
+            if path.endswith("/auth/token/refresh"):
+                raise CodeBuddyError("刷新响应不是 JSON") from None
             raise CodeBuddyError(f"{path} 返回的不是 JSON: {raw[:300]!r}") from exc
 
     def auth_headers(self, *, access: bool = True, refresh: bool = False) -> dict[str, str]:
@@ -629,8 +661,74 @@ class CodeBuddyClient:
         return dict(matches_disk=bool(token and authorization == f"Bearer {token}"),
                     expires_at_ms=_expiry_ms(auth) or None)
 
+    def _rotation_state(self, auth):
+        """调用者持有账号刷新锁，旧代记录对重新登录的新凭据无效。"""
+        # 1. 原子文件与凭据按账号隔离，多个进程共享退避结果。
+        try:
+            state = json.loads(self._rotation_file.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        except ValueError:
+            raise CodeBuddyError("刷新状态文件格式无效") from None
+        if not isinstance(state, dict):
+            raise CodeBuddyError("刷新状态文件格式无效")
+        if state.get("grant") != _grant_id(auth):
+            return {}
+        if state.get("status") not in ("pending", "revoked", "failed", "success"):
+            raise CodeBuddyError("刷新状态无效")
+        if state["status"] in ("failed", "success") and not isinstance(state.get("retry_at"), (int, float)):
+            raise CodeBuddyError("刷新退避时间无效")
+        if state["status"] == "success" and not isinstance(state.get("refreshed_at"), (int, float)):
+            raise CodeBuddyError("刷新时间无效")
+        return state
+
+    def _rotate_once(self, auth, *, rejected=False):
+        """同一刷新令牌只允许一个在途请求，结果不明时禁止盲目重放。"""
+        from .account_store import _atomic_json
+        # 1. 重读同一代的状态。明确吊销后必须重新授权，时间流逝不能恢复权限。
+        if not auth.get("refreshToken"):
+            return False
+        state = self._rotation_state(auth)
+        now = time.time()
+        if state.get("status") in ("revoked", "pending"):
+            if rejected:
+                return False
+            raise LoginRequired("刷新凭据已失效或上次刷新未确认，请重新登录")
+        if now < state.get("retry_at", 0) and (rejected or state.get("status") != "success"):
+            return False
+
+        # 2. 请求前记录在途代次。即使进程在令牌轮换后退出，也不会重用旧令牌。
+        marker = {"grant": _grant_id(auth), "status": "pending"}
+        _atomic_json(self._rotation_file, marker)
+        try:
+            saved = self._refresh_locked(auth, marker)
+        except (CodeBuddyError, OSError) as exc:
+            status = getattr(exc.__cause__, "code", None)
+            if revoked_grant(exc):
+                marker["status"] = "revoked"
+            elif status:
+                marker.update(status="failed", retry_at=now + (21600 if status in (401, 403) else 300))
+            elif isinstance(exc.__cause__, urllib.error.URLError):
+                # DNS 和连接拒绝发生在请求送达前，允许短暂退避后重试。
+                import socket
+                if isinstance(exc.__cause__.reason, (ConnectionRefusedError, socket.gaierror)):
+                    marker.update(status="failed", retry_at=now + 60)
+            _atomic_json(self._rotation_file, marker)
+            logging.getLogger(__name__).warning("WorkBuddy refresh result=%s http=%s", marker["status"], status)
+            if marker["status"] in ("pending", "revoked"):
+                raise LoginRequired("刷新凭据已失效或上次刷新未确认，请重新登录") from exc
+            raise
+        # 3. 仅为本次成功保存的凭据设置短期拒绝退避。
+        if saved:
+            marker.update(status="success", retry_at=now + 300, refreshed_at=now)
+        else:
+            marker.update(status="failed", retry_at=now + 300)
+        _atomic_json(self._rotation_file, marker)
+        return saved
+
     def refresh_rejected(self, authorization):
-        """Coalesce concurrent 401s and bound refreshes on persistent rejection."""
+        """仅当被拒绝的访问令牌仍在使用时刷新，其他请求复用已更新的令牌。"""
+        # 1. 比较和刷新都在跨进程账号锁内完成。
         with self._auth_lock, self._refresh_lock:
             self._sync_session_from_disk()
             auth = self._snapshot_session()[0].get("auth") or {}
@@ -638,58 +736,66 @@ class CodeBuddyClient:
                 return False
             if authorization != "Bearer " + auth["accessToken"]:
                 return True
-            now = time.monotonic()
-            if now < self._next_rejection_refresh or not auth.get("refreshToken"):
-                return False
-            self._next_rejection_refresh = now + 300
-            if not self._refresh_locked():
+            if not self._rotate_once(auth, rejected=True):
                 return False
             updated = self._snapshot_session()[0]["auth"].get("accessToken")
             return bool(updated and authorization != "Bearer " + updated)
 
     def refresh(self) -> bool:
+        """显式刷新和到期续期共用账号锁与轮换记录。"""
+        # 1. 等锁期间若另一进程已完成刷新，直接复用。
         with self._auth_lock, self._refresh_lock:
             old_auth = self._snapshot_session()[0].get("auth") or {}
-            if self._sync_session_from_disk():
-                current = self._snapshot_session()[0].get("auth") or {}
-                expiry = _expiry_ms(current)
-                if (current.get("accessToken") and current.get("accessToken") != old_auth.get("accessToken")
-                        and (not expiry or expiry > int(time.time() * 1000) + 60_000)):
+            self._sync_session_from_disk()
+            current = self._snapshot_session()[0].get("auth") or {}
+            expiry = _expiry_ms(current)
+            if (current.get("accessToken") and current.get("accessToken") != old_auth.get("accessToken")
+                    and (not expiry or expiry > int(time.time() * 1000) + 60_000)):
+                return True
+            # 2. 无明确拒绝且令牌尚未临期时，抑制启动、保活任务重复轮换。
+            if (current.get("accessToken") and (not expiry or expiry > int(time.time() * 1000) + 60_000)):
+                state = self._rotation_state(current)
+                if state.get("status") == "success" and time.time() - state["refreshed_at"] < 20 * 3600:
                     return True
-            return self._refresh_locked()
+            return self._rotate_once(current)
 
-    def _refresh_locked(self) -> bool:
-        session, generation = self._snapshot_session()
-        auth = session.get("auth") or {}
-        refresh_token = auth.get("refreshToken")
-        if not refresh_token:
-            return False
+    def _refresh_locked(self, expected_auth, marker) -> bool:
+        """固定请求使用的凭据代次，网络等待期间不占用账号库写锁。"""
+        # 1. 机器信息初始化会重读磁盘，必须再次检查登录是否已替换。
         self._get_machine_id()
         session, generation = self._snapshot_session()
         auth = session.get("auth") or {}
-        refresh_token = auth.get("refreshToken")
-        if not refresh_token:
-            return False
-        payload = self._unwrap(
-            self._request(
-                "POST",
-                self._auth_path("/auth/token/refresh"),
-                headers={
-                    **self._auth_headers_for_session(session, access=False, refresh=True),
-                    "X-Auth-Refresh-Source": "plugin",
-                },
-                body={},
-            )
+        if auth != expected_auth:
+            return bool(auth.get("accessToken"))
+        refresh_token = auth["refreshToken"]
+        raw = self._request(
+            "POST",
+            self._auth_path("/auth/token/refresh"),
+            headers={
+                **self._auth_headers_for_session(session, access=False, refresh=True),
+                "X-Auth-Refresh-Source": "plugin",
+            },
+            body={},
         )
-        if not isinstance(payload, dict) or not payload.get("accessToken"):
-            return False
+        payload = self._unwrap(raw)
+        if revoked_grant(raw) or revoked_grant(payload):
+            raise CodeBuddyError("invalid_grant")
+        if not isinstance(payload, dict) or not isinstance(payload.get("accessToken"), str) or not payload["accessToken"]:
+            # 2. 无法确认成功响应是否已经消费旧令牌，不能按普通失败重放。
+            raise CodeBuddyError("刷新响应缺少有效访问凭据")
         # Providers can omit the unchanged refresh token on rotation.
         if "refreshToken" not in payload:
             payload = dict(payload, refreshToken=refresh_token)
+        elif not isinstance(payload["refreshToken"], str) or not payload["refreshToken"]:
+            raise CodeBuddyError("刷新响应包含无效刷新凭据")
+        # 3. 刷新响应可能省略账号归属域，保留它以免后续账单查询走错服务。
+        if "domain" not in payload and auth.get("domain"):
+            payload = dict(payload, domain=auth["domain"])
         saved = self._save_session(
             {**session, "auth": _with_expiry(payload)}, expected_generation=generation
         )
         if saved:
+            marker["grant"] = _grant_id(payload)
             return True
         # A newer login or import completed while refresh was in flight.
         current_auth = self._snapshot_session()[0].get("auth") or {}
@@ -706,19 +812,24 @@ class CodeBuddyClient:
         allow_login: bool = True,
     ) -> None:
         with self._auth_lock:
-            self._sync_session_from_disk()
-            # A preceding request may have refreshed the token while this
-            # caller waited for the per-client authentication lock.
-            auth = self._snapshot_session()[0].get("auth") or {}
-            now_ms = int(time.time() * 1000)
-            expires_at = _expiry_ms(auth)
-            if auth.get("accessToken") and (
-                not expires_at or expires_at > now_ms + 60_000
-            ):
-                return
-            if self.refresh():
-                print("access token 已刷新")
-                return
+            # 1. 跨进程读取刷新状态。等待刷新结束后重新读取磁盘，避免误判在途请求。
+            with self._refresh_lock:
+                self._sync_session_from_disk()
+                auth = self._snapshot_session()[0].get("auth") or {}
+                now_ms = int(time.time() * 1000)
+                expires_at = _expiry_ms(auth)
+                blocked = self._rotation_state(auth).get("status") in ("revoked", "pending")
+                if not blocked and auth.get("accessToken") and (
+                    not expires_at or expires_at > now_ms + 60_000
+                ):
+                    return
+                try:
+                    if self._rotate_once(auth):
+                        return
+                except LoginRequired as exc:
+                    if not allow_login:
+                        exc.authorization = self._auth_headers_for_session({"auth": auth}).get("Authorization")
+                        raise
             if not allow_login:
                 raise CodeBuddyError("当前账号需要重新登录；此请求禁止自动打开登录流程")
             self.login(open_browser=open_browser)

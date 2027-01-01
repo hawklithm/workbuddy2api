@@ -201,6 +201,8 @@ def _safe_snapshot(value: Any) -> dict[str, Any]:
                     account.get("model_cooldowns")
                 )
                 safe["checkin"] = _safe_checkin(account.get("checkin"))
+                if account.get("login_required") is True:
+                    safe["login_required"] = True
                 travel = account.get('travel')
                 if isinstance(travel, dict):
                     allowed = {'idle', 'traveling', 'arrived', 'departed', 'claimed', 'already_claimed',
@@ -810,6 +812,13 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
         except Exception:
             raise HTTPException(status_code=502, detail="获取模型列表失败") from None
 
+    def checkin_result(manager, account_id, result):
+        # 1. 只返回确定的授权状态，不向界面传递原始异常。
+        safe = _safe_checkin(result)
+        if safe["status"] == "error" and account_id in getattr(manager, "login_required", set)():
+            safe.update(login_required=True, error="凭据已失效，请重新登录")
+        return safe
+
     @router.get("/admin/api/accounts/{account_id}/credits")
     async def account_credits(account_id: str):
         from codebuddy_proxy.account_credits import CreditsError, workbuddy_credits
@@ -821,7 +830,8 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
             from codebuddy_proxy.balance_cache import balance_cache
             return await balance_cache.get(manager.store.root, 'workbuddy', account_id, lambda: workbuddy_credits(client), refresh=True)
         except CreditsError as exc:
-            return JSONResponse({'error': str(exc)}, status_code=502)
+            status = {"login_required": 401, "authentication_error": 401, "rate_limited": 429}.get(str(exc), 502)
+            return JSONResponse({'error': str(exc)}, status_code=status)
         except Exception:
             return JSONResponse({'error': 'query_failed'}, status_code=502)
 
@@ -902,7 +912,7 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
             result = await manager.checkins.check_status(
                 account_id, reason="manual_status"
             )
-            return _safe_checkin(result)
+            return checkin_result(manager, account_id, result)
         except Exception:
             return JSONResponse(
                 _safe_checkin({"status": "error", "error": "签到状态查询失败"}),
@@ -917,7 +927,7 @@ def create_admin_router(get_manager: Callable[[], AccountManager], *, event_logg
             raise HTTPException(status_code=404, detail="未找到该账号")
         try:
             result = await manager.checkins.check_in(account_id, reason="manual")
-            return _safe_checkin(result)
+            return checkin_result(manager, account_id, result)
         except Exception:
             return JSONResponse(
                 _safe_checkin({"status": "error", "error": "签到请求失败"}),

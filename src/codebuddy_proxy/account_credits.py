@@ -6,10 +6,11 @@ from datetime import datetime, timedelta, timezone
 import math
 import time
 import uuid
-from urllib.parse import urlsplit
 
 import httpx
 
+from buddy_agent_auth.providers.codebuddy.client import LoginRequired
+from codebuddy_proxy import workbuddy_auth
 from codebuddy_proxy.trae_gateway import load_account
 
 WORKBUDDY_PATH = '/v2/billing/meter/get-user-resource'
@@ -191,28 +192,55 @@ def parse_trae(document):
 
 
 async def workbuddy_credits(client):
-    ensure = getattr(client, 'ensure_authenticated', None)
-    if callable(ensure):
+    """积分查询遇到认证失败时整组重查一次，不拼接不同凭据下的数据。"""
+    # 1. 认证失败立即停止后续分包和旧接口查询。
+    for attempt in range(2):
+        if callable(getattr(client, 'ensure_authenticated', None)):
+            try:
+                await asyncio.to_thread(workbuddy_auth.ensure, client)
+            except LoginRequired:
+                raise CreditsError('login_required') from None
+            except Exception:
+                raise CreditsError('authentication_error') from None
+        session, _ = client._snapshot_session()
         try:
-            await asyncio.to_thread(ensure, open_browser=False, allow_login=False)
-        except Exception:
-            raise CreditsError('authentication_error') from None
-    session, _ = client._snapshot_session()
+            return await _credit_snapshot(client, session)
+        except CreditsError as exc:
+            if str(exc) != 'authentication_error' or attempt:
+                raise
+            # 2. 使用原始快照中的凭据进行比较，不能刷新并发登录产生的新会话。
+            authorization = client._auth_headers_for_session(session).get('Authorization')
+            fields = {}
+            if not await asyncio.to_thread(workbuddy_auth.recover, client, authorization, 'credits', fields):
+                if fields.get('login_required'):
+                    raise CreditsError('login_required') from None
+                raise
+
+
+def _credit_document(response):
+    """优先处理 HTTP 与业务层的认证异常。"""
+    # 1. 401 可能只有 HTML，不能依赖响应总是 JSON。
+    try:
+        document = response.json()
+    except ValueError:
+        document = None
+    if response.status_code == 429 or _error_code(document) == '429':
+        raise CreditsError('rate_limited')
+    if response.status_code == 401 or (response.is_success and _error_code(document) in ('401', '12153')):
+        raise CreditsError('authentication_error')
+    return document
+
+
+async def _credit_snapshot(client, session):
+    # 1. 整次查询固定账号、域名与请求头。
     auth_headers = client._auth_headers_for_session(session)
     if not auth_headers.get('Authorization'):
         raise CreditsError('authentication_error')
     headers = {key: value for key, value in auth_headers.items()
                if key.lower() in {'authorization', 'x-user-id', 'x-enterprise-id', 'x-tenant-id', 'x-domain'}}
     headers.update({'Accept': 'application/json', 'Content-Type': 'application/json'})
-    endpoint = client.endpoint.rstrip('/')
-    legacy_endpoint = endpoint
-    parts = urlsplit(endpoint)
-    # The official CN chat host and billing host differ; explicitly configured
-    # alternative hosts retain their own origin and credentials stay scoped there.
-    if client.profile.key == 'domestic' and parts.scheme == 'https' and parts.netloc.lower() == 'copilot.tencent.com':
-        domain = str((session.get('auth') or {}).get('domain') or '').lower().strip()
-        endpoint = 'https://www.workbuddy.cn' if domain in ('workbuddy.cn', 'www.workbuddy.cn') else 'https://www.codebuddy.cn'
-        legacy_endpoint = 'https://www.codebuddy.cn'
+    endpoint = workbuddy_auth.billing_base(client, (session.get('auth') or {}).get('domain'))
+    legacy_endpoint = workbuddy_auth.billing_base(client)
     headers.update({'X-Client-Platform': 'web', 'Accept': 'application/json, text/plain, */*',
                     'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36',
                     'Origin': endpoint, 'Referer': endpoint + '/profile/plans-usage'})
@@ -228,11 +256,9 @@ async def workbuddy_credits(client):
         responses = []
         for path, payload in requests:
             try:
-                response = await http.post(endpoint + path, headers=headers, json=payload)
-                try:
-                    document = response.json()
-                except ValueError:
-                    document = None
+                response = await workbuddy_auth.billing_query(
+                    client, path, lambda: http.post(endpoint + path, headers=headers, json=payload))
+                document = _credit_document(response)
                 responses.append(document if response.is_success else None)
             except httpx.HTTPError:
                 responses.append(None)
@@ -241,11 +267,9 @@ async def workbuddy_credits(client):
             result['source'] = 'user_center'
         except CreditsError:
             legacy_headers = {**headers, 'Origin': legacy_endpoint, 'Referer': legacy_endpoint + '/profile/plans-usage'}
-            response = await http.post(legacy_endpoint + WORKBUDDY_PATH, headers=legacy_headers, json=body)
-            try:
-                document = response.json()
-            except ValueError:
-                document = None
+            response = await workbuddy_auth.billing_query(
+                client, WORKBUDDY_PATH, lambda: http.post(legacy_endpoint + WORKBUDDY_PATH, headers=legacy_headers, json=body))
+            document = _credit_document(response)
             if _error_code(document) == '10085':
                 raise CreditsError('upstream_rejected')
             response.raise_for_status()

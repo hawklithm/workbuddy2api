@@ -2330,6 +2330,7 @@
         )).then((payload) => {
           const result = normalizeCheckin(payload, today);
           if (!result) throw new Error("代理返回的签到状态格式无效。");
+          if (payload.login_required) account.login_required = true;
           updateCheckin(account.id, result, today);
           return result;
         }).catch((error) => {
@@ -2357,6 +2358,7 @@
         )).then((payload) => {
           const result = normalizeCheckin(payload, today);
           if (!result) throw new Error("代理返回的签到结果格式无效。");
+          if (payload.login_required) account.login_required = true;
           updateCheckin(account.id, result, today);
           return result;
         }).catch((error) => {
@@ -2373,7 +2375,7 @@
         const today = beijingDateNow();
         for (const account of state.accounts) {
           const current = checkinForAccount(account);
-          if (current.status !== "unknown") continue;
+          if (account.login_required || current.status !== "unknown") continue;
           const key = checkinKey(account.id, today);
           if (state.checkinAutoLookupKeys.has(key)) continue;
           state.checkinAutoLookupKeys.add(key);
@@ -2448,7 +2450,10 @@
             view.data = data;
           } catch (error) {
             view.data = null;
-            view.error = error && error.code === "unknown_balance" ? "credits.unknown" : error && error.code === "upstream_rejected" ? "credits.rejected" : "credits.error";
+            if (provider === "workbuddy" && error?.code === "login_required") account.login_required = true;
+            const messages = new Map([["login_required", "cooldown.status.login_required"],
+              ["unknown_balance", "credits.unknown"], ["upstream_rejected", "credits.rejected"]]);
+            view.error = messages.get(error?.code) || "credits.error";
           } finally {
             view.loading = false;
             if (provider === "workbuddy") renderAccounts(); else if (provider === "trae") renderTrae(); else if (provider.startsWith("qoder-")) void refreshQoder(); else if (provider === "dumate") renderDumate(); else if (provider === "codearts") renderCodeArts(); else renderLoomy();
@@ -2593,6 +2598,7 @@
           nameLine.className = "account-name-line";
           nameLine.append(makeText("span", "account-name", account.nickname || account.uid || t("account.defaultName")));
           nameLine.append(makeText("span", "pill", "WorkBuddy"));
+          if (account.login_required) nameLine.append(makeText("span", "pill error", t("cooldown.status.login_required")));
           const backend = t(account.backend === "global" ? "region.global" : "region.domestic");
           nameLine.append(makeText("span", `pill ${account.backend === "global" ? "global" : "domestic"}`, backend));
           if (isActive) nameLine.append(makeText("span", "pill active-pill", t("account.default")));
@@ -2628,7 +2634,7 @@
           checkinInfo.append(checkinState);
           const nextPlan = formatBeijingPlan(checkin.next_checkin_at);
           if (nextPlan) checkinInfo.append(makeText("span", "", t("checkin.nextPlan", { time: nextPlan })));
-          if (checkin.status === "error" && checkin.error) checkinInfo.append(makeText("span", "checkin-state error", localizedRaw(checkin.error, "source.checkinError")));
+          if (!account.login_required && checkin.status === "error" && checkin.error) checkinInfo.append(makeText("span", "checkin-state error", localizedRaw(checkin.error, "source.checkinError")));
           info.append(checkinInfo);
           const travel = state.travelResults.get(account.id) || account.travel;
           if (account.backend === "domestic" && travel && (travel.action || travel.error || (travel.state && travel.state !== "unknown"))) {
@@ -2741,6 +2747,11 @@
             return false;
           }
           state.accountAppliedSequence = readSequence;
+          // 1. 其他窗口完成授权时，同步删除旧的积分错误。
+          for (const account of result.accounts) {
+            const key = "workbuddy:" + account.id;
+            if (!account.login_required && creditViews.get(key)?.error === "cooldown.status.login_required") creditViews.delete(key);
+          }
           state.accounts = result.accounts;
           for (const account of result.accounts) {
             if (account.travel && !state.travelBusy.has(account.id)) state.travelResults.set(account.id, account.travel);
@@ -2987,6 +2998,11 @@
         state.loginRun = null;
         setButtonBusy(els.associate, false);
         if (job.status === "succeeded") {
+          // 1. 新登录不能继承旧授权的积分错误或自动查询标记。
+          if (job.account_id) {
+            creditViews.delete("workbuddy:" + job.account_id);
+            state.checkinAutoLookupKeys.delete(checkinKey(job.account_id, beijingDateNow()));
+          }
           const beforeActive = run.activeAccountIdBefore;
           state.accountRevision += 1;
           const refreshed = await refreshAccounts(true);

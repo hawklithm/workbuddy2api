@@ -49,7 +49,7 @@ from codebuddy_proxy.backend_profile import (
     resolve_backend_from_args,
 )
 from codebuddy_proxy.codebuddy_client_demo import CodeBuddyClient, CodeBuddyError, _load_json_bytes
-from daily_checkin.workbuddy_api import create_legacy_router
+from codebuddy_proxy.workbuddy_checkin import create_legacy_router
 from codebuddy_proxy.upstream_request import ChatRequestPreparer
 from codebuddy_proxy.upstream_timeouts import upstream_timeout, timed_lines, StreamLimitTimeout
 from codebuddy_proxy.session_context import SessionContext, SESSION_ID_HEADERS
@@ -284,7 +284,8 @@ class ProxyState:
             return
         try:
             if self.managed_auth:
-                self.client.ensure_authenticated(open_browser=False, allow_login=False)
+                from codebuddy_proxy.workbuddy_auth import ensure
+                ensure(self.client)
             else:
                 self.client.ensure_authenticated()
         except HTTPException:
@@ -859,7 +860,7 @@ def load_models_from_local_config(
             "local_config_error",
             backend=profile.key,
             resource=resource_name,
-            error=str(exc),
+            error=safe_text(str(exc), 1000),
         )
         raise CodeBuddyError(
             f"无法加载 backend={profile.key} 的模型资源 {resource_name}: {exc}"
@@ -2142,26 +2143,9 @@ async def _forward_chat_once_impl(body, protocol, original, state, *, auth_retri
         if (auth_retried or not isinstance(state, ProxyState) or not state.managed_auth
                 or not isinstance(state.client, CodeBuddyClient)):
             return False
+        from codebuddy_proxy.workbuddy_auth import recover
         fields = {}
-        try:
-            changed = await asyncio.to_thread(state.client.refresh_rejected, headers.get("Authorization"))
-        except Exception as exc:
-            fields["error_type"] = type(exc).__name__
-            if isinstance(exc, CodeBuddyError):
-                reason = str(exc).lower()
-                fields.update(refresh_status=getattr(exc.__cause__, "code", None),
-                              invalid_grant="invalid_grant" in reason,
-                              refresh_revoked="revoked" in reason and "refresh token" in reason)
-                account = getattr(state, "traffic_account_id", None)
-                if account and (fields["invalid_grant"] or fields["refresh_revoked"]):
-                    from codebuddy_proxy.session_routing import SessionRouting
-                    routes = SessionRouting(state.client.session_file.parent)
-                    try:
-                        fields["login_required"] = await asyncio.to_thread(
-                            routes.require_login, state.client, account, headers.get("Authorization"))
-                    except Exception as failure:
-                        fields["persistence_error"] = type(failure).__name__
-            changed = False
+        changed = await asyncio.to_thread(recover, state.client, headers.get("Authorization"), "llm", fields)
         state.write_log("workbuddy_auth_401", account_id=getattr(state, "traffic_account_id", None),
                         model=upstream_body.get("model"), credential_changed=changed, **fields)
         return changed
@@ -2193,7 +2177,7 @@ async def _forward_chat_once_impl(body, protocol, original, state, *, auth_retri
         except httpx.HTTPError as exc:
             await upstream_client.aclose()
             status = 504 if isinstance(exc, httpx.TimeoutException) else 502
-            diagnostic("upstream_connection_error", protocol=protocol, status=status, error=str(exc))
+            diagnostic("upstream_connection_error", protocol=protocol, status=status, error=safe_text(str(exc), 1000))
             return JSONResponse(
                 status_code=status,
                 content={"error": {
@@ -2374,7 +2358,7 @@ async def retry_upstream_connection(open_response, url, protocol, request_id):
                 "upstream_host": target.host,
                 "upstream_port": target.port or (443 if target.scheme == "https" else 80),
                 "attempt": attempt, "max_attempts": max_attempts,
-                "retry_delay": delay, "error": str(exc), **exception_details(exc),
+                "retry_delay": delay, "error": safe_text(str(exc), 1000), **exception_details(exc),
             }
             diagnostic(event, **details)
             state.write_log(event, **details)
@@ -2848,9 +2832,9 @@ async def stream_upstream(
         # 【日志】超时
         details = {"request_id": request_id, **exception_details(exc)}
         diagnostic("stream_timeout", protocol=protocol, chunks=chunk_count,
-            elapsed=round(time.time() - stream_start_time, 2), error=str(exc), **details)
+            elapsed=round(time.time() - stream_start_time, 2), error=safe_text(str(exc), 1000), **details)
         state.write_log("stream_timeout", protocol=protocol, chunks=chunk_count,
-                        error=str(exc), **details)
+                        error=safe_text(str(exc), 1000), **details)
         
         error_msg = f"stream timeout after {chunk_count} chunks"
         if protocol == "responses" and responses_state:
@@ -2867,9 +2851,9 @@ async def stream_upstream(
         # 【日志】其他错误
         details = {"request_id": request_id, **exception_details(exc)}
         diagnostic("stream_error", protocol=protocol, chunks=chunk_count,
-            elapsed=round(time.time() - stream_start_time, 2), error=str(exc), **details)
+            elapsed=round(time.time() - stream_start_time, 2), error=safe_text(str(exc), 1000), **details)
         state.write_log("stream_error", protocol=protocol, chunks=chunk_count,
-                        error=str(exc), **details)
+                        error=safe_text(str(exc), 1000), **details)
         
         error_msg = f"Upstream stream error: {exc}"
         if protocol == "responses" and responses_state:
@@ -3026,7 +3010,7 @@ async def collect_upstream(
     
     except httpx.HTTPError as exc:
         details = {"protocol": protocol, "request_id": request_id,
-                   "error": str(exc), **exception_details(exc)}
+                   "error": safe_text(str(exc), 1000), **exception_details(exc)}
         diagnostic("upstream_error", **details)
         state.write_log("upstream_error", **details)
         raise HTTPException(status_code=502, detail={"error": {"message": f"upstream error: {exc}", "type": "upstream_error"}})

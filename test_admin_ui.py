@@ -700,7 +700,7 @@ async function verifyReloginButtons() {
   const document = makeDocument(elements);
   const timers = makeTimers();
   const { window } = makeWindow(timers);
-  const accounts = [accountFixture(), accountFixture({ id: 'global-account', backend: 'global', uid: 'u2' })];
+  const accounts = [accountFixture({login_required: true}), accountFixture({ id: 'global-account', backend: 'global', uid: 'u2' })];
   const writes = [];
   async function fetch(url, options = {}) {
     const method = options.method || 'GET';
@@ -709,6 +709,7 @@ async function verifyReloginButtons() {
     if (url.endsWith('/logins') && method === 'POST') {
       const body = JSON.parse(options.body);
       writes.push(body);
+      accounts.find(a => a.id === body.account_id).login_required = false;
       return jsonResponse({ id: 'job', status: 'succeeded', account_id: body.account_id });
     }
     throw new Error(`Unexpected API request: ${method} ${url}`);
@@ -719,7 +720,10 @@ async function verifyReloginButtons() {
     const card = walk(elements['account-list']).find((node) => node.dataset.accountId === account.id);
     const button = walk(card).find((node) => node.tagName === 'BUTTON' && node.textContent === '重新登录');
     assert.ok(button, `relogin button missing for ${account.id}`);
+    if (account.login_required) assert.ok(walk(card).some(node => node.textContent === '需要重新登录'));
     await button.dispatch('click');
+    await flushMany();
+    assert.ok(!walk(elements['account-list']).some(node => node.textContent === '需要重新登录'));
   }
   assert.deepEqual(writes, accounts.map(({ backend, id }) => ({ backend, account_id: id })));
 }
